@@ -1,0 +1,225 @@
+#include "comp.h"
+#include <stdio.h>
+#include <errno.h>
+#include <unistd.h>
+
+#define MOUSE_SPEED 2 /* 指针加速：宿主走 1 像素，guest 走 2 像素，免得够不着边 */
+
+/* 事件缓冲放 bss（用户栈仅一页） */
+static input_event_t g_mevs[32];
+static input_event_t g_kevs[32];
+
+/* 鼠标轮询：SYN 分组移动光标 + 点击状态机 + 转发悬停窗。返回 1 表示有活干 */
+int poll_mouse(int mfd)
+{
+    long r;
+    long i;
+    int mdx = 0;
+    int mdy = 0;
+    int mhave = 0;
+    long nev;
+    input_event_t *mevs = g_mevs;
+
+    errno = 0;
+    r = read(mfd, mevs, sizeof(g_mevs));
+    if (r <= 0)
+        return 0;
+    nev = r / (long)sizeof(input_event_t);
+
+    for (i = 0; i < nev; i++)
+    {
+        if (mevs[i].type == INPUT_EV_REL)
+        {
+            if (mevs[i].code == INPUT_REL_X)
+            {
+                mdx += mevs[i].value;
+                mhave = 1;
+            }
+            else if (mevs[i].code == INPUT_REL_Y)
+            {
+                mdy += mevs[i].value;
+                mhave = 1;
+            }
+        }
+        else if (mevs[i].type == INPUT_EV_KEY)
+        {
+            if (mevs[i].code == INPUT_BTN_LEFT)
+            {
+                if (mevs[i].value)
+                {
+                    int wi;
+
+                    g_mbuttons |= 0x01u;
+                    wi = hit_top(g_cx, g_cy);
+                    if (wi >= 0)
+                    {
+                        struct win *w = &g_wins[wi];
+                        int hit = hit_frame(w, g_cx, g_cy);
+
+                        printf("compositor: left down @%u,%u win=%d hit=%d\n",
+                               g_cx, g_cy, wi, hit);
+                        win_focus_raise(wi);
+                        if (hit == 1)
+                        {
+                            g_dragwin = wi;
+                            g_drag_ox = (int)g_cx - (int)w->frame.x;
+                            g_drag_oy = (int)g_cy - (int)w->frame.y;
+                            printf("compositor: drag start off=%d,%d\n",
+                                   g_drag_ox, g_drag_oy);
+                        }
+                        else if (hit == 3)
+                        {
+                            g_closewin = wi;
+                            printf("compositor: close armed @%u,%u\n",
+                                   g_cx, g_cy);
+                        }
+                    }
+                    else if (in_taskbtn(g_cx, g_cy))
+                    {
+                        g_spawn_armed = 1;
+                        printf("compositor: spawn armed @%u,%u\n",
+                               g_cx, g_cy);
+                    }
+                    else
+                    {
+                        int zbi = winbtn_at(g_cx, g_cy);
+
+                        if (zbi >= 0)
+                            win_focus_raise(g_z[zbi]);
+                    }
+                }
+                else
+                {
+                    g_mbuttons &= (uint32_t)~0x01u;
+                    if (g_closewin >= 0)
+                    {
+                        int cw = g_closewin;
+
+                        g_closewin = -1;
+                        if (hit_frame(&g_wins[cw], g_cx, g_cy) == 3)
+                            do_close(&g_wins[cw]);
+                    }
+                    else if (g_spawn_armed)
+                    {
+                        g_spawn_armed = 0;
+                        if (in_taskbtn(g_cx, g_cy) &&
+                            g_nwin < COMP_MAX_WIN && !g_spawn_pending)
+                            spawn_term();
+                        else
+                            printf("compositor: spawn ignored\n");
+                    }
+                    else if (g_dragwin >= 0)
+                    {
+                        printf("compositor: drag end\n");
+                        g_dragwin = -1;
+                    }
+                }
+                mhave = 1;
+            }
+            else if (mevs[i].code == INPUT_BTN_RIGHT)
+            {
+                g_mbuttons = mevs[i].value ? g_mbuttons | 0x02u
+                                           : g_mbuttons & (uint32_t)~0x02u;
+                mhave = 1;
+            }
+            else if (mevs[i].code == INPUT_BTN_MIDDLE)
+            {
+                g_mbuttons = mevs[i].value ? g_mbuttons | 0x04u
+                                           : g_mbuttons & (uint32_t)~0x04u;
+                mhave = 1;
+            }
+        }
+        else if (mevs[i].type == INPUT_EV_SYN && mhave)
+        {
+            int nx = (int)g_cx + mdx * MOUSE_SPEED;
+            int ny = (int)g_cy + mdy * MOUSE_SPEED;
+
+            cursor_paint(g_cx, g_cy, 1);
+            g_cx = clamp_u32(nx, g_max_x);
+            g_cy = clamp_u32(ny, g_max_y);
+            cursor_paint(g_cx, g_cy, 0);
+            if (g_closewin >= 0 &&
+                hit_frame(&g_wins[g_closewin], g_cx, g_cy) != 3)
+                g_closewin = -1; /* 移出关闭钮，取消待关闭 */
+            if (g_spawn_armed && !in_taskbtn(g_cx, g_cy))
+                g_spawn_armed = 0; /* 移出启动钮，取消待拉起 */
+            if (g_dragwin >= 0)
+            {
+                struct win *dw = win_at(g_dragwin);
+
+                if (dw != NULL)
+                    move_window(dw, (int)g_cx - g_drag_ox,
+                                (int)g_cy - g_drag_oy);
+                else
+                    g_dragwin = -1;
+            }
+            mdx = 0;
+            mdy = 0;
+            mhave = 0;
+        }
+    }
+    /* 鼠标事件发给悬停的顶层窗；光标位置同步给它 */
+    {
+        int hov = hit_top(g_cx, g_cy);
+        struct win *hw = win_at(hov);
+
+        if (hw != NULL && forward_events(hw, mevs, nev) != 0)
+        {
+            win_teardown(hov, "evt write", 1);
+            refocus_top();
+            layout_changed();
+            return 1;
+        }
+        if (hw != NULL && send_cursor(hw) != 0)
+        {
+            win_teardown(hov, "cursor write", 1);
+            refocus_top();
+            layout_changed();
+            return 1;
+        }
+    }
+    return 1;
+}
+
+/* 键盘轮询：按下打日志，其余原样转发焦点窗。返回 1 表示有活干 */
+int poll_keyboard(int kfd)
+{
+    long kr;
+    long i;
+    long nev;
+    input_event_t *kevs = g_kevs;
+
+    errno = 0;
+    kr = read(kfd, kevs, sizeof(g_kevs));
+    if (kr <= 0)
+        return 0;
+    nev = kr / (long)sizeof(input_event_t);
+
+    for (i = 0; i < nev; i++)
+    {
+        if (kevs[i].type == INPUT_EV_KEY &&
+            kevs[i].value == INPUT_KEY_PRESS)
+        {
+            char ch = input_key_to_ascii(kevs[i].code);
+
+            printf("compositor: key '%c' (code=%u)\n",
+                   ch != 0 && ch >= 32 && ch < 127 ? ch : '.',
+                   (unsigned)kevs[i].code);
+        }
+    }
+    /* 键盘发给焦点窗 */
+    {
+        struct win *fw = win_at(g_focus);
+
+        if (fw != NULL && forward_events(fw, kevs, nev) != 0)
+        {
+            int f = g_focus;
+
+            win_teardown(f, "evt write", 1);
+            refocus_top();
+            layout_changed();
+            return 1;
+        }
+    }
+    return 1;
+}

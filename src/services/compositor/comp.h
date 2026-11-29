@@ -1,0 +1,111 @@
+#ifndef CSOS_COMP_INNER_H
+#define CSOS_COMP_INNER_H
+
+/* compositor 内部共享契约：各模块只经此处访问其它模块的状态。
+ * 内存策略不变：大缓冲放 bss（用户栈仅一页），栈帧只留标量。 */
+
+#include <stdint.h>
+#include <stddef.h>
+#include <unistd.h>
+#include <errno.h>
+#include <input.h>
+#include <comp_ipc.h>
+
+/* 窗框几何（窗口布局与绘制共用） */
+#define COMP_BORDER 1
+
+/* 窗口槽位：window.c 拥有 */
+struct win
+{
+    int used;
+    int focused;
+    comp_rect_t frame; /* 含标题栏/边框 */
+    comp_rect_t win;   /* 客户区（裁剪与坐标原点） */
+    char title[32];
+    int cmdfd; /* C→S 读端（私有对） */
+    int evtfd; /* S→C 写端（私有对） */
+    comp_reader_t cmdr;
+    int established; /* 私有 cmd 上收到过完整帧 */
+    int eof_grace;   /* 未建立期的 EOF 计数 */
+    int cursor_sent; /* 光标已同步 */
+    uint32_t sent_cx;
+    uint32_t sent_cy;
+};
+
+extern struct win g_wins[COMP_MAX_WIN];
+extern int g_z[COMP_MAX_WIN]; /* z 序，底→顶存槽位号 */
+extern int g_nwin;
+extern int g_focus; /* 聚焦槽位，-1=无 */
+extern uint32_t g_mbuttons; /* 按键电平：bit0 左 bit1 右 bit2 中 */
+extern int g_dragwin;       /* 正在拖拽的窗口槽位（单指针） */
+extern int g_closewin;      /* 关闭钮已 arm 的窗口槽位 */
+extern int g_spawn_armed;   /* 在任务栏启动钮上按下，松开即拉起 */
+extern int g_spawn_pending; /* 已 fork 等对端 CREATE；防连点起两个 */
+extern int g_spawn_ttl;     /* pending 超时计数 */
+extern int g_drag_ox;       /* 抓取点相对窗左上角偏移 */
+extern int g_drag_oy;
+extern unsigned long g_evt_drops;
+extern struct win *g_curw; /* 当前服务窗口（exec_* 用它定位客户区） */
+
+struct win *win_at(int idx);
+int win_alloc(void);
+void win_unlink_z(int idx);
+void win_teardown(int idx, const char *why, int drain_evt);
+void repaint_all(void);
+void layout_changed(void);
+void win_focus_raise(int idx);
+void refocus_top(void);
+int move_window(struct win *w, int nx, int ny);
+int hit_frame(struct win *w, uint32_t x, uint32_t y);
+int hit_top(uint32_t x, uint32_t y);
+void close_rect(struct win *w, comp_rect_t *r);
+
+/* render.c：帧缓冲与绘制状态 */
+extern uint32_t *g_px;
+extern uint32_t g_stride;
+extern uint32_t g_width;
+extern uint32_t g_height;
+extern uint32_t g_scale;    /* 字号整数倍率 */
+extern uint32_t g_phys_w_mm; /* 显示器物理宽（EDID，0=未知） */
+extern uint32_t g_cx;
+extern uint32_t g_cy;
+extern uint32_t g_max_x;
+extern uint32_t g_max_y;
+
+void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
+                 uint32_t phys_w_mm);
+void cursor_paint(uint32_t cx, uint32_t cy, int erase);
+void clear_screen(void);
+uint32_t clamp_u32(int v, uint32_t max);
+void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
+void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
+uint32_t taskbar_h(void);
+uint32_t title_h(void);
+int in_taskbtn(uint32_t x, uint32_t y);
+void winbtn_rect(int n, comp_rect_t *r);
+int winbtn_at(uint32_t x, uint32_t y);
+void paint_taskbar(void);
+void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+void draw_frame(struct win *w);
+void exec_fill(const uint8_t *p);
+void exec_text(const uint8_t *p, unsigned long len);
+
+/* ipc.c：与客户端的管道协议 */
+void drain_fd(int fd);
+void drain_evt_pipe_slot(int idx);
+int evt_send_on(struct win *w, uint16_t type, const void *payload,
+                unsigned long len);
+int forward_events(struct win *w, const input_event_t *evs, long nev);
+int send_cursor(struct win *w);
+int send_win_geom(struct win *w);
+void spawn_term(void);
+void do_close(struct win *w);
+int ipc_handshake(void);
+int ipc_poll_rendezvous(void);
+int ipc_poll_privates(void);
+
+/* input.c：输入解释（返回 1 表示本轮有活干，主循环据此决定是否 sleep） */
+int poll_mouse(int mfd);
+int poll_keyboard(int kfd);
+
+#endif /* CSOS_COMP_INNER_H */

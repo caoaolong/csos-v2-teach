@@ -1,0 +1,510 @@
+#include "comp.h"
+#include <stdio.h>
+#include <errno.h>
+#include <unistd.h>
+
+static int g_cmdfd = -1; /* C→S：读（rendezvous，只收 CREATE） */
+static int g_evtfd = -1; /* S→C：写（rendezvous，只发 ASSIGN） */
+static comp_reader_t g_cmdr;
+/* 大缓冲一律放 bss（用户栈仅一页） */
+static uint8_t g_payload[COMP_MAX_PAYLOAD];
+static comp_hdr_t g_cmdh;
+static uint8_t g_sendb[COMP_MAX_PAYLOAD + sizeof(comp_hdr_t)];
+
+/* S→C 发送（fd 版）：永不阻塞主循环。内核把写错误（无读端/满）统一
+ * 收敛为 -1/EAGAIN，用户态无法区分“对端还在路上”与真硬错误，因此
+ * 控制帧一律有限重试 ~1s（每次 yield），耗尽仍失败才判对端已走；
+ * 流式帧发一次，满即丢（计数）。返回 0=已发送或已丢弃，-1=对端已走。 */
+static int evt_send_fd(int fd, uint16_t type, const void *payload,
+                       unsigned long len)
+{
+    int retries;
+    int r;
+
+    if (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR)
+        retries = 0;
+    else
+        retries = 500;
+    for (;;)
+    {
+        r = comp_try_send(fd, type, payload, len, g_sendb);
+        if (r == 0)
+            return 0;
+        if (retries-- <= 0)
+        {
+            g_evt_drops++;
+            return (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR) ? 0 : -1;
+        }
+        sleep(2);
+    }
+}
+
+/* 窗口私有对发送 */
+int evt_send_on(struct win *w, uint16_t type, const void *payload,
+                unsigned long len)
+{
+    if (w == NULL || w->evtfd < 0)
+        return -1;
+    return evt_send_fd(w->evtfd, type, payload, len);
+}
+
+/* 私有对路径（slot 为窗口槽位） */
+static void priv_pipe_path(char *cmd, char *evt, int idx)
+{
+    comp_pipe_path(cmd, 64, COMP_CMD_PAT, (unsigned)idx);
+    comp_pipe_path(evt, 64, COMP_EVT_PAT, (unsigned)idx);
+}
+
+void drain_fd(int fd)
+{
+    uint8_t tmp[256];
+    int k;
+
+    if (fd < 0)
+        return;
+    for (k = 0; k < 256; k++)
+    {
+        errno = 0;
+        if (read(fd, tmp, sizeof(tmp)) <= 0)
+            break;
+    }
+}
+
+/* 转发一批输入事件给指定窗口 */
+int forward_events(struct win *w, const input_event_t *evs, long nev)
+{
+    return evt_send_on(w, COMP_MSG_EVTS, evs,
+                       (unsigned long)(nev * (long)sizeof(input_event_t)));
+}
+
+int send_cursor(struct win *w)
+{
+    comp_cursor_t c;
+
+    if (w == NULL || !w->used)
+        return 0;
+    if (w->cursor_sent && w->sent_cx == g_cx && w->sent_cy == g_cy)
+        return 0;
+    c.x = g_cx;
+    c.y = g_cy;
+    {
+        int r = comp_try_send(w->evtfd, COMP_MSG_CURSOR, &c, sizeof(c),
+                              g_sendb);
+
+        if (r == 0)
+        {
+            w->sent_cx = g_cx;
+            w->sent_cy = g_cy;
+            w->cursor_sent = 1;
+            return 0;
+        }
+        if (r > 0)
+        {
+            g_evt_drops++; /* 不记已发送，下个主循环同位重发 */
+            return 0;
+        }
+        return -1;
+    }
+}
+
+/* 下发窗口几何 + 焦点 + 整窗 EXPOSE，末尾补发光标绝对位置 */
+int send_win_geom(struct win *w)
+{
+    comp_win_t gw;
+    comp_rect_t dmg;
+    uint32_t focused;
+
+    if (w == NULL || !w->used)
+        return -1;
+    focused = w->focused ? 1u : 0u;
+    gw.x = w->win.x;
+    gw.y = w->win.y;
+    gw.w = w->win.w;
+    gw.h = w->win.h;
+    gw.scale = g_scale;
+    if (evt_send_on(w, COMP_MSG_WIN_GEOM, &gw, sizeof(gw)) != 0)
+        return -1;
+    if (evt_send_on(w, COMP_MSG_FOCUS, &focused, sizeof(focused)) != 0)
+        return -1;
+    dmg.x = 0;
+    dmg.y = 0;
+    dmg.w = 0;
+    dmg.h = 0;
+    if (evt_send_on(w, COMP_MSG_EXPOSE, &dmg, sizeof(dmg)) != 0)
+        return -1;
+    return send_cursor(w); /* CREATE 后客户端立即拿到初始光标位置 */
+}
+
+/* CREATE 建窗：分配空槽 + 私有对，回 ASSIGN；客户端切私有对后收几何 */
+static int on_create(const uint8_t *p, unsigned long len)
+{
+    uint32_t want_w;
+    uint32_t want_h;
+    uint32_t cw;
+    uint32_t ch;
+    uint32_t i;
+    int idx;
+    struct win *w;
+    char cpath[64];
+    char epath[64];
+    uint32_t wid;
+
+    idx = win_alloc();
+    if (idx < 0)
+    {
+        printf("compositor: CREATE ignored (no free slot)\n");
+        return 0;
+    }
+    w = &g_wins[idx];
+    priv_pipe_path(cpath, epath, idx);
+    if (mkfifo(cpath, 0) != 0 && errno != EEXIST)
+    {
+        printf("compositor: mkfifo priv cmd failed\n");
+        w->used = 0;
+        win_unlink_z(idx);
+        return -1;
+    }
+    if (mkfifo(epath, 0) != 0 && errno != EEXIST)
+    {
+        printf("compositor: mkfifo priv evt failed\n");
+        w->used = 0;
+        win_unlink_z(idx);
+        return -1;
+    }
+    /* 先排空复用残留，再开两端（皆非阻塞，打开即返） */
+    drain_fd(w->cmdfd);
+    if (w->cmdfd >= 0)
+        close(w->cmdfd);
+    if (w->evtfd >= 0)
+        close(w->evtfd);
+    w->cmdfd = (int)open(cpath, O_RDONLY | O_NONBLOCK);
+    w->evtfd = (int)open(epath, O_WRONLY | O_NONBLOCK);
+    if (w->cmdfd < 0 || w->evtfd < 0)
+    {
+        printf("compositor: priv fifo open failed\n");
+        if (w->cmdfd >= 0)
+            close(w->cmdfd);
+        if (w->evtfd >= 0)
+            close(w->evtfd);
+        w->cmdfd = -1;
+        w->evtfd = -1;
+        w->used = 0;
+        win_unlink_z(idx);
+        return -1;
+    }
+    comp_reader_init(&w->cmdr);
+    w->established = 0;
+    w->eof_grace = 0;
+    /* rendezvous 上回 ASSIGN，客户端随即切私有对 */
+    wid = (uint32_t)idx;
+    if (evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, &wid, sizeof(wid)) != 0)
+    {
+        printf("compositor: ASSIGN failed\n");
+        close(w->cmdfd);
+        close(w->evtfd);
+        w->cmdfd = -1;
+        w->evtfd = -1;
+        w->used = 0;
+        win_unlink_z(idx);
+        return -1;
+    }
+    g_spawn_pending = 0; /* 等到的 CREATE 消费掉 pending */
+    g_spawn_ttl = 0;
+    if (len < 8)
+        return -1;
+    want_w = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+             ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    want_h = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+             ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+    for (i = 0; i < 31 && i + 8 < len; i++)
+    {
+        char c = (char)p[8 + i];
+
+        if (c == '\0')
+            break;
+        w->title[i] = c;
+    }
+    w->title[i < 31 ? i : 31] = '\0';
+    if (w->title[0] == '\0')
+    {
+        w->title[0] = 'w';
+        w->title[1] = 'i';
+        w->title[2] = 'n';
+        w->title[3] = '\0';
+    }
+    /* 客户区：0=占满桌面（任务栏以上）；所有窗口最大化居中层叠，靠任务栏钮切换 */
+    {
+        uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
+                                             : g_height;
+
+        cw = want_w != 0 ? want_w : g_width;
+        ch = want_h != 0 ? want_h : dh;
+        if (cw > g_width)
+            cw = g_width;
+        if (ch > dh)
+            ch = dh;
+        w->frame.w = cw + 2 * COMP_BORDER;
+        w->frame.h = ch + 2 * COMP_BORDER + title_h();
+        if (w->frame.w > g_width)
+            w->frame.w = g_width;
+        if (w->frame.h > dh)
+            w->frame.h = dh;
+        w->frame.x = (g_width - w->frame.w) / 2;
+        w->frame.y = (dh - w->frame.h) / 2;
+    }
+    w->win.x = w->frame.x + COMP_BORDER;
+    w->win.y = w->frame.y + COMP_BORDER + title_h();
+    w->win.w = w->frame.w - 2 * COMP_BORDER;
+    w->win.h = w->frame.h - 2 * COMP_BORDER - title_h();
+    win_focus_raise(idx); /* 置顶 + 重排 + 通知各窗重画 */
+    printf("compositor: window %d '%s' %ux%u scale %u (phys %umm)\n",
+           idx, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
+    if (send_win_geom(w) != 0)
+    {
+        win_teardown(idx, "GEOM failed", 1);
+        return -1;
+    }
+    return 0;
+}
+
+/* 排空指定槽位的 evt 管道残留（临时开读端抽干；调用方保证之后不再写） */
+void drain_evt_pipe_slot(int idx)
+{
+    char cpath[64];
+    char epath[64];
+    int t;
+
+    priv_pipe_path(cpath, epath, idx);
+    t = (int)open(epath, O_RDONLY | O_NONBLOCK);
+    if (t >= 0)
+    {
+        drain_fd(t);
+        close(t);
+    }
+}
+
+/* 点任务栏启动钮：双 fork 拉起 term；孙进程由 init 接管并回收 */
+void spawn_term(void)
+{
+    long pid = fork();
+
+    if (pid < 0)
+    {
+        printf("compositor: fork term failed\n");
+        return;
+    }
+    if (pid == 0)
+    {
+        long pid2 = fork();
+
+        if (pid2 < 0)
+            exit(1);
+        if (pid2 == 0)
+        {
+            char *const argv[] = {"term", NULL};
+
+            execve("/bin/term", argv, NULL);
+            printf("compositor: execve term failed\n");
+            exit(1);
+        }
+        exit(0); /* 中间进程退出，断开与 compositor 的父子关系 */
+    }
+    {
+        int st;
+
+        wait(&st); /* 回收中间进程（转瞬即逝，不久等） */
+    }
+    g_spawn_pending = 1;
+    g_spawn_ttl = 400; /* 约 2s 内等 CREATE，超时则允许再点 */
+    printf("compositor: spawn term requested\n");
+}
+
+/* 用户点关闭钮：下发 CLOSE（尽力），撕掉窗口并重排，其余窗重画 */
+void do_close(struct win *w)
+{
+    int idx;
+
+    if (w == NULL || !w->used)
+        return;
+    idx = (int)(w - g_wins);
+    printf("compositor: window %d close requested\n", idx);
+    g_closewin = -1;
+    g_dragwin = -1;
+    if (w->evtfd >= 0)
+    {
+        /* 先排空残留流式帧，再下发 CLOSE；teardown 时不再排空，
+           否则 CLOSE 还没被对端读走就被自己抽掉，对端只见 EOF 会重连 */
+        drain_evt_pipe_slot(idx);
+        evt_send_fd(w->evtfd, COMP_MSG_CLOSE, NULL, 0); /* 尽力通知 */
+    }
+    win_teardown(idx, "closed", 0);
+    /* 关掉的是焦点：把焦点给新的顶窗，再统一重排 */
+    if (g_focus < 0 && g_nwin > 0)
+    {
+        struct win *top = win_at(g_z[g_nwin - 1]);
+        uint32_t one = 1;
+
+        if (top != NULL)
+        {
+            top->focused = 1;
+            g_focus = g_z[g_nwin - 1];
+            evt_send_on(top, COMP_MSG_FOCUS, &one, sizeof(one));
+        }
+    }
+    layout_changed();
+}
+
+/* 与客户端握手：建 rendezvous 对（皆非阻塞，打开即返）；窗口等 CREATE 到达 */
+int ipc_handshake(void)
+{
+
+    if (g_cmdfd >= 0)
+        close(g_cmdfd);
+    if (g_evtfd >= 0)
+        close(g_evtfd);
+    g_cmdfd = -1;
+    g_evtfd = -1;
+    g_nwin = 0;
+    g_focus = -1;
+    g_dragwin = -1;
+    g_closewin = -1;
+    comp_reader_init(&g_cmdr);
+    if (mkfifo(COMP_CMD_FIFO, 0) != 0 && errno != EEXIST)
+    {
+        printf("compositor: mkfifo cmd failed\n");
+        return -1;
+    }
+    if (mkfifo(COMP_EVT_FIFO, 0) != 0 && errno != EEXIST)
+    {
+        printf("compositor: mkfifo evt failed\n");
+        return -1;
+    }
+    g_cmdfd = (int)open(COMP_CMD_FIFO, O_RDONLY | O_NONBLOCK);
+    if (g_cmdfd < 0)
+    {
+        printf("compositor: open cmd failed\n");
+        return -1;
+    }
+    g_evtfd = (int)open(COMP_EVT_FIFO, O_WRONLY | O_NONBLOCK);
+    if (g_evtfd < 0)
+    {
+        printf("compositor: open evt failed\n");
+        close(g_cmdfd);
+        g_cmdfd = -1;
+        return -1;
+    }
+    g_dragwin = -1;
+    g_closewin = -1;
+    g_spawn_armed = 0;
+    g_evt_drops = 0;
+    g_focus = -1; /* 等首个 CREATE 到达才算有焦点 */
+    printf("compositor: waiting for client...\n");
+    return 0;
+}
+
+/* rendezvous 轮询：只收 CREATE（其余忽略，EOF 常态静默）。返回 1 表示有活干 */
+int ipc_poll_rendezvous(void)
+{
+    int busy = 0;
+    int fr;
+    uint8_t *payload = g_payload;
+    comp_hdr_t *h = &g_cmdh;
+
+    if (g_spawn_pending && g_spawn_ttl > 0 && --g_spawn_ttl == 0)
+        g_spawn_pending = 0; /* 超时还没 CREATE，放行重点 */
+    if (g_cmdfd < 0)
+        return 0;
+    for (;;)
+    {
+        errno = 0;
+        fr = comp_reader_feed(&g_cmdr, g_cmdfd, h, payload,
+                              sizeof(g_payload));
+        if (fr == 0)
+            break;
+        if (fr < 0)
+            break; /* 无写端常态：rendezvous 空闲，保持静默 */
+        busy = 1;
+        if (h->type == COMP_MSG_CREATE)
+        {
+            if (on_create(payload, h->len) != 0)
+                printf("compositor: CREATE failed\n");
+        }
+        /* 其余类型在 rendezvous 上忽略 */
+    }
+    return busy;
+}
+
+/* 各窗口私有对轮询：FILL/TEXT/DESTROY/MOVE_REQ；新窗 EOF 宽限。返回 1 表示有活干 */
+int ipc_poll_privates(void)
+{
+    int busy = 0;
+    int wi;
+    comp_hdr_t *h = &g_cmdh;
+    uint8_t *payload = g_payload;
+    int fr;
+
+    for (wi = 0; wi < COMP_MAX_WIN; wi++)
+    {
+        struct win *cw = win_at(wi);
+
+        if (cw == NULL || cw->cmdfd < 0)
+            continue;
+        g_curw = cw;
+        for (;;)
+        {
+            errno = 0;
+            fr = comp_reader_feed(&cw->cmdr, cw->cmdfd, h, payload,
+                                  sizeof(g_payload));
+            if (fr == 0)
+            {
+                cw->eof_grace = 0;
+                break;
+            }
+            if (fr < 0)
+            {
+                /* 无写端：刚分配的窗对端可能还在 ASSIGN→open 路上，
+                   宽限 ~200 轮再判死刑；已建立连接的直接 teardown */
+                if (cw->established || ++cw->eof_grace > 200)
+                {
+                    win_teardown(wi, "cmd EOF", 1);
+                    refocus_top();
+                    layout_changed();
+                }
+                break;
+            }
+            busy = 1;
+            cw->established = 1;
+            cw->eof_grace = 0;
+            if (h->type == COMP_MSG_FILL)
+                exec_fill(payload);
+            else if (h->type == COMP_MSG_TEXT)
+                exec_text(payload, h->len);
+            else if (h->type == COMP_MSG_DESTROY)
+            {
+                win_teardown(wi, "DESTROY", 1);
+                refocus_top();
+                layout_changed();
+                break;
+            }
+            else if (h->type == COMP_MSG_MOVE_REQ)
+            {
+                if (h->len >= 8)
+                {
+                    int mx = (int)((uint32_t)payload[0] |
+                                   ((uint32_t)payload[1] << 8) |
+                                   ((uint32_t)payload[2] << 16) |
+                                   ((uint32_t)payload[3] << 24));
+                    int my = (int)((uint32_t)payload[4] |
+                                   ((uint32_t)payload[5] << 8) |
+                                   ((uint32_t)payload[6] << 16) |
+                                   ((uint32_t)payload[7] << 24));
+
+                    move_window(cw, mx, my);
+                }
+            }
+            /* CREATE 在私有对上非法：忽略 */
+        }
+        g_curw = NULL;
+    }
+    return busy;
+}
