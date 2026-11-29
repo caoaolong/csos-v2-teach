@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "frame.h"
 #include <stdio.h>
 #include <errno.h>
 #include <unistd.h>
@@ -8,6 +9,8 @@
 /* 事件缓冲放 bss（用户栈仅一页） */
 static input_event_t g_mevs[32];
 static input_event_t g_kevs[32];
+/* 上次指针下的可交互按钮签名：变化时触发一次重绘，做出悬停反馈 */
+static long g_hot_sig;
 
 /* 鼠标轮询：SYN 分组移动光标 + 点击状态机 + 转发悬停窗。返回 1 表示有活干 */
 int poll_mouse(int mfd)
@@ -18,6 +21,7 @@ int poll_mouse(int mfd)
     int mdy = 0;
     int mhave = 0;
     long nev;
+    unsigned long gen0 = g_layout_gen;
     input_event_t *mevs = g_mevs;
 
     errno = 0;
@@ -54,12 +58,18 @@ int poll_mouse(int mfd)
                     if (wi >= 0)
                     {
                         struct win *w = &g_wins[wi];
-                        int hit = hit_frame(w, g_cx, g_cy);
+                        int hit = frame_hit(w, g_cx, g_cy);
+                        int cap = frame_caption_at(w, g_cx, g_cy);
 
                         printf("compositor: left down @%u,%u win=%d hit=%d\n",
                                g_cx, g_cy, wi, hit);
-                        win_focus_raise(wi);
-                        if (hit == 1)
+                        /* 先 arm 再聚焦：focus 触发的重排会立刻画出按下态 */
+                        if (cap >= 0)
+                        {
+                            g_btnwin = wi;
+                            g_btnid = cap;
+                        }
+                        else if (hit == FRAME_HIT_TITLE && !w->maximized)
                         {
                             g_dragwin = wi;
                             g_drag_ox = (int)g_cx - (int)w->frame.x;
@@ -67,12 +77,7 @@ int poll_mouse(int mfd)
                             printf("compositor: drag start off=%d,%d\n",
                                    g_drag_ox, g_drag_oy);
                         }
-                        else if (hit == 3)
-                        {
-                            g_closewin = wi;
-                            printf("compositor: close armed @%u,%u\n",
-                                   g_cx, g_cy);
-                        }
+                        win_focus_raise(wi);
                     }
                     else if (in_taskbtn(g_cx, g_cy))
                     {
@@ -85,19 +90,36 @@ int poll_mouse(int mfd)
                         int zbi = winbtn_at(g_cx, g_cy);
 
                         if (zbi >= 0)
+                        {
+                            printf("compositor: taskbar switch %d\n",
+                                   g_z[zbi]);
                             win_focus_raise(g_z[zbi]);
+                        }
                     }
                 }
                 else
                 {
                     g_mbuttons &= (uint32_t)~0x01u;
-                    if (g_closewin >= 0)
+                    if (g_btnwin >= 0)
                     {
-                        int cw = g_closewin;
+                        int bw = g_btnwin;
+                        int bid = g_btnid;
 
-                        g_closewin = -1;
-                        if (hit_frame(&g_wins[cw], g_cx, g_cy) == 3)
-                            do_close(&g_wins[cw]);
+                        g_btnwin = -1;
+                        g_btnid = -1;
+                        /* 松开时仍在同一按钮上才算点击（按下后可滑出取消） */
+                        if (win_at(bw) != NULL &&
+                            frame_caption_at(&g_wins[bw], g_cx, g_cy) == bid)
+                        {
+                            printf("compositor: caption %d on window %d\n",
+                                   bid, bw);
+                            if (bid == CAP_CLOSE)
+                                do_close(&g_wins[bw]);
+                            else if (bid == CAP_MIN)
+                                win_minimize(&g_wins[bw]);
+                            else if (bid == CAP_MAX)
+                                win_toggle_max(&g_wins[bw]);
+                        }
                     }
                     else if (g_spawn_armed)
                     {
@@ -138,9 +160,13 @@ int poll_mouse(int mfd)
             g_cx = clamp_u32(nx, g_max_x);
             g_cy = clamp_u32(ny, g_max_y);
             cursor_paint(g_cx, g_cy, 0);
-            if (g_closewin >= 0 &&
-                hit_frame(&g_wins[g_closewin], g_cx, g_cy) != 3)
-                g_closewin = -1; /* 移出关闭钮，取消待关闭 */
+            if (g_btnwin >= 0 &&
+                (win_at(g_btnwin) == NULL ||
+                 frame_caption_at(&g_wins[g_btnwin], g_cx, g_cy) != g_btnid))
+            {
+                g_btnwin = -1; /* 移出按钮，取消待点击 */
+                g_btnid = -1;
+            }
             if (g_spawn_armed && !in_taskbtn(g_cx, g_cy))
                 g_spawn_armed = 0; /* 移出启动钮，取消待拉起 */
             if (g_dragwin >= 0)
@@ -176,6 +202,21 @@ int poll_mouse(int mfd)
             refocus_top();
             layout_changed();
             return 1;
+        }
+    }
+    /* 悬停目标变了才重绘：只补标题栏/任务栏，绝不重铺桌面（否则擦掉客户区）。
+     * 若本轮发生过布局重排，整屏已由 layout_changed 重画过，跳过以免把
+     * 旧焦点窗的标题栏盖到新顶窗上。 */
+    {
+        long sig = frame_hot_sig();
+
+        if (sig != g_hot_sig)
+        {
+            long old = g_hot_sig;
+
+            g_hot_sig = sig;
+            if (g_layout_gen == gen0)
+                frame_hot_repaint(old, sig);
         }
     }
     return 1;

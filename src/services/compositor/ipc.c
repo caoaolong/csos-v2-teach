@@ -252,10 +252,7 @@ static int on_create(const uint8_t *p, unsigned long len)
         w->frame.x = (g_width - w->frame.w) / 2;
         w->frame.y = (dh - w->frame.h) / 2;
     }
-    w->win.x = w->frame.x + COMP_BORDER;
-    w->win.y = w->frame.y + COMP_BORDER + title_h();
-    w->win.w = w->frame.w - 2 * COMP_BORDER;
-    w->win.h = w->frame.h - 2 * COMP_BORDER - title_h();
+    win_sync_client(w);
     win_focus_raise(idx); /* 置顶 + 重排 + 通知各窗重画 */
     printf("compositor: window %d '%s' %ux%u scale %u (phys %umm)\n",
            idx, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
@@ -328,7 +325,8 @@ void do_close(struct win *w)
         return;
     idx = (int)(w - g_wins);
     printf("compositor: window %d close requested\n", idx);
-    g_closewin = -1;
+    g_btnwin = -1;
+    g_btnid = -1;
     g_dragwin = -1;
     if (w->evtfd >= 0)
     {
@@ -367,7 +365,8 @@ int ipc_handshake(void)
     g_nwin = 0;
     g_focus = -1;
     g_dragwin = -1;
-    g_closewin = -1;
+    g_btnwin = -1;
+    g_btnid = -1;
     comp_reader_init(&g_cmdr);
     if (mkfifo(COMP_CMD_FIFO, 0) != 0 && errno != EEXIST)
     {
@@ -394,7 +393,8 @@ int ipc_handshake(void)
         return -1;
     }
     g_dragwin = -1;
-    g_closewin = -1;
+    g_btnwin = -1;
+    g_btnid = -1;
     g_spawn_armed = 0;
     g_evt_drops = 0;
     g_focus = -1; /* 等首个 CREATE 到达才算有焦点 */

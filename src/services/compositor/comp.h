@@ -11,6 +11,13 @@
 #include <input.h>
 #include <comp_ipc.h>
 
+/* 全局配色（窗框/任务栏/按钮组件共用） */
+#define COMP_BG_RGB 0x000F0F12u
+#define COMP_FG_RGB 0x00E8E8E8u
+#define COMP_DIM_FG 0x00888888u
+#define COMP_TITLE_ACTIVE 0x000078D7u
+#define COMP_TITLE_IDLE 0x00606060u
+
 /* 窗框几何（窗口布局与绘制共用） */
 #define COMP_BORDER 1
 
@@ -22,6 +29,9 @@ struct win
     comp_rect_t frame; /* 含标题栏/边框 */
     comp_rect_t win;   /* 客户区（裁剪与坐标原点） */
     char title[32];
+    int minimized;     /* 最小化：不绘制、不参与命中，任务栏标签常驻 */
+    int maximized;     /* 最大化：frame 铺满桌面，restore 存还原几何 */
+    comp_rect_t restore;
     int cmdfd; /* C→S 读端（私有对） */
     int evtfd; /* S→C 写端（私有对） */
     comp_reader_t cmdr;
@@ -38,13 +48,15 @@ extern int g_nwin;
 extern int g_focus; /* 聚焦槽位，-1=无 */
 extern uint32_t g_mbuttons; /* 按键电平：bit0 左 bit1 右 bit2 中 */
 extern int g_dragwin;       /* 正在拖拽的窗口槽位（单指针） */
-extern int g_closewin;      /* 关闭钮已 arm 的窗口槽位 */
+extern int g_btnwin;        /* 标题栏按钮已 arm 的窗口槽位，-1=无 */
+extern int g_btnid;         /* 已 arm 的按钮 id（CAP_*），-1=无 */
 extern int g_spawn_armed;   /* 在任务栏启动钮上按下，松开即拉起 */
 extern int g_spawn_pending; /* 已 fork 等对端 CREATE；防连点起两个 */
 extern int g_spawn_ttl;     /* pending 超时计数 */
 extern int g_drag_ox;       /* 抓取点相对窗左上角偏移 */
 extern int g_drag_oy;
 extern unsigned long g_evt_drops;
+extern unsigned long g_layout_gen; /* 布局/重排代数：输入层据此判断悬停重绘是否安全 */
 extern struct win *g_curw; /* 当前服务窗口（exec_* 用它定位客户区） */
 
 struct win *win_at(int idx);
@@ -56,9 +68,10 @@ void layout_changed(void);
 void win_focus_raise(int idx);
 void refocus_top(void);
 int move_window(struct win *w, int nx, int ny);
-int hit_frame(struct win *w, uint32_t x, uint32_t y);
+void win_sync_client(struct win *w);
+void win_minimize(struct win *w);
+void win_toggle_max(struct win *w);
 int hit_top(uint32_t x, uint32_t y);
-void close_rect(struct win *w, comp_rect_t *r);
 
 /* render.c：帧缓冲与绘制状态 */
 extern uint32_t *g_px;
@@ -77,6 +90,11 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
 void cursor_paint(uint32_t cx, uint32_t cy, int erase);
 void clear_screen(void);
 uint32_t clamp_u32(int v, uint32_t max);
+/* 裁剪绘制原语：按钮/窗框组件共用（坐标为屏坐标） */
+void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                    uint32_t color, const comp_rect_t *clip);
+void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
+                     uint32_t bg, const comp_rect_t *clip);
 void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
 uint32_t taskbar_h(void);
@@ -85,8 +103,9 @@ int in_taskbtn(uint32_t x, uint32_t y);
 void winbtn_rect(int n, comp_rect_t *r);
 int winbtn_at(uint32_t x, uint32_t y);
 void paint_taskbar(void);
+/* 只重画任务栏条：悬停反馈用，不碰桌面其余部分 */
+void repaint_taskbar(void);
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
-void draw_frame(struct win *w);
 void exec_fill(const uint8_t *p);
 void exec_text(const uint8_t *p, unsigned long len);
 

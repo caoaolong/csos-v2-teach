@@ -59,8 +59,7 @@ int main()
            g_width, g_height);
     if (ipc_handshake() != 0) /* 打开即返（皆非阻塞），等首个 CREATE 才算连接 */
         exit(1);
-    clear_screen();
-    cursor_paint(g_cx, g_cy, 0);
+    repaint_all(); /* 桌面 + 任务栏按钮 + 光标：无客户端时也要画全 */
     for (;;)
     {
         int busy = 0;

@@ -1,18 +1,15 @@
 #include "comp.h"
+#include "widget.h"
 #include "font.h"
 #include <gfx/cursor.h>
 
-#define COMP_BG_RGB 0x000F0F12u
-#define COMP_FG_RGB 0x00E8E8E8u
-#define COMP_TITLE_ACTIVE 0x000078D7u
-#define COMP_TITLE_IDLE 0x00606060u
 #define COMP_TITLE_H 28 /* 未缩放标题栏高，实际乘 g_scale */
 #define TASKBAR_H 28         /* 未缩放任务栏高，实际乘 g_scale */
 #define DESK_STRIPE 0x00161B21u  /* 壁纸暗纹 */
 #define TASKBAR_BG 0x002A2A30u   /* 任务栏底 */
 #define TASKBTN_FACE 0x00383840u /* 任务栏按钮面 */
 
-#define WINBTN_LABEL_MAX 10
+#define WINBTN_LABEL_MAX 10 /* 任务栏标签最多显示字符数 */
 
 uint32_t *g_px;
 uint32_t g_stride;
@@ -148,9 +145,9 @@ uint32_t clamp_u32(int v, uint32_t max)
     return (uint32_t)v;
 }
 
-/* 指定裁剪区画实心矩形（坐标为屏坐标） */
-static void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                           uint32_t color, const comp_rect_t *clip)
+/* 指定裁剪区画实心矩形（坐标为屏坐标；按钮/窗框组件共用） */
+void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                    uint32_t color, const comp_rect_t *clip)
 {
     uint32_t i;
     uint32_t j;
@@ -182,9 +179,9 @@ void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
     comp_fill_clip(x, y, w, h, color, &g_curw->win);
 }
 
-/* 在指定裁剪区画一个字形（按 g_scale 放大） */
-static void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
-                            uint32_t bg, const comp_rect_t *clip)
+/* 在指定裁剪区画一个字形（按 g_scale 放大；按钮/窗框组件共用） */
+void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
+                     uint32_t bg, const comp_rect_t *clip)
 {
     const uint8_t *g = comp_font_glyph(ch);
     uint32_t r;
@@ -306,59 +303,67 @@ int winbtn_at(uint32_t x, uint32_t y)
     return -1;
 }
 
-/* 画一个任务栏按钮（描边 + 面 + 文字） */
-static void paint_button(const comp_rect_t *btn, const char *label,
-                         uint32_t face, uint32_t fg)
-{
-    comp_rect_t clip;
-    uint32_t tyy;
-    int k;
-
-    clip = *btn;
-    comp_fill_clip(btn->x, btn->y, btn->w, 1, fg, &clip);
-    comp_fill_clip(btn->x, btn->y + btn->h - 1, btn->w, 1, fg, &clip);
-    comp_fill_clip(btn->x, btn->y, 1, btn->h, fg, &clip);
-    comp_fill_clip(btn->x + btn->w - 1, btn->y, 1, btn->h, fg, &clip);
-    comp_fill_clip(btn->x + 1, btn->y + 1, btn->w - 2, btn->h - 2, face,
-                   &clip);
-    tyy = btn->y + (btn->h > 16 * g_scale ? (btn->h - 16 * g_scale) / 2 : 1);
-    for (k = 0; k < WINBTN_LABEL_MAX && label[k] != '\0'; k++)
-        comp_glyph_clip(btn->x + (6 + k * COMP_FONT_W) * g_scale, tyy,
-                        label[k], fg, face, &clip);
-}
-
-/* 任务栏按钮行：启动钮 + 每窗一钮（聚焦高亮） */
+/* 任务栏按钮行：启动钮 + 每窗一钮（统一走全局按钮组件） */
 void paint_taskbar(void)
 {
-    comp_rect_t btn;
+    comp_rect_t r;
+    button_t b;
     int zi;
-    static const char tlabel[5] = {'t', 'e', 'r', 'm', '\0'};
 
-    taskbtn_rect(&btn);
-    if (btn.w != 0)
+    taskbtn_rect(&r);
+    if (r.w != 0)
     {
         /* 无空槽则灰显，点之不重开 */
         int full = (g_nwin >= COMP_MAX_WIN);
-        uint32_t face = full ? TASKBAR_BG : TASKBTN_FACE;
-        uint32_t fg = full ? 0x00888888u : COMP_FG_RGB;
 
-        paint_button(&btn, tlabel, face, fg);
+        btn_init(&b, &r, BTN_ICON_TEXT, "term", BTN_STYLE_TASKBAR);
+        b.base = full ? TASKBAR_BG : TASKBTN_FACE;
+        b.fg = full ? COMP_DIM_FG : COMP_FG_RGB;
+        btn_set_state(&b, btn_hit(&b, g_cx, g_cy), g_spawn_armed, full);
+        btn_paint(&b);
     }
     for (zi = 0; zi < g_nwin; zi++)
     {
         struct win *w = win_at(g_z[zi]);
-        comp_rect_t b;
 
         if (w == NULL)
             continue;
-        winbtn_rect(zi, &b);
-        if (b.w == 0)
+        winbtn_rect(zi, &r);
+        if (r.w == 0)
             break;
+        btn_init(&b, &r, BTN_ICON_TEXT, w->title, BTN_STYLE_TASKBAR);
         if (w->focused)
-            paint_button(&b, w->title, COMP_TITLE_ACTIVE, COMP_FG_RGB);
+        {
+            b.base = COMP_TITLE_ACTIVE;
+            b.fg = COMP_FG_RGB;
+        }
+        else if (w->minimized)
+        {
+            b.base = TASKBAR_BG;
+            b.fg = 0x00777777u;
+            b.muted = 1;
+        }
         else
-            paint_button(&b, w->title, TASKBAR_BG, 0x00888888u);
+        {
+            b.base = TASKBAR_BG;
+            b.fg = COMP_DIM_FG;
+        }
+        btn_set_state(&b, btn_hit(&b, g_cx, g_cy), 0, 0);
+        btn_paint(&b);
     }
+}
+
+/* 只重画任务栏条：悬停反馈用，不碰桌面其余部分 */
+void repaint_taskbar(void)
+{
+    uint32_t bh = taskbar_h();
+
+    if (g_height <= bh)
+        return;
+    cursor_paint(g_cx, g_cy, 1);
+    paint_desktop_rect(0, g_height - bh, g_width, bh);
+    paint_taskbar();
+    cursor_paint(g_cx, g_cy, 0);
 }
 
 /* 重画桌面区（壁纸条纹 + 任务栏底）：不碰光标，调用方先藏光标 */
@@ -402,74 +407,6 @@ uint32_t title_h(void)
     return COMP_TITLE_H * g_scale;
 }
 
-/* 标题栏颜色：聚焦亮蓝，失焦灰 */
-static uint32_t title_color(int focused)
-{
-    return focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
-}
-
-/* 关闭按钮：标题栏右侧方块；边长 th-8*scale，边距 4*scale */
-void close_rect(struct win *w, comp_rect_t *r)
-{
-    uint32_t th = title_h();
-    uint32_t side = th > 8 * g_scale ? th - 8 * g_scale : th;
-    uint32_t m = 4 * g_scale;
-
-    r->w = side;
-    r->h = side;
-    r->x = w->frame.x + w->frame.w - COMP_BORDER - m - side;
-    r->y = w->frame.y + COMP_BORDER + m;
-}
-
-/* 画窗框：1px 边框 + 标题栏 + 标题文本 + 关闭按钮 */
-void draw_frame(struct win *w)
-{
-    uint32_t th = title_h();
-    uint32_t i;
-    uint32_t color = title_color(w->focused);
-    comp_rect_t clip;
-    comp_rect_t cb;
-
-    if (w == NULL || !w->used)
-        return;
-    cursor_paint(g_cx, g_cy, 1); /* 边框重画前先藏光标 */
-    /* 边框（整框描边） */
-    clip.x = 0;
-    clip.y = 0;
-    clip.w = g_width;
-    clip.h = g_height;
-    comp_fill_clip(w->frame.x, w->frame.y, w->frame.w, 1, color, &clip);
-    comp_fill_clip(w->frame.x, w->frame.y + w->frame.h - 1, w->frame.w, 1, color, &clip);
-    comp_fill_clip(w->frame.x, w->frame.y, 1, w->frame.h, color, &clip);
-    comp_fill_clip(w->frame.x + w->frame.w - 1, w->frame.y, 1, w->frame.h, color, &clip);
-    /* 标题栏 */
-    clip.x = w->frame.x;
-    clip.y = w->frame.y;
-    clip.w = w->frame.w;
-    clip.h = w->frame.h;
-    comp_fill_clip(w->frame.x + 1, w->frame.y + 1, w->frame.w - 2, th, color, &clip);
-    close_rect(w, &cb);
-    for (i = 0; i < 31 && w->title[i] != '\0'; i++)
-    {
-        uint32_t tx;
-
-        tx = w->frame.x + 2 + 8 * g_scale + i * COMP_FONT_W * g_scale;
-        if (tx + COMP_FONT_W * g_scale > cb.x)
-            break; /* 给关闭按钮留位 */
-        comp_glyph_clip(tx, w->frame.y + 1 + 6 * g_scale, w->title[i],
-                        COMP_FG_RGB, color, &clip);
-    }
-    /* 关闭按钮：描边方块 + X */
-    comp_fill_clip(cb.x, cb.y, cb.w, 1, COMP_FG_RGB, &clip);
-    comp_fill_clip(cb.x, cb.y + cb.h - 1, cb.w, 1, COMP_FG_RGB, &clip);
-    comp_fill_clip(cb.x, cb.y, 1, cb.h, COMP_FG_RGB, &clip);
-    comp_fill_clip(cb.x + cb.w - 1, cb.y, 1, cb.h, COMP_FG_RGB, &clip);
-    comp_glyph_clip(cb.x + (cb.w > 8 * g_scale ? (cb.w - 8 * g_scale) / 2 : 0),
-                    cb.y + (cb.h > 16 * g_scale ? (cb.h - 16 * g_scale) / 2 : 0),
-                    'X', COMP_FG_RGB, color, &clip);
-    cursor_paint(g_cx, g_cy, 0);
-}
-
 /* 执行客户端 FILL 命令（窗口相对坐标） */
 void exec_fill(const uint8_t *p)
 {
@@ -484,9 +421,10 @@ void exec_fill(const uint8_t *p)
     uint32_t color = (uint32_t)p[16] | ((uint32_t)p[17] << 8) |
                      ((uint32_t)p[18] << 16) | ((uint32_t)p[19] << 24);
 
+    if (g_curw == NULL || g_curw->minimized)
+        return;
     cursor_paint(g_cx, g_cy, 1); /* 先藏光标，FILL 可能盖住它 */
-    if (g_curw != NULL)
-        comp_fill(g_curw->win.x + x, g_curw->win.y + y, w, h, color);
+    comp_fill(g_curw->win.x + x, g_curw->win.y + y, w, h, color);
     cursor_paint(g_cx, g_cy, 0); /* FILL 后重存：若已同位显示则无操作 */
 }
 
@@ -510,7 +448,7 @@ void exec_text(const uint8_t *p, unsigned long len)
     n = (unsigned long)p[12] | ((unsigned long)p[13] << 8);
     if (14 + n > len)
         return;
-    if (g_curw == NULL)
+    if (g_curw == NULL || g_curw->minimized)
         return;
     cursor_paint(g_cx, g_cy, 1); /* 先藏光标，文本可能盖住它 */
     for (i = 0; i < n; i++)
