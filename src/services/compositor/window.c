@@ -7,7 +7,7 @@
 struct win g_wins[COMP_MAX_WIN];
 int g_z[COMP_MAX_WIN]; /* z 序，底→顶 */
 int g_nwin;
-int g_focus; /* 聚焦槽位，-1=无 */
+int g_focus;         /* 聚焦槽位，-1=无 */
 uint32_t g_mbuttons; /* 按键电平：bit0 左 bit1 右 bit2 中 */
 int g_dragwin = -1;  /* 正在拖拽的窗口槽位（单指针） */
 int g_closewin = -1; /* 关闭钮已 arm 的窗口槽位 */
@@ -96,20 +96,22 @@ void win_teardown(int idx, const char *why, int drain_evt)
         g_closewin = -1;
 }
 
-/* 全量重排：桌面 + 由底到顶画框 + 任务栏（调用方先藏光标） */
-void repaint_all(void)
+void repaint_all()
 {
     int zi;
 
+    cursor_paint(g_cx, g_cy, 1); /* 藏：以下绘制不经保存区 */
     paint_desktop_rect(0, 0, g_width, g_height);
     for (zi = 0; zi < g_nwin; zi++)
     {
         struct win *w = win_at(g_z[zi]);
 
         if (w != NULL)
-            draw_frame(w);
+            draw_frame(w); /* 内部 hide/show 幂等，结束时光标是显的 */
     }
+    cursor_paint(g_cx, g_cy, 1); /* 任务栏前再藏：frame 末尾已重显 */
     paint_taskbar();
+    cursor_paint(g_cx, g_cy, 0); /* 收尾重存，全帧干净 */
 }
 
 /* 布局变化后：重排 + 给所有窗发整窗 EXPOSE（客户端重画内容） */

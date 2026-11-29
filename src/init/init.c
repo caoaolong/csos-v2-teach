@@ -51,9 +51,8 @@ static long start_term()
 
 int main()
 {
-    /* 按序启动服务：先 compositor 建 fifo，再启动 term */
     long compositor_pid = start_compositor();
-    long term_pid = start_term();
+    long term_pid = -1;
 
     /* 进入子进程监控循环 */
     for (;;)
