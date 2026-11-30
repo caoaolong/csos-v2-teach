@@ -232,13 +232,16 @@ static int on_create(const uint8_t *p, unsigned long len)
         w->title[2] = 'n';
         w->title[3] = '\0';
     }
-    /* 客户区：0=占满桌面（任务栏以上）；所有窗口最大化居中层叠，靠任务栏钮切换 */
+    /* 客户区：0=默认浮动尺寸（3/4 桌面）；新窗层叠错开，可拖动/缩放 */
     {
         uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
                                              : g_height;
+        int off;
+        int cx0;
+        int cy0;
 
-        cw = want_w != 0 ? want_w : g_width;
-        ch = want_h != 0 ? want_h : dh;
+        cw = want_w != 0 ? want_w : g_width * 3 / 4;
+        ch = want_h != 0 ? want_h : dh * 3 / 4;
         if (cw > g_width)
             cw = g_width;
         if (ch > dh)
@@ -249,8 +252,24 @@ static int on_create(const uint8_t *p, unsigned long len)
             w->frame.w = g_width;
         if (w->frame.h > dh)
             w->frame.h = dh;
-        w->frame.x = (g_width - w->frame.w) / 2;
-        w->frame.y = (dh - w->frame.h) / 2;
+        /* 层叠：按当前窗口数错开 48px 一格，范围 ±120，居中展开 */
+        off = (int)((unsigned)g_nwin * 48u) % 240 - 120;
+        cx0 = (int)((g_width - w->frame.w) / 2) + off;
+        cy0 = (int)((dh - w->frame.h) / 2) + off;
+        if (cx0 < 0)
+            cx0 = 0;
+        if (cy0 < 0)
+            cy0 = 0;
+        if ((uint32_t)cx0 + w->frame.w > g_width)
+            cx0 = (int)(g_width - w->frame.w);
+        if ((uint32_t)cy0 + w->frame.h > dh)
+            cy0 = (int)(dh - w->frame.h);
+        if (cx0 < 0)
+            cx0 = 0;
+        if (cy0 < 0)
+            cy0 = 0;
+        w->frame.x = (uint32_t)cx0;
+        w->frame.y = (uint32_t)cy0;
     }
     win_sync_client(w);
     win_focus_raise(idx); /* 置顶 + 重排 + 通知各窗重画 */

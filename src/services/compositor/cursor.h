@@ -6,13 +6,17 @@
 
 #include "comp.h"
 
-/* 光标形状；形状表在 cursor.c，需要新形状时在此追加并登记点阵 */
+/* 光标形状；形状表在 cursor.c，需要新形状时在此追加并登记 */
 enum
 {
     CURSOR_SHAPE_ARROW = 0, /* 默认：桌面/标题栏 */
     CURSOR_SHAPE_IBEAM,     /* 客户区文本 */
     CURSOR_SHAPE_HAND,      /* 可点击按钮（标题栏三钮/任务栏） */
     CURSOR_SHAPE_MOVE,      /* 拖拽窗口中 */
+    CURSOR_SHAPE_EW,        /* 左右缩放 */
+    CURSOR_SHAPE_NS,        /* 上下缩放 */
+    CURSOR_SHAPE_NESW,      /* 左下-右上缩放 */
+    CURSOR_SHAPE_NWSE,      /* 左上-右下缩放 */
     CURSOR_SHAPE_COUNT
 };
 

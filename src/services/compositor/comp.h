@@ -58,6 +58,8 @@ extern int g_drag_ox;       /* 抓取点相对窗左上角偏移 */
 extern int g_drag_oy;
 extern unsigned long g_evt_drops;
 extern unsigned long g_layout_gen; /* 布局/重排代数：输入层据此判断悬停重绘是否安全 */
+extern int g_resizewin;  /* 正在缩放的窗口槽位（单指针），-1=无 */
+extern int g_resize_mode; /* 缩放模式（FRAME_HIT_* 边框/角码） */
 extern struct win *g_curw; /* 当前服务窗口（exec_* 用它定位客户区） */
 
 struct win *win_at(int idx);
@@ -71,6 +73,7 @@ void layout_changed(void);
 int win_focus_raise(int idx);
 void refocus_top(void);
 int move_window(struct win *w, int nx, int ny);
+int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy);
 void win_sync_client(struct win *w);
 void win_minimize(struct win *w);
 void win_toggle_max(struct win *w);

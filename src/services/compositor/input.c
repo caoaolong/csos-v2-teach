@@ -79,6 +79,13 @@ int poll_mouse(int mfd)
                             printf("compositor: drag start off=%d,%d\n",
                                    g_drag_ox, g_drag_oy);
                         }
+                        else if (FRAME_HIT_IS_RESIZE(hit) && !w->maximized)
+                        {
+                            g_resizewin = wi;
+                            g_resize_mode = hit;
+                            printf("compositor: resize start mode=%d\n",
+                                   hit);
+                        }
                         changed = win_focus_raise(wi);
                         /* 已聚焦窗不重排：按下态只需定点重画标题栏，
                          * 不能整屏重绘（否则每次点击都闪一下） */
@@ -151,6 +158,12 @@ int poll_mouse(int mfd)
                         printf("compositor: drag end\n");
                         g_dragwin = -1;
                     }
+                    else if (g_resizewin >= 0)
+                    {
+                        printf("compositor: resize end\n");
+                        g_resizewin = -1;
+                        g_resize_mode = -1;
+                    }
                 }
                 mhave = 1;
             }
@@ -201,6 +214,18 @@ int poll_mouse(int mfd)
                                 (int)g_cy - g_drag_oy);
                 else
                     g_dragwin = -1;
+            }
+            else if (g_resizewin >= 0)
+            {
+                struct win *rw = win_at(g_resizewin);
+
+                if (rw != NULL)
+                    resize_window(rw, g_resize_mode, g_cx, g_cy);
+                else
+                {
+                    g_resizewin = -1;
+                    g_resize_mode = -1;
+                }
             }
             mdx = 0;
             mdy = 0;

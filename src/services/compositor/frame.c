@@ -87,14 +87,51 @@ int frame_caption_at(struct win *w, uint32_t x, uint32_t y)
 
 int frame_hit(struct win *w, uint32_t x, uint32_t y)
 {
+    uint32_t fx;
+    uint32_t fy;
+    uint32_t fw;
+    uint32_t fh;
+    uint32_t grab;
+
     if (w == NULL || !w->used || w->minimized)
         return FRAME_HIT_NONE;
-    if (x < w->frame.x || x >= w->frame.x + w->frame.w ||
-        y < w->frame.y || y >= w->frame.y + w->frame.h)
+    fx = w->frame.x;
+    fy = w->frame.y;
+    fw = w->frame.w;
+    fh = w->frame.h;
+    if (x < fx || x >= fx + fw || y < fy || y >= fy + fh)
         return FRAME_HIT_NONE;
     if (frame_caption_at(w, x, y) >= 0)
         return FRAME_HIT_CAPTION;
-    if (y < w->frame.y + COMP_BORDER + title_h())
+    if (!w->maximized)
+    {
+        /* 边角优先于边，边优先于标题栏/客户区 */
+        grab = 6 * g_scale;
+        if (grab < 4)
+            grab = 4;
+        if (fw > grab && fh > grab)
+        {
+            if (x < fx + grab && y < fy + grab)
+                return FRAME_HIT_CORNER_TL;
+            if (x >= fx + fw - grab && y < fy + grab)
+                return FRAME_HIT_CORNER_TR;
+            if (x < fx + grab && y >= fy + fh - grab)
+                return FRAME_HIT_CORNER_BL;
+            if (x >= fx + fw - grab && y >= fy + fh - grab)
+                return FRAME_HIT_CORNER_BR;
+        }
+        if (fw > 2 * grab)
+        {
+            if (x < fx + grab)
+                return FRAME_HIT_BORDER_L;
+            if (x >= fx + fw - grab)
+                return FRAME_HIT_BORDER_R;
+        }
+        if (fh > 2 * grab && y >= fy + fh - grab)
+            return FRAME_HIT_BORDER_B;
+        /* 顶边归标题栏：拖拽移动 */
+    }
+    if (y < fy + COMP_BORDER + title_h())
         return FRAME_HIT_TITLE;
     return FRAME_HIT_CLIENT;
 }

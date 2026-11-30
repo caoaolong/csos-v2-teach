@@ -22,6 +22,12 @@ uint32_t g_cy;
 uint32_t g_max_x;
 uint32_t g_max_y;
 
+/* 可见区裁剪工作区：放 bss（用户栈仅一页）；单线程，调用方即算即用 */
+#define CLIP_RECTS_MAX 64
+
+static comp_rect_t g_clip_a[CLIP_RECTS_MAX];
+static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
+
 /* 光标下像素保存区与绘制已移入 cursor.c（热点偏移、多形状） */
 
 /* 帧缓冲与字号初始化：DPI>140 用 2x；无物理尺寸按高度保底；光标居中 */
@@ -163,6 +169,158 @@ void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg)
     if (g_curw == NULL)
         return;
     comp_glyph_clip(x, y, ch, fg, bg, &g_curw->win);
+}
+
+/* 交集（屏坐标，64 位算端点防客户端超大值回绕）：空返回 0 */
+static int rect_inter(uint32_t ax, uint32_t ay, uint32_t aw, uint32_t ah,
+                      uint32_t bx, uint32_t by, uint32_t bw, uint32_t bh,
+                      comp_rect_t *out)
+{
+    uint64_t x0 = ax > bx ? (uint64_t)ax : (uint64_t)bx;
+    uint64_t y0 = ay > by ? (uint64_t)ay : (uint64_t)by;
+    uint64_t x1 = (uint64_t)ax + aw < (uint64_t)bx + bw ? (uint64_t)ax + aw
+                                                       : (uint64_t)bx + bw;
+    uint64_t y1 = (uint64_t)ay + ah < (uint64_t)by + bh ? (uint64_t)ay + ah
+                                                       : (uint64_t)by + bh;
+
+    if (x1 <= x0 || y1 <= y0 || x0 >= g_width || y0 >= g_height)
+        return 0;
+    if (x1 > g_width)
+        x1 = g_width;
+    if (y1 > g_height)
+        y1 = g_height;
+    out->x = (uint32_t)x0;
+    out->y = (uint32_t)y0;
+    out->w = (uint32_t)(x1 - x0);
+    out->h = (uint32_t)(y1 - y0);
+    return out->w != 0 && out->h != 0;
+}
+
+/* r 减去 o：把差集子矩形追加到 out（容量 cap），返回追加块数 */
+static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
+                      comp_rect_t *out, int cap)
+{
+    uint64_t rx0 = r->x;
+    uint64_t ry0 = r->y;
+    uint64_t rx1 = (uint64_t)r->x + r->w;
+    uint64_t ry1 = (uint64_t)r->y + r->h;
+    uint64_t ox0 = o->x;
+    uint64_t oy0 = o->y;
+    uint64_t ox1 = (uint64_t)o->x + o->w;
+    uint64_t oy1 = (uint64_t)o->y + o->h;
+    uint64_t ix0 = rx0 > ox0 ? rx0 : ox0;
+    uint64_t iy0 = ry0 > oy0 ? ry0 : oy0;
+    uint64_t ix1 = rx1 < ox1 ? rx1 : ox1;
+    uint64_t iy1 = ry1 < oy1 ? ry1 : oy1;
+    int n = 0;
+
+    if (ix1 <= ix0 || iy1 <= iy0)
+    {
+        /* 不相交：原样保留 */
+        if (n < cap)
+        {
+            out[n] = *r;
+            n++;
+        }
+        return n;
+    }
+    /* 上条带 / 下条带 / 中左 / 中右（调用方保证 r 已屏裁剪，无回绕） */
+    if (iy0 > ry0 && n < cap)
+    {
+        out[n].x = (uint32_t)rx0;
+        out[n].y = (uint32_t)ry0;
+        out[n].w = (uint32_t)(rx1 - rx0);
+        out[n].h = (uint32_t)(iy0 - ry0);
+        n++;
+    }
+    if (ry1 > iy1 && n < cap)
+    {
+        out[n].x = (uint32_t)rx0;
+        out[n].y = (uint32_t)iy1;
+        out[n].w = (uint32_t)(rx1 - rx0);
+        out[n].h = (uint32_t)(ry1 - iy1);
+        n++;
+    }
+    if (ix0 > rx0 && n < cap)
+    {
+        out[n].x = (uint32_t)rx0;
+        out[n].y = (uint32_t)iy0;
+        out[n].w = (uint32_t)(ix0 - rx0);
+        out[n].h = (uint32_t)(iy1 - iy0);
+        n++;
+    }
+    if (rx1 > ix1 && n < cap)
+    {
+        out[n].x = (uint32_t)ix1;
+        out[n].y = (uint32_t)iy0;
+        out[n].w = (uint32_t)(rx1 - ix1);
+        out[n].h = (uint32_t)(iy1 - iy0);
+        n++;
+    }
+    return n;
+}
+
+/* 求屏矩形 (x,y,w,h) 在本窗客户区内、且未被上层可见窗遮住的子矩形。
+ * 结果写入 g_clip_a，返回块数（0=全被遮住）。容量耗尽时保留余块
+ * 不再细分（宁可多画，不丢内容）。 */
+static int clip_visible(struct win *w, uint32_t x, uint32_t y,
+                        uint32_t ww, uint32_t hh)
+{
+    comp_rect_t first;
+    int n;
+    int zi;
+    int zpos = -1;
+    int k;
+
+    if (w == NULL)
+        return 0;
+    if (!rect_inter(x, y, ww, hh, w->win.x, w->win.y, w->win.w, w->win.h,
+                    &first))
+        return 0;
+    g_clip_a[0] = first;
+    n = 1;
+    for (zi = 0; zi < g_nwin; zi++)
+    {
+        if (g_z[zi] == (int)(w - g_wins))
+        {
+            zpos = zi;
+            break;
+        }
+    }
+    if (zpos < 0)
+        return n;
+    /* 从上往下逐个减去上层可见窗的窗框（含标题栏/边框，都遮挡） */
+    for (zi = g_nwin - 1; zi > zpos; zi--)
+    {
+        struct win *o = win_at(g_z[zi]);
+        int m = 0;
+
+        if (o == NULL || o == w || o->minimized)
+            continue;
+        for (k = 0; k < n; k++)
+        {
+            int added;
+
+            if (m >= CLIP_RECTS_MAX)
+                break;
+            added = rect_minus(&g_clip_a[k], &o->frame,
+                               &g_clip_b[m], CLIP_RECTS_MAX - m);
+            m += added;
+            if (m >= CLIP_RECTS_MAX && k + 1 < n)
+            {
+                /* 容量耗尽：剩余未裁剪的块原样保留 */
+                for (k++; k < n && m < CLIP_RECTS_MAX; k++)
+                    g_clip_b[m++] = g_clip_a[k];
+                break;
+            }
+        }
+        for (k = 0; k < m; k++)
+            g_clip_a[k] = g_clip_b[k];
+        n = m;
+        if (n <= 0)
+            return 0;
+    }
+    return n;
 }
 
 /* 任务栏 term 按钮区（屏坐标）；矮屏无任务栏时 w=h=0 */
@@ -353,7 +511,7 @@ uint32_t title_h(void)
     return COMP_TITLE_H * g_scale;
 }
 
-/* 执行客户端 FILL 命令（窗口相对坐标） */
+/* 执行客户端 FILL 命令（窗口相对坐标）：只画未被上层窗遮住的部分 */
 void exec_fill(const uint8_t *p)
 {
     uint32_t x = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -366,20 +524,27 @@ void exec_fill(const uint8_t *p)
                  ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
     uint32_t color = (uint32_t)p[16] | ((uint32_t)p[17] << 8) |
                      ((uint32_t)p[18] << 16) | ((uint32_t)p[19] << 24);
+    int n;
+    int i;
 
     if (g_curw == NULL || g_curw->minimized)
         return;
     cursor_paint(g_cx, g_cy, 1); /* 先藏光标，FILL 可能盖住它 */
-    comp_fill(g_curw->win.x + x, g_curw->win.y + y, w, h, color);
+    n = clip_visible(g_curw, g_curw->win.x + x, g_curw->win.y + y, w, h);
+    for (i = 0; i < n; i++)
+        comp_fill(g_clip_a[i].x, g_clip_a[i].y, g_clip_a[i].w,
+                  g_clip_a[i].h, color);
     cursor_paint(g_cx, g_cy, 0); /* FILL 后重存：若已同位显示则无操作 */
 }
 
-/* 执行客户端 TEXT 命令（窗口相对坐标） */
+/* 执行客户端 TEXT 命令（窗口相对坐标）：逐字只画可见部分 */
 void exec_text(const uint8_t *p, unsigned long len)
 {
     uint32_t x;
     uint32_t y;
     uint32_t color;
+    uint32_t cw;
+    uint32_t chh;
     unsigned long n;
     unsigned long i;
 
@@ -396,9 +561,19 @@ void exec_text(const uint8_t *p, unsigned long len)
         return;
     if (g_curw == NULL || g_curw->minimized)
         return;
+    cw = COMP_FONT_W * g_scale;
+    chh = COMP_FONT_H * g_scale;
     cursor_paint(g_cx, g_cy, 1); /* 先藏光标，文本可能盖住它 */
     for (i = 0; i < n; i++)
-        comp_glyph(g_curw->win.x + x + (uint32_t)(i * COMP_FONT_W * g_scale),
-                   g_curw->win.y + y, (char)p[14 + i], color, COMP_BG_RGB);
+    {
+        uint32_t gx = g_curw->win.x + x + (uint32_t)(i * COMP_FONT_W * g_scale);
+        uint32_t gy = g_curw->win.y + y;
+        int m = clip_visible(g_curw, gx, gy, cw, chh);
+        int k;
+
+        for (k = 0; k < m; k++)
+            comp_glyph_clip(gx, gy, (char)p[14 + i], color, COMP_BG_RGB,
+                            &g_clip_a[k]);
+    }
     cursor_paint(g_cx, g_cy, 0); /* 文本后重存：若已同位显示则无操作 */
 }

@@ -14,6 +14,8 @@ uint32_t g_mbuttons; /* 按键电平：bit0 左 bit1 右 bit2 中 */
 int g_dragwin = -1;  /* 正在拖拽的窗口槽位（单指针） */
 int g_btnwin = -1;   /* 标题栏按钮已 arm 的窗口槽位 */
 int g_btnid = -1;    /* 已 arm 的按钮 id（CAP_*） */
+int g_resizewin = -1;  /* 正在缩放的窗口槽位（单指针） */
+int g_resize_mode = -1; /* 缩放模式（FRAME_HIT_* 边框/角码） */
 int g_spawn_armed;   /* 在任务栏启动钮上按下，松开即拉起 */
 int g_spawn_pending; /* 已 fork 等对端 CREATE；防连点起两个 */
 int g_spawn_ttl;     /* pending 超时计数 */
@@ -113,6 +115,11 @@ void win_teardown(int idx, const char *why, int drain_evt)
         g_focus = -1;
     if (g_dragwin == idx)
         g_dragwin = -1;
+    if (g_resizewin == idx)
+    {
+        g_resizewin = -1;
+        g_resize_mode = -1;
+    }
     if (g_btnwin == idx)
     {
         g_btnwin = -1;
@@ -275,6 +282,100 @@ int move_window(struct win *w, int nx, int ny)
     printf("compositor: window moved to %d,%d\n", nx, ny);
     /* 拖动重排：只给“被移动窗之外”的可见窗发 EXPOSE（移动会露出它们），
      * 被移动窗由 WIN_GEOM 自行重画，避免同一次移动两次全量重画。 */
+    {
+        comp_rect_t dmg;
+        int zi;
+
+        dmg.x = 0;
+        dmg.y = 0;
+        dmg.w = 0;
+        dmg.h = 0;
+        repaint_layout();
+        for (zi = 0; zi < g_nwin; zi++)
+        {
+            struct win *o = win_at(g_z[zi]);
+
+            if (o != NULL && o != w && !o->minimized)
+                evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
+        }
+    }
+    return send_win_geom(w);
+}
+
+/* 缩放窗口：mode 为 FRAME_HIT_* 边框/角码，(cx,cy) 为当前指针。
+ * 固定对边，只动抓取边；钳制到桌面且不小于最小尺寸。成功返回 0。 */
+#define RESIZE_MIN_W 200
+#define RESIZE_MIN_H 120
+
+int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
+{
+    /* 窗框不得压住任务栏：活动区为屏高减任务栏高 */
+    uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
+    int x0;
+    int y0;
+    int x1;
+    int y1;
+    int left;
+    int top;
+
+    if (w == NULL || !w->used || w->maximized || !FRAME_HIT_IS_RESIZE(mode))
+        return -1;
+    x0 = (int)w->frame.x;
+    y0 = (int)w->frame.y;
+    x1 = x0 + (int)w->frame.w;
+    y1 = y0 + (int)w->frame.h;
+    left = (mode == FRAME_HIT_BORDER_L || mode == FRAME_HIT_CORNER_TL ||
+            mode == FRAME_HIT_CORNER_BL);
+    top = (mode == FRAME_HIT_CORNER_TL || mode == FRAME_HIT_CORNER_TR);
+    if (left)
+        x0 = (int)cx;
+    else
+        x1 = (int)cx + 1; /* 指针所在像素计入 */
+    if (top)
+        y0 = (int)cy;
+    else if (mode != FRAME_HIT_BORDER_L && mode != FRAME_HIT_BORDER_R)
+        y1 = (int)cy + 1;
+    /* 最小尺寸：只回调动边 */
+    if (x1 - x0 < RESIZE_MIN_W)
+    {
+        if (left)
+            x0 = x1 - RESIZE_MIN_W;
+        else
+            x1 = x0 + RESIZE_MIN_W;
+    }
+    if (y1 - y0 < RESIZE_MIN_H)
+    {
+        if (top)
+            y0 = y1 - RESIZE_MIN_H;
+        else
+            y1 = y0 + RESIZE_MIN_H;
+    }
+    /* 钳制到桌面：只回调动边（对边固定且此前合法） */
+    if (left && x0 < 0)
+        x0 = 0;
+    if (!left && x1 > (int)g_width)
+        x1 = (int)g_width;
+    if (top && y0 < 0)
+        y0 = 0;
+    if (!top && (mode == FRAME_HIT_BORDER_B ||
+                 mode == FRAME_HIT_CORNER_BL ||
+                 mode == FRAME_HIT_CORNER_BR) &&
+        y1 > (int)dh)
+        y1 = (int)dh;
+    if (x1 - x0 < RESIZE_MIN_W || y1 - y0 < RESIZE_MIN_H)
+        return -1;
+    if ((uint32_t)x0 == w->frame.x && (uint32_t)y0 == w->frame.y &&
+        (uint32_t)(x1 - x0) == w->frame.w &&
+        (uint32_t)(y1 - y0) == w->frame.h)
+        return 0;
+    w->frame.x = (uint32_t)x0;
+    w->frame.y = (uint32_t)y0;
+    w->frame.w = (uint32_t)(x1 - x0);
+    w->frame.h = (uint32_t)(y1 - y0);
+    win_sync_client(w);
+    printf("compositor: window resized to %dx%d @%d,%d\n",
+           x1 - x0, y1 - y0, x0, y0);
+    /* 与移动同策略：重排，只给其它可见窗发 EXPOSE，被缩窗走 WIN_GEOM */
     {
         comp_rect_t dmg;
         int zi;

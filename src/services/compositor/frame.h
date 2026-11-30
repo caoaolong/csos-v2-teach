@@ -12,6 +12,17 @@
 #define FRAME_HIT_TITLE 1  /* 标题栏空白：拖拽移动 */
 #define FRAME_HIT_CLIENT 2 /* 客户区 */
 #define FRAME_HIT_CAPTION 3 /* 标题栏按钮（具体 id 用 frame_caption_at） */
+/* 边框/角：拖拽缩放（最大化时不出现，见 frame_hit） */
+#define FRAME_HIT_BORDER_L 4
+#define FRAME_HIT_BORDER_R 5
+#define FRAME_HIT_BORDER_B 6
+#define FRAME_HIT_CORNER_TL 7
+#define FRAME_HIT_CORNER_TR 8
+#define FRAME_HIT_CORNER_BL 9
+#define FRAME_HIT_CORNER_BR 10
+/* 是否缩放命中（边框/角） */
+#define FRAME_HIT_IS_RESIZE(h) \
+    ((h) >= FRAME_HIT_BORDER_L && (h) <= FRAME_HIT_CORNER_BR)
 
 /* 标题栏按钮 id */
 enum

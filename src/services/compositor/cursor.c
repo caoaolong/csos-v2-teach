@@ -5,6 +5,10 @@
 #include <gfx/cursors/ibeam.h>
 #include <gfx/cursors/hand.h>
 #include <gfx/cursors/move.h>
+#include <gfx/cursors/ew.h>
+#include <gfx/cursors/ns.h>
+#include <gfx/cursors/nesw.h>
+#include <gfx/cursors/nwse.h>
 
 /* 光标模块：形状表 + 热点偏移绘制 + 悬停选形。
  *
@@ -36,6 +40,14 @@ static const struct cursor_shape g_shapes[CURSOR_SHAPE_COUNT] = {
      CURSOR_HAND_HOTSPOT_X, CURSOR_HAND_HOTSPOT_Y},
     {CURSOR_MOVE, CURSOR_MOVE_WIDTH, CURSOR_MOVE_HEIGHT,
      CURSOR_MOVE_HOTSPOT_X, CURSOR_MOVE_HOTSPOT_Y},
+    {CURSOR_EW, CURSOR_EW_WIDTH, CURSOR_EW_HEIGHT,
+     CURSOR_EW_HOTSPOT_X, CURSOR_EW_HOTSPOT_Y},
+    {CURSOR_NS, CURSOR_NS_WIDTH, CURSOR_NS_HEIGHT,
+     CURSOR_NS_HOTSPOT_X, CURSOR_NS_HOTSPOT_Y},
+    {CURSOR_NESW, CURSOR_NESW_WIDTH, CURSOR_NESW_HEIGHT,
+     CURSOR_NESW_HOTSPOT_X, CURSOR_NESW_HOTSPOT_Y},
+    {CURSOR_NWSE, CURSOR_NWSE_WIDTH, CURSOR_NWSE_HEIGHT,
+     CURSOR_NWSE_HOTSPOT_X, CURSOR_NWSE_HOTSPOT_Y},
 };
 
 static uint32_t g_cursor_save[CURSOR_SAVE_W * CURSOR_SAVE_H];
@@ -140,11 +152,26 @@ void cursor_paint(uint32_t cx, uint32_t cy, int erase)
     g_cursor_visible = 1;
 }
 
-/* 按指针位置选形：拖拽中 > 标题栏按钮 > 客户区文本 > 任务栏按钮 > 默认 */
+/* 边框/角命中码 → 缩放光标形状 */
+static int resize_shape(int hit)
+{
+    if (hit == FRAME_HIT_BORDER_L || hit == FRAME_HIT_BORDER_R)
+        return CURSOR_SHAPE_EW;
+    if (hit == FRAME_HIT_BORDER_B)
+        return CURSOR_SHAPE_NS;
+    if (hit == FRAME_HIT_CORNER_TL || hit == FRAME_HIT_CORNER_BR)
+        return CURSOR_SHAPE_NWSE;
+    return CURSOR_SHAPE_NESW;
+}
+
+/* 按指针位置选形：缩放中 > 拖拽中 > 边框 > 标题栏按钮 > 客户区文本 >
+ * 任务栏按钮 > 默认 */
 static int cursor_pick(void)
 {
     int wi;
 
+    if (g_resizewin >= 0)
+        return resize_shape(g_resize_mode);
     if (g_dragwin >= 0)
         return CURSOR_SHAPE_MOVE;
     wi = hit_top(g_cx, g_cy);
@@ -157,6 +184,8 @@ static int cursor_pick(void)
             return CURSOR_SHAPE_HAND;
         if (hit == FRAME_HIT_CLIENT)
             return CURSOR_SHAPE_IBEAM;
+        if (FRAME_HIT_IS_RESIZE(hit) && !w->maximized)
+            return resize_shape(hit);
         return CURSOR_SHAPE_ARROW;
     }
     if (in_taskbtn(g_cx, g_cy))
