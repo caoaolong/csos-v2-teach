@@ -309,6 +309,17 @@ void refocus_top(void)
     }
 }
 
+/* 两窗框是否有任一像素重叠 */
+static int frame_overlap(const comp_rect_t *a, const comp_rect_t *b)
+{
+    uint32_t ax1 = a->x + a->w;
+    uint32_t ay1 = a->y + a->h;
+    uint32_t bx1 = b->x + b->w;
+    uint32_t by1 = b->y + b->h;
+
+    return a->x < bx1 && b->x < ax1 && a->y < by1 && b->y < ay1;
+}
+
 /* 移动窗口：重排重画，下发新几何；最大化状态下固定铺满，忽略拖动 */
 int move_window(struct win *w, int nx, int ny)
 {
@@ -334,41 +345,44 @@ int move_window(struct win *w, int nx, int ny)
     if ((uint32_t)nx == w->frame.x && (uint32_t)ny == w->frame.y)
         return 0;
     {
-        /* 拖拽前已置顶，客户区像素整体有效：直接搬运，
-         * 被移动窗随后只收 WIN_GEOM（网格不变则客户端免重画）。 */
+        /* 拖拽前已置顶，客户区像素整体有效：先搬运，再只补被腾出的
+         * 桌面条带（跳过其它可见窗），最后画新窗框。全程不擦客户区，
+         * 网格不变的纯移动无需任何客户端重画——从根上消掉
+         * “整屏擦掉→等客户端重画”这一帧的闪烁。blit 在此是保留机制，
+         * 不再是旧流程里“搬完即被整屏擦掉”的无用功。 */
         uint32_t th = title_h();
         uint32_t ox = w->frame.x;
         uint32_t oy = w->frame.y;
+        comp_rect_t oldf = w->frame;
+        comp_rect_t dmg;
+        int zi;
 
         cursor_paint(g_cx, g_cy, 1); /* 搬运前后藏光标，防残影 */
         blit_rect(ox + COMP_BORDER, oy + COMP_BORDER + th, w->win.w,
                   w->win.h, (uint32_t)nx + COMP_BORDER,
                   (uint32_t)ny + COMP_BORDER + th);
+        w->frame.x = (uint32_t)nx;
+        w->frame.y = (uint32_t)ny;
+        win_sync_client(w);
+        paint_move_gap(w, &oldf);
+        frame_paint(w); /* 只画边框/标题栏，不碰客户区；内部光标幂等 */
         cursor_paint(g_cx, g_cy, 0);
-    }
-    w->frame.x = (uint32_t)nx;
-    w->frame.y = (uint32_t)ny;
-    win_sync_client(w);
-    /* 拖动重排：只给“被移动窗之外”的可见窗发 EXPOSE（移动会露出它们），
-     * 被移动窗由 WIN_GEOM 自行重画，避免同一次移动两次全量重画。 */
-    {
-        comp_rect_t dmg;
-        int zi;
-
+        g_layout_gen++; /* 悬停层据此跳过过期定点重绘 */
+        /* 只给被腾出区域真正压住的可见窗发 EXPOSE（露出才需重画） */
         dmg.x = 0;
         dmg.y = 0;
         dmg.w = 0;
         dmg.h = 0;
-        repaint_layout();
         for (zi = 0; zi < g_nwin; zi++)
         {
             struct win *o = g_z[zi];
 
-            if (o != NULL && o != w && !o->minimized)
+            if (o != NULL && o != w && !o->minimized &&
+                frame_overlap(&o->frame, &oldf))
                 evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
         }
     }
-    return send_win_geom(w);
+    return send_win_geom_move(w); /* 只下发几何+焦点，不带 EXPOSE */
 }
 
 /* 缩放窗口：mode 为 FRAME_HIT_* 边框/角码，(cx,cy) 为当前指针。

@@ -269,6 +269,123 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
     }
 }
 
+/* 移动重绘的桌面部分：oldf 为移动前窗框（调用方已更新 w->frame）。
+ * 只补被腾出的条带（oldf 减新窗框，至多 4 块），且跳过仍被其它
+ * 可见窗盖住的地方；新窗框由调用方画。被移动窗须已置顶，此时
+ * 客户区像素整体有效，无需任何客户端重画。 */
+static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
+                      comp_rect_t *out, int cap);
+void paint_move_gap(struct win *w, const comp_rect_t *oldf)
+{
+    comp_rect_t strips[4];
+    int ns = 0;
+    uint32_t ox = oldf->x;
+    uint32_t oy = oldf->y;
+    uint32_t ow = oldf->w;
+    uint32_t oh = oldf->h;
+    uint32_t nx = w->frame.x;
+    uint32_t ny = w->frame.y;
+    uint32_t nw = w->frame.w;
+    uint32_t nh = w->frame.h;
+    uint32_t my0 = oy > ny ? oy : ny;
+    uint32_t my1 = oy + oh < ny + nh ? oy + oh : ny + nh;
+    int s;
+
+    if (ny > oy)
+    {
+        /* 顶部条带钳在旧框内：新框整体在旧框下方时只取旧框高 */
+        uint32_t ty1 = ny < oy + oh ? ny : oy + oh;
+
+        if (ty1 > oy)
+        {
+            strips[ns].x = ox;
+            strips[ns].y = oy;
+            strips[ns].w = ow;
+            strips[ns].h = ty1 - oy;
+            ns++;
+        }
+    }
+    {
+        uint32_t by0 = ny + nh > oy ? ny + nh : oy;
+
+        if (oy + oh > by0)
+        {
+            strips[ns].x = ox;
+            strips[ns].y = by0;
+            strips[ns].w = ow;
+            strips[ns].h = oy + oh - by0;
+            ns++;
+        }
+    }
+    if (my1 > my0)
+    {
+        /* 左右条带必须钳在旧框内：新框整体偏出旧框时取整宽 */
+        uint32_t lx1 = nx < ox + ow ? nx : ox + ow;
+
+        if (lx1 > ox)
+        {
+            strips[ns].x = ox;
+            strips[ns].y = my0;
+            strips[ns].w = lx1 - ox;
+            strips[ns].h = my1 - my0;
+            ns++;
+        }
+        {
+            uint32_t rx0 = nx + nw > ox ? nx + nw : ox;
+
+            if (ox + ow > rx0)
+            {
+                strips[ns].x = rx0;
+                strips[ns].y = my0;
+                strips[ns].w = ox + ow - rx0;
+                strips[ns].h = my1 - my0;
+                ns++;
+            }
+        }
+    }
+    for (s = 0; s < ns; s++)
+    {
+        int n = 1;
+        int zi;
+        int k;
+
+        g_clip_a[0] = strips[s];
+        for (zi = 0; zi < g_nwin; zi++)
+        {
+            struct win *o = g_z[zi];
+            int m = 0;
+
+            if (o == NULL || o == w || o->minimized)
+                continue;
+            for (k = 0; k < n; k++)
+            {
+                int added;
+
+                if (m >= CLIP_RECTS_MAX)
+                    break;
+                added = rect_minus(&g_clip_a[k], &o->frame,
+                                   &g_clip_b[m], CLIP_RECTS_MAX - m);
+                m += added;
+                if (m >= CLIP_RECTS_MAX && k + 1 < n)
+                {
+                    /* 容量耗尽：剩余未裁剪的块原样保留 */
+                    for (k++; k < n && m < CLIP_RECTS_MAX; k++)
+                        g_clip_b[m++] = g_clip_a[k];
+                    break;
+                }
+            }
+            for (k = 0; k < m; k++)
+                g_clip_a[k] = g_clip_b[k];
+            n = m;
+            if (n <= 0)
+                break;
+        }
+        for (k = 0; k < n; k++)
+            paint_desktop_rect(g_clip_a[k].x, g_clip_a[k].y,
+                               g_clip_a[k].w, g_clip_a[k].h);
+    }
+}
+
 /* 在窗口内画一个字形（按 g_scale 放大，裁剪到当前服务窗口） */
 void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg)
 {

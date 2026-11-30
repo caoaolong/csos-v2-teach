@@ -135,6 +135,30 @@ int send_win_geom(struct win *w)
     return send_cursor(w); /* CREATE 后客户端立即拿到初始光标位置 */
 }
 
+/* 移动落位用：只下发几何 + 焦点 + 光标，不带 EXPOSE。
+ * 客户区像素已由 blit 原位保留、网格不变无需重画；
+ * 旧 send_win_geom 的尾随 EXPOSE 会逼客户端整窗重画，
+ * 与本轮 present 之间形成“擦掉→重画”的可见闪烁。 */
+int send_win_geom_move(struct win *w)
+{
+    comp_win_t gw;
+    uint32_t focused;
+
+    if (w == NULL)
+        return -1;
+    focused = w->focused ? 1u : 0u;
+    gw.x = w->win.x;
+    gw.y = w->win.y;
+    gw.w = w->win.w;
+    gw.h = w->win.h;
+    gw.scale = g_scale;
+    if (evt_send_on(w, COMP_MSG_WIN_GEOM, &gw, sizeof(gw)) != 0)
+        return -1;
+    if (evt_send_on(w, COMP_MSG_FOCUS, &focused, sizeof(focused)) != 0)
+        return -1;
+    return send_cursor(w);
+}
+
 /* CREATE 建窗：分配空槽 + 私有对，回 ASSIGN；客户端切私有对后收几何 */
 static int on_create(const uint8_t *p, unsigned long len)
 {

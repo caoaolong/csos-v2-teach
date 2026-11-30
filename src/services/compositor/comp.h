@@ -124,6 +124,8 @@ void paint_taskbar(void);
 /* 只重画任务栏条：悬停反馈用，不碰桌面其余部分 */
 void repaint_taskbar(void);
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+/* 移动重绘的桌面部分：oldf 为移动前窗框，只补被腾出的条带 */
+void paint_move_gap(struct win *w, const comp_rect_t *oldf);
 
 /* cursor.c：光标形状与绘制（热点偏移、悬停选形） */
 void cursor_init(void);
@@ -141,6 +143,7 @@ int evt_send_on(struct win *w, uint16_t type, const void *payload,
 int forward_events(struct win *w, const input_event_t *evs, long nev);
 int send_cursor(struct win *w);
 int send_win_geom(struct win *w);
+int send_win_geom_move(struct win *w); /* 移动落位：几何+焦点，不带 EXPOSE */
 void spawn_term(void);
 void do_close(struct win *w);
 int ipc_handshake(void);
