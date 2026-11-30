@@ -53,10 +53,6 @@ typedef struct task
 task_t *sched_current();
 #define current (sched_current())
 
-/* syscall 入口栈顶 / 用户栈暂存（syscall_entry.S 用；调度器按当前用户任务维护前者） */
-extern uint64_t syscall_kstack_top;
-extern uint64_t syscall_user_rsp;
-
 /* PID=1 的 init 任务：孤儿的 reparent 目标 */
 extern task_t *g_init_task;
 

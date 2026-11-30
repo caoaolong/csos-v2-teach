@@ -22,8 +22,8 @@ int g_shift;
 int g_ctrl;
 
 /* 行编辑状态：行内光标 + 输入起始格 + 历史 */
-unsigned long g_cur;   /* 行内光标 0..g_line_len */
-uint32_t g_lsx;        /* 本行输入起始格（prompt 末尾） */
+unsigned long g_cur; /* 行内光标 0..g_line_len */
+uint32_t g_lsx;      /* 本行输入起始格（prompt 末尾） */
 uint32_t g_lsy;
 unsigned long g_vis_len; /* 当前已渲染的行字符数 */
 char g_hist[HIST_N][SHELL_MAX_LINE + 1];
@@ -136,6 +136,18 @@ int shell_redraw(void)
     disp_goto(g_cur);
     g_vis_len = g_line_len;
     return 0;
+}
+
+int shell_reanchor(void)
+{
+    if (!shell_anchor_ok())
+    {
+        if (term_putc('\n') != 0)
+            return -1;
+        return shell_prompt();
+    }
+    g_cur = 0;
+    return shell_redraw();
 }
 
 /* prompt 后原样重打当前行（补全列目录用，此时显示光标==锚点） */

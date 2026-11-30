@@ -245,10 +245,24 @@ int cursor_show(void)
 int full_redraw(void)
 {
     uint32_t cy;
+    uint32_t rx;
+    uint32_t bw;
 
     g_cursor_on = 0; /* 整屏重写，光标条已失效 */
-    if (send_fill(0, 0, g_ww, g_wh, TERM_BG) != 0)
-        return -1;
+    /* 只清网格之外的余白条带（右/下不满一格处）：文本区由逐行重画
+     * 完全覆盖，无需先整屏清黑（清黑是拖动闪烁的主因） */
+    rx = cell_x(g_cols);
+    bw = cell_y(g_rows);
+    if (g_ww > 0 && rx < g_ww)
+    {
+        if (send_fill(rx, 0, g_ww - rx, g_wh, TERM_BG) != 0)
+            return -1;
+    }
+    if (g_wh > 0 && bw < g_wh)
+    {
+        if (send_fill(0, bw, g_ww, g_wh - bw, TERM_BG) != 0)
+            return -1;
+    }
     for (cy = 0; cy + 1 < g_rows; cy++)
     {
         if (draw_row(cy) != 0)

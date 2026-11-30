@@ -18,23 +18,25 @@
 #include <kernel/memory/vmm.h>
 
 #define MSR_EFER 0xC0000080
-#define MSR_STAR 0xC0000081
-#define MSR_LSTAR 0xC0000082
-#define MSR_FMASK 0xC0000084
 
 #define EFER_SCE (1ULL << 0) /* 允许 SYSCALL/SYSRET */
 
 void init_syscall()
 {
-    wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_SCE);
-    wrmsr(MSR_STAR,
-          ((uint64_t)USER32_CS_SEG << 48) |
-              ((uint64_t)KERNEL_CODE_SEG << 32));
-    wrmsr(MSR_LSTAR, (uint64_t)(uintptr_t)syscall_entry);
-    wrmsr(MSR_FMASK, 0);
-
-    fput_string("[SYSCALL] syscall/sysret ready lstar=0x%llx\n",
-                (unsigned long long)(uintptr_t)syscall_entry);
+    /* 系统调用走 int 0x80（DPL3 中断门）：CPU 硬件经 TSS rsp0 原子切栈
+     * 并压好 ss/rsp/rflags/cs/rip，interrupt.S 统一补压 GPR。
+     * 旧方案（SYSCALL 指令 + 软件两步换栈到全局 syscall_kstack_top），
+     * 换栈窗口可被 IRQ 打断，内核上下文会被压进用户栈并被用户数据
+     * 覆写（曾致拖拽时内核 ret 到 0x2020202020202020 后 #GP 复位）。 */
+    set_interrupt_gate(SYSCALL_TRAP_VECTOR,
+                       (uint64_t)(uintptr_t)interrupt_handler_syscall,
+                       KERNEL_CODE_SEG,
+                       GATE_ATTR_P | GATE_ATTR_DPL3 | GATE_TYPE_SYSCALL);
+    /* 防御：清掉 EFER.SCE，残留的 syscall 指令会立刻 #UD 暴露，
+     * 不会跳进固件遗留的 LSTAR 野地址 */
+    wrmsr(MSR_EFER, rdmsr(MSR_EFER) & ~EFER_SCE);
+    fput_string("[SYSCALL] int 0x80 gate ready (vector=%u)\n",
+                (unsigned)SYSCALL_TRAP_VECTOR);
 }
 
 static int user_mem_ok(uint64_t vaddr, uint64_t size)

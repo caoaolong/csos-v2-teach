@@ -87,3 +87,9 @@ interrupt_handler yield,            34,     0, 1
 /* mouse: IRQ12 -> 0x2c */
 interrupt_handler mouse,            44,     0, 0
 interrupt_handler spurious,         255,    0, 0
+
+/* syscall: 0x80（DPL3 中断门，见 init_syscall）
+ * 用户态 int $0x80 进入：CPU 硬件经 TSS rsp0 原子切栈并压好
+ * ss/rsp/rflags/cs/rip，本宏补压 GPR——与定时器抢占同构，
+ * 换栈无软件窗口，内核上下文永不落进用户栈。 */
+interrupt_handler syscall,          128,    0, 0

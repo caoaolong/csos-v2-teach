@@ -136,6 +136,7 @@ void cursor_paint(uint32_t cx, uint32_t cy, int erase)
             return;
         restore_at(g_cursor_px, g_cursor_py, g_cursor_drawn);
         g_cursor_visible = 0;
+        g_dirty = 1;
         return;
     }
     if (g_cursor_visible)
@@ -150,6 +151,7 @@ void cursor_paint(uint32_t cx, uint32_t cy, int erase)
     g_cursor_py = cy;
     g_cursor_drawn = g_cursor_cur;
     g_cursor_visible = 1;
+    g_dirty = 1;
 }
 
 /* 边框/角命中码 → 缩放光标形状 */
@@ -168,16 +170,15 @@ static int resize_shape(int hit)
  * 任务栏按钮 > 默认 */
 static int cursor_pick(void)
 {
-    int wi;
+    struct win *w;
 
-    if (g_resizewin >= 0)
+    if (g_resizewin != NULL)
         return resize_shape(g_resize_mode);
-    if (g_dragwin >= 0)
+    if (g_dragwin != NULL)
         return CURSOR_SHAPE_MOVE;
-    wi = hit_top(g_cx, g_cy);
-    if (wi >= 0)
+    w = hit_top(g_cx, g_cy);
+    if (w != NULL)
     {
-        struct win *w = &g_wins[wi];
         int hit = frame_hit(w, g_cx, g_cy);
 
         if (hit == FRAME_HIT_CAPTION)

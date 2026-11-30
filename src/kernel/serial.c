@@ -18,12 +18,19 @@ static void serial_putchar(char c)
     outb(COM1, (uint8_t)c);
 }
 
+/* VGA 文本镜像：仅裸机文本模式调试用；80x25=2000 格写满即回卷。
+ * cursor 若不设上限会随串口输出无限增长，写穿 VGA 窗口
+ * （0xB8000+2*cursor）一路推进到内核物理内存。 */
+#define VGA_TEXT_CELLS (80 * 25)
+
 static void serial_write_bytes(const char *s)
 {
     static size_t cursor = 0;
 
     for (; *s; s++)
     {
+        if (cursor >= VGA_TEXT_CELLS)
+            cursor = 0;
         VGA_ADDR[cursor++] = (uint16_t)*s | 0x0F00;
         serial_putchar(*s);
     }

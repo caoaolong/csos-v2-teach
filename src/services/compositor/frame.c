@@ -28,7 +28,7 @@ void frame_caption_rect(struct win *w, int id, comp_rect_t *r)
     r->y = 0;
     r->w = 0;
     r->h = 0;
-    if (w == NULL || !w->used || side == 0)
+    if (w == NULL || side == 0)
         return;
     /* 三钮 + 间距 + 右/上边距必须放得下，否则整组隐藏 */
     need = 3 * side + 2 * gap + m + COMP_BORDER;
@@ -65,14 +65,14 @@ void frame_caption_button(struct win *w, int id, button_t *b)
     b->fg = w->focused ? COMP_FG_RGB : 0x00D0D0D0u;
     b->danger = (id == CAP_CLOSE) ? 1 : 0;
     btn_set_state(b, btn_hit(b, g_cx, g_cy),
-                  g_btnwin == (int)(w - g_wins) && g_btnid == id, 0);
+                  g_btnwin == w && g_btnid == id, 0);
 }
 
 int frame_caption_at(struct win *w, uint32_t x, uint32_t y)
 {
     int id;
 
-    if (w == NULL || !w->used || w->minimized)
+    if (w == NULL || w->minimized)
         return CAP_NONE;
     for (id = CAP_MIN; id <= CAP_CLOSE; id++)
     {
@@ -93,7 +93,7 @@ int frame_hit(struct win *w, uint32_t x, uint32_t y)
     uint32_t fh;
     uint32_t grab;
 
-    if (w == NULL || !w->used || w->minimized)
+    if (w == NULL || w->minimized)
         return FRAME_HIT_NONE;
     fx = w->frame.x;
     fy = w->frame.y;
@@ -190,7 +190,7 @@ void frame_paint(struct win *w)
     uint32_t color;
     comp_rect_t clip;
 
-    if (w == NULL || !w->used || w->minimized)
+    if (w == NULL || w->minimized)
         return;
     cursor_paint(g_cx, g_cy, 1); /* 边框重画前先藏光标 */
     color = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
@@ -210,21 +210,27 @@ void frame_paint(struct win *w)
 
 void frame_paint_caption(struct win *w)
 {
-    if (w == NULL || !w->used || w->minimized)
+    if (w == NULL || w->minimized)
         return;
     cursor_paint(g_cx, g_cy, 1);
     paint_caption_body(w);
     cursor_paint(g_cx, g_cy, 0);
 }
 
-/* 按签名只重画一个热区（标题栏或任务栏），不重铺桌面/客户区 */
+/* 按签名只重画一个热区（标题栏或任务栏），不重铺桌面/客户区。
+ * 标题栏签名里带的是窗口 seq（永不复用），通过 win_by_seq 回找；
+ * 窗口已关则找不到，直接跳过。 */
 static void hot_paint(long sig)
 {
     if (sig >= 0x1000000L && sig < 0x2000000L)
     {
-        int wi = (int)((sig - 0x1000000L) / 8);
-        struct win *w = win_at(wi);
+        unsigned long seq = (unsigned long)((sig - 0x1000000L) / 8);
+        int id = (int)((sig - 0x1000000L) % 8);
+        struct win *w;
 
+        if (id < CAP_MIN || id > CAP_CLOSE)
+            return;
+        w = win_by_seq(seq);
         if (w != NULL)
             frame_paint_caption(w);
     }
@@ -242,15 +248,15 @@ void frame_hot_repaint(long old_sig, long new_sig)
 
 long frame_hot_sig(void)
 {
-    int wi = hit_top(g_cx, g_cy);
+    struct win *hw = hit_top(g_cx, g_cy);
     int id;
     int zi;
 
-    if (wi >= 0)
+    if (hw != NULL)
     {
-        id = frame_caption_at(&g_wins[wi], g_cx, g_cy);
+        id = frame_caption_at(hw, g_cx, g_cy);
         if (id >= 0)
-            return 0x1000000L + (long)wi * 8 + id;
+            return 0x1000000L + (long)hw->seq * 8 + id;
     }
     if (in_taskbtn(g_cx, g_cy))
         return 0x2000000L;

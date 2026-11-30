@@ -21,10 +21,10 @@
 /* 窗框几何（窗口布局与绘制共用） */
 #define COMP_BORDER 1
 
-/* 窗口槽位：window.c 拥有 */
+/* 窗口对象：堆分配，window.c 拥有；各模块只存指针，不存槽位号。
+ * seq 全局递增永不复用：任务栏排序、悬停签名、私有管道命名都用它。 */
 struct win
 {
-    int used;
     int focused;
     comp_rect_t frame; /* 含标题栏/边框 */
     comp_rect_t win;   /* 客户区（裁剪与坐标原点） */
@@ -41,45 +41,50 @@ struct win
     int cursor_sent; /* 光标已同步 */
     uint32_t sent_cx;
     uint32_t sent_cy;
+    struct win *tnext; /* 创建顺序链表（任务栏用） */
+    struct win *tprev;
 };
 
-extern struct win g_wins[COMP_MAX_WIN];
-extern int g_z[COMP_MAX_WIN]; /* z 序，底→顶存槽位号 */
-extern int g_nwin;
-extern int g_focus; /* 聚焦槽位，-1=无 */
+extern struct win **g_z; /* z 序指针数组，底→顶（动态扩容） */
+extern int g_nwin;       /* 存活窗口数 */
+extern struct win *g_focus; /* 聚焦窗口，NULL=无 */
 extern uint32_t g_mbuttons; /* 按键电平：bit0 左 bit1 右 bit2 中 */
-extern int g_dragwin;       /* 正在拖拽的窗口槽位（单指针） */
-extern int g_btnwin;        /* 标题栏按钮已 arm 的窗口槽位，-1=无 */
-extern int g_btnid;         /* 已 arm 的按钮 id（CAP_*），-1=无 */
-extern int g_spawn_armed;   /* 在任务栏启动钮上按下，松开即拉起 */
+extern struct win *g_dragwin; /* 正在拖拽的窗口（单指针） */
+extern struct win *g_btnwin;  /* 标题栏按钮已 arm 的窗口，NULL=无 */
+extern int g_btnid;     /* 已 arm 的按钮 id（CAP_*），-1=无 */
+extern int g_spawn_armed; /* 在任务栏启动钮上按下，松开即拉起 */
 extern int g_spawn_pending; /* 已 fork 等对端 CREATE；防连点起两个 */
 extern int g_spawn_ttl;     /* pending 超时计数 */
 extern int g_drag_ox;       /* 抓取点相对窗左上角偏移 */
 extern int g_drag_oy;
 extern unsigned long g_evt_drops;
 extern unsigned long g_layout_gen; /* 布局/重排代数：输入层据此判断悬停重绘是否安全 */
-extern int g_resizewin;  /* 正在缩放的窗口槽位（单指针），-1=无 */
-extern int g_resize_mode; /* 缩放模式（FRAME_HIT_* 边框/角码） */
+extern struct win *g_resizewin; /* 正在缩放的窗口（单指针），NULL=无 */
+extern int g_resize_mode;       /* 缩放模式（FRAME_HIT_* 边框/角码） */
 extern struct win *g_curw; /* 当前服务窗口（exec_* 用它定位客户区） */
 
-struct win *win_at(int idx);
-int win_alloc(void);
-void win_unlink_z(int idx);
-void win_teardown(int idx, const char *why, int drain_evt);
+struct win *win_new(void); /* 堆分配并挂入 z 序/创建链表；失败返回 NULL */
+struct win *win_first(void); /* 创建顺序遍历起点（ipc 轮询用） */
+struct win *win_next(struct win *w);
+void win_unlink_z(struct win *w);
+struct win *win_by_seq(unsigned long seq); /* 按建窗序号回找（悬停签名用） */
+void win_teardown(struct win *w, const char *why, int drain_evt);
 void repaint_all(void);
 void repaint_layout(void);
 void layout_changed(void);
 /* 返回 1=焦点/z 序/可见性有变化（已重排）；0=本来就在顶层聚焦（未重画） */
-int win_focus_raise(int idx);
+int win_focus_raise(struct win *w);
 void refocus_top(void);
 int move_window(struct win *w, int nx, int ny);
 int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy);
 void win_sync_client(struct win *w);
 void win_minimize(struct win *w);
 void win_toggle_max(struct win *w);
-int hit_top(uint32_t x, uint32_t y);
-/* 第 n 个任务栏标签对应的窗口槽位（按建窗序号稳定排列）；无则 -1 */
-int taskbar_nth(int n);
+struct win *hit_top(uint32_t x, uint32_t y);
+/* 第 n 个任务栏标签对应的窗口（按建窗序号稳定排列）；无则 NULL */
+struct win *taskbar_nth(int n);
+/* 当前任务栏标签总数（伸缩排布用） */
+int taskbar_count(void);
 
 /* render.c：帧缓冲与绘制状态 */
 extern uint32_t *g_px;
@@ -92,6 +97,7 @@ extern uint32_t g_cx;
 extern uint32_t g_cy;
 extern uint32_t g_max_x;
 extern uint32_t g_max_y;
+extern int g_dirty; /* 本轮有绘制：主循环收尾需 present_frame */
 
 void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
                  uint32_t phys_w_mm);
@@ -104,6 +110,11 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                      uint32_t bg, const comp_rect_t *clip);
 void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
+/* 块搬移（屏坐标）：拖动窗口时整体搬运客户区像素，重叠安全 */
+void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
+               uint32_t dx, uint32_t dy);
+/* 脏了就整帧搬运上屏；主循环收尾调用，一轮最多一次 */
+void present_frame(void);
 uint32_t taskbar_h(void);
 uint32_t title_h(void);
 int in_taskbtn(uint32_t x, uint32_t y);
@@ -124,7 +135,7 @@ void exec_text(const uint8_t *p, unsigned long len);
 
 /* ipc.c：与客户端的管道协议 */
 void drain_fd(int fd);
-void drain_evt_pipe_slot(int idx);
+void drain_evt_pipe_slot(unsigned id);
 int evt_send_on(struct win *w, uint16_t type, const void *payload,
                 unsigned long len);
 int forward_events(struct win *w, const input_event_t *evs, long nev);

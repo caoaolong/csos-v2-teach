@@ -4,15 +4,19 @@
 
 int errno; /* wait 失败时按内核回传填值 */
 
+/* 用户态系统调用：int 0x80（DPL3 中断门，内核经 TSS rsp0 原子切栈）。
+ * 中断门保留全部 GPR，只有 rax 被内核写入返回值。 */
+_Static_assert(SYSCALL_TRAP_VECTOR == 0x80, "abi: trap vector");
+
 static long syscall1(long num, long arg)
 {
     long ret;
 
     __asm__ volatile(
-        "syscall"
+        "int $0x80"
         : "=a"(ret)
         : "a"(num), "D"(arg)
-        : "rcx", "r11", "memory");
+        : "memory");
     return ret;
 }
 
@@ -27,10 +31,10 @@ static long syscall3(long num, long a, long b, long c)
     long ret;
 
     __asm__ volatile(
-        "syscall"
+        "int $0x80"
         : "=a"(ret)
         : "a"(num), "D"(a), "S"(b), "d"(c)
-        : "rcx", "r11", "memory");
+        : "memory");
     return ret;
 }
 
@@ -152,10 +156,10 @@ static long syscall2(long num, long a, long b)
     long ret;
 
     __asm__ volatile(
-        "syscall"
+        "int $0x80"
         : "=a"(ret)
         : "a"(num), "D"(a), "S"(b)
-        : "rcx", "r11", "memory");
+        : "memory");
     return ret;
 }
 

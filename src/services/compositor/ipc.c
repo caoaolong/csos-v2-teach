@@ -49,10 +49,10 @@ int evt_send_on(struct win *w, uint16_t type, const void *payload,
 }
 
 /* 私有对路径（slot 为窗口槽位） */
-static void priv_pipe_path(char *cmd, char *evt, int idx)
+static void priv_pipe_path(char *cmd, char *evt, unsigned id)
 {
-    comp_pipe_path(cmd, 64, COMP_CMD_PAT, (unsigned)idx);
-    comp_pipe_path(evt, 64, COMP_EVT_PAT, (unsigned)idx);
+    comp_pipe_path(cmd, 64, COMP_CMD_PAT, id);
+    comp_pipe_path(evt, 64, COMP_EVT_PAT, id);
 }
 
 void drain_fd(int fd)
@@ -81,7 +81,7 @@ int send_cursor(struct win *w)
 {
     comp_cursor_t c;
 
-    if (w == NULL || !w->used)
+    if (w == NULL)
         return 0;
     if (w->cursor_sent && w->sent_cx == g_cx && w->sent_cy == g_cy)
         return 0;
@@ -114,7 +114,7 @@ int send_win_geom(struct win *w)
     comp_rect_t dmg;
     uint32_t focused;
 
-    if (w == NULL || !w->used)
+    if (w == NULL)
         return -1;
     focused = w->focused ? 1u : 0u;
     gw.x = w->win.x;
@@ -143,69 +143,50 @@ static int on_create(const uint8_t *p, unsigned long len)
     uint32_t cw;
     uint32_t ch;
     uint32_t i;
-    int idx;
+    unsigned id;
     struct win *w;
     char cpath[64];
     char epath[64];
     uint32_t wid;
 
-    idx = win_alloc();
-    if (idx < 0)
+    w = win_new();
+    if (w == NULL)
     {
-        printf("compositor: CREATE ignored (no free slot)\n");
+        printf("compositor: CREATE ignored (out of memory)\n");
         return 0;
     }
-    w = &g_wins[idx];
-    priv_pipe_path(cpath, epath, idx);
+    id = (unsigned)w->seq; /* 私有管道名 + ASSIGN 下发的窗口 id，永不复用 */
+    priv_pipe_path(cpath, epath, id);
     if (mkfifo(cpath, 0) != 0 && errno != EEXIST)
     {
         printf("compositor: mkfifo priv cmd failed\n");
-        w->used = 0;
-        win_unlink_z(idx);
+        win_teardown(w, "mkfifo failed", 0);
         return -1;
     }
     if (mkfifo(epath, 0) != 0 && errno != EEXIST)
     {
         printf("compositor: mkfifo priv evt failed\n");
-        w->used = 0;
-        win_unlink_z(idx);
+        win_teardown(w, "mkfifo failed", 0);
         return -1;
     }
-    /* 先排空复用残留，再开两端（皆非阻塞，打开即返） */
-    drain_fd(w->cmdfd);
-    if (w->cmdfd >= 0)
-        close(w->cmdfd);
-    if (w->evtfd >= 0)
-        close(w->evtfd);
+    /* 新堆对象 fd 恒为 -1，直接打开两端（皆非阻塞，打开即返） */
     w->cmdfd = (int)open(cpath, O_RDONLY | O_NONBLOCK);
     w->evtfd = (int)open(epath, O_WRONLY | O_NONBLOCK);
     if (w->cmdfd < 0 || w->evtfd < 0)
     {
-        printf("compositor: priv fifo open failed\n");
-        if (w->cmdfd >= 0)
-            close(w->cmdfd);
-        if (w->evtfd >= 0)
-            close(w->evtfd);
-        w->cmdfd = -1;
-        w->evtfd = -1;
-        w->used = 0;
-        win_unlink_z(idx);
+        printf("compositor: priv fifo open failed (errno=%d)\n", errno);
+        win_teardown(w, "priv fifo open failed", 0);
         return -1;
     }
     comp_reader_init(&w->cmdr);
     w->established = 0;
     w->eof_grace = 0;
     /* rendezvous 上回 ASSIGN，客户端随即切私有对 */
-    wid = (uint32_t)idx;
+    wid = (uint32_t)id;
     if (evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, &wid, sizeof(wid)) != 0)
     {
         printf("compositor: ASSIGN failed\n");
-        close(w->cmdfd);
-        close(w->evtfd);
-        w->cmdfd = -1;
-        w->evtfd = -1;
-        w->used = 0;
-        win_unlink_z(idx);
+        win_teardown(w, "ASSIGN failed", 0);
         return -1;
     }
     g_spawn_pending = 0; /* 等到的 CREATE 消费掉 pending */
@@ -272,25 +253,25 @@ static int on_create(const uint8_t *p, unsigned long len)
         w->frame.y = (uint32_t)cy0;
     }
     win_sync_client(w);
-    win_focus_raise(idx); /* 置顶 + 重排 + 通知各窗重画 */
-    printf("compositor: window %d '%s' %ux%u scale %u (phys %umm)\n",
-           idx, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
+    win_focus_raise(w); /* 置顶 + 重排 + 通知各窗重画 */
+    printf("compositor: window %lu '%s' %ux%u scale %u (phys %umm)\n",
+           w->seq, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
     if (send_win_geom(w) != 0)
     {
-        win_teardown(idx, "GEOM failed", 1);
+        win_teardown(w, "GEOM failed", 1);
         return -1;
     }
     return 0;
 }
 
-/* 排空指定槽位的 evt 管道残留（临时开读端抽干；调用方保证之后不再写） */
-void drain_evt_pipe_slot(int idx)
+/* 排空指定私有 evt 管道残留（id 为建窗序号；调用方保证之后不再写） */
+void drain_evt_pipe_slot(unsigned id)
 {
     char cpath[64];
     char epath[64];
     int t;
 
-    priv_pipe_path(cpath, epath, idx);
+    priv_pipe_path(cpath, epath, id);
     t = (int)open(epath, O_RDONLY | O_NONBLOCK);
     if (t >= 0)
     {
@@ -315,8 +296,15 @@ void spawn_term(void)
     }
     if (pid == 0)
     {
-        long pid2 = fork();
+        long pid2;
+        int fd;
 
+        /* 先关掉从 compositor 继承的全部 fd（只留标准输入输出）：
+         * 否则每个 term 都攥着所有历史窗口的私有管道，
+         * 不仅耗尽 FD_MAX（32），还让对端永远收不到 EOF。 */
+        for (fd = 3; fd < 64; fd++)
+            close(fd);
+        pid2 = fork();
         if (pid2 < 0)
             exit(1);
         if (pid2 == 0)
@@ -358,33 +346,35 @@ void spawn_term(void)
 /* 用户点关闭钮：下发 CLOSE（尽力），撕掉窗口并重排，其余窗重画 */
 void do_close(struct win *w)
 {
-    int idx;
+    unsigned id;
 
-    if (w == NULL || !w->used)
+    if (w == NULL)
         return;
-    idx = (int)(w - g_wins);
-    printf("compositor: window %d close requested\n", idx);
-    g_btnwin = -1;
+    id = (unsigned)w->seq;
+    printf("compositor: window %u close requested\n", id);
+    g_btnwin = NULL;
     g_btnid = -1;
-    g_dragwin = -1;
+    g_dragwin = NULL;
+    g_resizewin = NULL;
+    g_resize_mode = -1;
     if (w->evtfd >= 0)
     {
         /* 先排空残留流式帧，再下发 CLOSE；teardown 时不再排空，
            否则 CLOSE 还没被对端读走就被自己抽掉，对端只见 EOF 会重连 */
-        drain_evt_pipe_slot(idx);
+        drain_evt_pipe_slot(id);
         evt_send_fd(w->evtfd, COMP_MSG_CLOSE, NULL, 0); /* 尽力通知 */
     }
-    win_teardown(idx, "closed", 0);
+    win_teardown(w, "closed", 0);
     /* 关掉的是焦点：把焦点给新的顶窗，再统一重排 */
-    if (g_focus < 0 && g_nwin > 0)
+    if (g_focus == NULL && g_nwin > 0)
     {
-        struct win *top = win_at(g_z[g_nwin - 1]);
+        struct win *top = g_z[g_nwin - 1];
         uint32_t one = 1;
 
         if (top != NULL)
         {
             top->focused = 1;
-            g_focus = g_z[g_nwin - 1];
+            g_focus = top;
             evt_send_on(top, COMP_MSG_FOCUS, &one, sizeof(one));
         }
     }
@@ -402,10 +392,12 @@ int ipc_handshake(void)
     g_cmdfd = -1;
     g_evtfd = -1;
     g_nwin = 0;
-    g_focus = -1;
-    g_dragwin = -1;
-    g_btnwin = -1;
+    g_focus = NULL;
+    g_dragwin = NULL;
+    g_btnwin = NULL;
     g_btnid = -1;
+    g_resizewin = NULL;
+    g_resize_mode = -1;
     comp_reader_init(&g_cmdr);
     if (mkfifo(COMP_CMD_FIFO, 0) != 0 && errno != EEXIST)
     {
@@ -431,12 +423,14 @@ int ipc_handshake(void)
         g_cmdfd = -1;
         return -1;
     }
-    g_dragwin = -1;
-    g_btnwin = -1;
+    g_dragwin = NULL;
+    g_btnwin = NULL;
     g_btnid = -1;
+    g_resizewin = NULL;
+    g_resize_mode = -1;
     g_spawn_armed = 0;
     g_evt_drops = 0;
-    g_focus = -1; /* 等首个 CREATE 到达才算有焦点 */
+    g_focus = NULL; /* 等首个 CREATE 到达才算有焦点 */
     printf("compositor: waiting for client...\n");
     return 0;
 }
@@ -477,16 +471,17 @@ int ipc_poll_rendezvous(void)
 int ipc_poll_privates(void)
 {
     int busy = 0;
-    int wi;
     comp_hdr_t *h = &g_cmdh;
     uint8_t *payload = g_payload;
     int fr;
+    struct win *cw;
+    struct win *nx;
 
-    for (wi = 0; wi < COMP_MAX_WIN; wi++)
+    /* 按创建顺序轮询；先取 next 再服务（teardown 会释放当前窗） */
+    for (cw = win_first(); cw != NULL; cw = nx)
     {
-        struct win *cw = win_at(wi);
-
-        if (cw == NULL || cw->cmdfd < 0)
+        nx = win_next(cw);
+        if (cw->cmdfd < 0)
             continue;
         g_curw = cw;
         for (;;)
@@ -505,7 +500,7 @@ int ipc_poll_privates(void)
                    宽限 ~200 轮再判死刑；已建立连接的直接 teardown */
                 if (cw->established || ++cw->eof_grace > 200)
                 {
-                    win_teardown(wi, "cmd EOF", 1);
+                    win_teardown(cw, "cmd EOF", 1);
                     refocus_top();
                     layout_changed();
                 }
@@ -520,7 +515,7 @@ int ipc_poll_privates(void)
                 exec_text(payload, h->len);
             else if (h->type == COMP_MSG_DESTROY)
             {
-                win_teardown(wi, "DESTROY", 1);
+                win_teardown(cw, "DESTROY", 1);
                 refocus_top();
                 layout_changed();
                 break;

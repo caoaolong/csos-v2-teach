@@ -107,6 +107,7 @@ extern csos_dirent_t g_comp_ents[64];
 extern int g_last_exit; /* 上条外部命令 exit 码，圆点颜色据此而定 */
 
 int shell_prompt(void);
+int shell_reanchor(void); /* resize 后重建输入行（复用已有提示符） */
 int shell_redraw(void);
 int hist_nav(int dir);
 int shell_complete(void);

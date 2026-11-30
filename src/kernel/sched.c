@@ -31,10 +31,6 @@ static task_t *g_sleep_head;
 static spinlock_t g_sched_lock = SPINLOCK_INIT;
 static unsigned g_rr_create;
 
-/* syscall 入口栈，按当前任务切换 */
-uint64_t syscall_kstack_top;
-uint64_t syscall_user_rsp;
-
 /* PID 分配与全局任务链表，持锁访问 */
 task_t *g_init_task = NULL;
 static int g_next_pid = 1;
@@ -447,11 +443,9 @@ uint64_t schedule_from_irq(exception_frame_t *frame)
         uint64_t *root = next->pgdir != NULL ? next->pgdir : vmm_master_pml4();
 
         vmm_switch_active(root);
+        /* TSS rsp0 即 syscall 入口栈：用户态 int 0x80 由硬件原子切入 */
         if (next->kstack_top != 0)
-        {
-            syscall_kstack_top = next->kstack_top;
             tss_set_rsp0(next->kstack_top);
-        }
     }
 
     g_current[cpu] = next;

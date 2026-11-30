@@ -27,8 +27,7 @@
 #define COMP_MSG_CLOSE 7    /* S→C 关窗通知：空 payload；客户端回 DESTROY 后退出 */
 #define COMP_MSG_WIN_ASSIGN 8 /* rendezvous 应答：payload u32 win_id，后续走私有对 */
 
-/* 私有管道命名：slot 为窗口槽位（0..COMP_MAX_WIN-1），单窗阶段只用 slot 0 */
-#define COMP_MAX_WIN 8
+/* 私有管道命名：id 为服务端分配的窗口序号（单调递增，永不复用） */
 #define COMP_CMD_PAT "/pipe/comp-cmd."
 #define COMP_EVT_PAT "/pipe/comp-evt."
 

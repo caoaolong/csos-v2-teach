@@ -2,6 +2,8 @@
 #include "cursor.h"
 #include "widget.h"
 #include "font.h"
+#include <stdio.h>
+#include <stdlib.h>
 
 #define COMP_TITLE_H 28 /* 未缩放标题栏高，实际乘 g_scale */
 #define TASKBAR_H 28         /* 未缩放任务栏高，实际乘 g_scale */
@@ -9,7 +11,8 @@
 #define TASKBAR_BG 0x002A2A30u   /* 任务栏底 */
 #define TASKBTN_FACE 0x00383840u /* 任务栏按钮面 */
 
-#define WINBTN_LABEL_MAX 10 /* 任务栏标签最多显示字符数 */
+#define WINBTN_LABEL_W 10 /* 默认标签宽（字符数） */
+#define WINBTN_LABEL_MINW 44 /* 收窄下限（约 4 个字符），再多就显示不下 */
 
 uint32_t *g_px;
 uint32_t g_stride;
@@ -21,6 +24,13 @@ uint32_t g_cx;
 uint32_t g_cy;
 uint32_t g_max_x;
 uint32_t g_max_y;
+
+/* 双缓冲合成：平时只画后备缓冲，主循环收尾一次搬运上屏。
+ * malloc 失败则回退直写（g_px 即显存），present_frame 为空操作。 */
+uint32_t *g_front;
+static uint32_t *g_back;
+static int g_doublebuf;
+int g_dirty; /* 本轮有绘制：主循环收尾需 present */
 
 /* 可见区裁剪工作区：放 bss（用户栈仅一页）；单线程，调用方即算即用 */
 #define CLIP_RECTS_MAX 64
@@ -34,10 +44,27 @@ static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
 void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
                  uint32_t phys_w_mm)
 {
-    g_px = px;
+    uint64_t npx;
+
+    g_front = px; /* 显存：只在 present 时写入 */
     g_stride = stride;
     g_width = w;
     g_height = h;
+    npx = (uint64_t)stride * (uint64_t)h;
+    /* 合成内存：失败则回退直写显存（行为与原来一致） */
+    if (npx != 0 && npx <= 64 * 1024 * 1024)
+    {
+        g_back = (uint32_t *)malloc((unsigned long)(npx * 4));
+        if (g_back != NULL)
+        {
+            g_doublebuf = 1;
+            printf("compositor: double buffer %uKB\n",
+                   (unsigned)(npx * 4 / 1024));
+        }
+    }
+    if (!g_doublebuf)
+        g_back = NULL;
+    g_px = g_doublebuf ? g_back : g_front;
     g_phys_w_mm = phys_w_mm;
     g_scale = 1;
     if (g_phys_w_mm != 0 && g_width != 0)
@@ -66,7 +93,24 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
             for (x = 0; x < g_width; x++)
                 g_px[(unsigned long)y * g_stride + x] = COMP_BG_RGB;
         }
+        g_dirty = 1; /* 首帧：主循环收尾搬运上屏 */
     }
+}
+
+/* 脏了就整帧搬运上屏；主循环收尾调用，一轮最多一次 */
+void present_frame(void)
+{
+    unsigned long n;
+    unsigned long i;
+
+    if (!g_dirty)
+        return;
+    g_dirty = 0;
+    if (!g_doublebuf || g_front == NULL || g_px == g_front)
+        return;
+    n = (unsigned long)g_stride * g_height;
+    for (i = 0; i < n; i++)
+        g_front[i] = g_px[i];
 }
 
 /* 任务栏高（像素） */
@@ -109,6 +153,7 @@ void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
         x1 = g_width;
     if (y1 > g_height)
         y1 = g_height;
+    g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
     for (j = y0; j < y1; j++)
     {
         for (i = x0; i < x1; i++)
@@ -133,6 +178,8 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
     uint32_t c;
     uint32_t sx;
     uint32_t sy;
+
+    g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
 
     for (r = 0; r < COMP_FONT_H; r++)
     {
@@ -159,6 +206,65 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                     g_px[(unsigned long)py * g_stride + px] = color;
                 }
             }
+        }
+    }
+}
+
+/* 块搬移（屏坐标）：逐行搬运，重叠安全；调用方保证源有效（顶窗拖动） */
+void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
+               uint32_t dx, uint32_t dy)
+{
+    uint32_t i;
+    uint32_t j;
+    int rtl;
+
+    if (w == 0 || h == 0)
+        return;
+    if (sx >= g_width || sy >= g_height || dx >= g_width || dy >= g_height)
+        return;
+    if (sx + w > g_width)
+        w = g_width - sx;
+    if (sy + h > g_height)
+        h = g_height - sy;
+    if (dx + w > g_width)
+        w = g_width - dx;
+    if (dy + h > g_height)
+        h = g_height - dy;
+    if (w == 0 || h == 0)
+        return;
+    g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
+    rtl = (dx > sx);
+    if (dy > sy || (dy == sy && rtl))
+    {
+        /* 自下而上；同行右移时再自右而左 */
+        for (j = h; j-- > 0;)
+        {
+            unsigned long s =
+                (unsigned long)(sy + j) * g_stride + sx;
+            unsigned long d =
+                (unsigned long)(dy + j) * g_stride + dx;
+
+            if (rtl)
+            {
+                for (i = w; i-- > 0;)
+                    g_px[d + i] = g_px[s + i];
+            }
+            else
+            {
+                for (i = 0; i < w; i++)
+                    g_px[d + i] = g_px[s + i];
+            }
+        }
+    }
+    else
+    {
+        for (j = 0; j < h; j++)
+        {
+            unsigned long s = (unsigned long)(sy + j) * g_stride + sx;
+            unsigned long d = (unsigned long)(dy + j) * g_stride + dx;
+
+            for (i = 0; i < w; i++)
+                g_px[d + i] = g_px[s + i];
         }
     }
 }
@@ -281,7 +387,7 @@ static int clip_visible(struct win *w, uint32_t x, uint32_t y,
     n = 1;
     for (zi = 0; zi < g_nwin; zi++)
     {
-        if (g_z[zi] == (int)(w - g_wins))
+        if (g_z[zi] == w)
         {
             zpos = zi;
             break;
@@ -292,7 +398,7 @@ static int clip_visible(struct win *w, uint32_t x, uint32_t y,
     /* 从上往下逐个减去上层可见窗的窗框（含标题栏/边框，都遮挡） */
     for (zi = g_nwin - 1; zi > zpos; zi--)
     {
-        struct win *o = win_at(g_z[zi]);
+        struct win *o = g_z[zi];
         int m = 0;
 
         if (o == NULL || o == w || o->minimized)
@@ -355,12 +461,15 @@ int in_taskbtn(uint32_t x, uint32_t y)
     return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
-/* 第 n 个窗口按钮区（按 z 序排列，跟在启动钮后面） */
+/* 第 n 个窗口标签区：跟在启动钮后面；窗口多了自动收窄，均分剩余宽度 */
 void winbtn_rect(int n, comp_rect_t *r)
 {
     comp_rect_t launch;
     uint32_t bw;
     uint32_t bh;
+    uint32_t gap;
+    uint32_t defw;
+    int cnt;
 
     taskbtn_rect(&launch);
     r->x = 0;
@@ -369,14 +478,31 @@ void winbtn_rect(int n, comp_rect_t *r)
     r->h = 0;
     if (launch.w == 0)
         return;
-    bw = (uint32_t)(WINBTN_LABEL_MAX * COMP_FONT_W + 12) * g_scale;
+    gap = 4 * g_scale;
+    defw = (uint32_t)(WINBTN_LABEL_W * COMP_FONT_W + 12) * g_scale;
     bh = launch.h;
-    r->x = launch.x + launch.w + 4 * g_scale +
-            (uint32_t)n * (bw + 4 * g_scale);
+    cnt = taskbar_count();
+    bw = defw;
+    if (cnt > 0)
+    {
+        uint32_t avail = g_width > launch.x + launch.w + gap
+                             ? g_width - launch.x - launch.w - gap
+                             : 0;
+        uint32_t need = (uint32_t)cnt * (defw + gap);
+
+        if (need > avail)
+        {
+            /* 收窄均分，触底则后续标签不显示（winbtn_rect 判空） */
+            bw = avail / (uint32_t)cnt > gap ? avail / (uint32_t)cnt - gap : 0;
+            if (bw < WINBTN_LABEL_MINW * g_scale && bw != 0)
+                bw = WINBTN_LABEL_MINW * g_scale;
+        }
+    }
+    r->x = launch.x + launch.w + gap + (uint32_t)n * (bw + gap);
     r->y = launch.y;
     r->w = bw;
     r->h = bh;
-    if (r->x + r->w > g_width)
+    if (bw == 0 || r->x + r->w > g_width)
     {
         r->w = 0;
         r->h = 0;
@@ -391,9 +517,8 @@ int winbtn_at(uint32_t x, uint32_t y)
     for (n = 0;; n++)
     {
         comp_rect_t b;
-        int idx = taskbar_nth(n);
 
-        if (idx < 0)
+        if (taskbar_nth(n) == NULL)
             return -1;
         winbtn_rect(n, &b);
         if (b.w != 0 && x >= b.x && x < b.x + b.w && y >= b.y &&
@@ -413,25 +538,19 @@ void paint_taskbar(void)
     taskbtn_rect(&r);
     if (r.w != 0)
     {
-        /* 无空槽则灰显，点之不重开 */
-        int full = (g_nwin >= COMP_MAX_WIN);
-
+        /* 启动钮：点之即拉起（窗口数无上限，满了也能点） */
         btn_init(&b, &r, BTN_ICON_TEXT, "term", BTN_STYLE_TASKBAR);
-        b.base = full ? TASKBAR_BG : TASKBTN_FACE;
-        b.fg = full ? COMP_DIM_FG : COMP_FG_RGB;
-        btn_set_state(&b, btn_hit(&b, g_cx, g_cy), g_spawn_armed, full);
+        b.base = TASKBTN_FACE;
+        b.fg = COMP_FG_RGB;
+        btn_set_state(&b, btn_hit(&b, g_cx, g_cy), g_spawn_armed, 0);
         btn_paint(&b);
     }
     for (n = 0;; n++)
     {
-        struct win *w;
-        int idx = taskbar_nth(n);
+        struct win *w = taskbar_nth(n);
 
-        if (idx < 0)
-            break;
-        w = win_at(idx);
         if (w == NULL)
-            continue;
+            break;
         winbtn_rect(n, &r);
         if (r.w == 0)
             break;

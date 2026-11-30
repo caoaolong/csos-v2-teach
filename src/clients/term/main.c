@@ -84,15 +84,12 @@ int main()
                         g_cy = g_rows - 2;
                     if (g_cols != ocols || g_rows != orows)
                     {
-                        /* 网格尺寸变了：半截输入行作废，重画后给新提示 */
                         g_line_len = 0;
                         if (full_redraw() != 0)
                             goto reconnect;
-                        if (shell_prompt() != 0)
+                        if (shell_reanchor() != 0)
                             goto reconnect;
                     }
-                    else if (full_redraw() != 0)
-                        goto reconnect;
                 }
                 key_active = 1; /* 几何变化重画后：光标立刻可见 */
                 continue;

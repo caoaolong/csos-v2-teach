@@ -82,31 +82,37 @@ int term_handshake(void)
         close(g_evtfd);
     g_cmdfd = -1;
     g_evtfd = -1;
-    for (tries = 0; tries < 600; tries++)
     {
-        g_cmdfd = (int)open(COMP_CMD_FIFO, O_WRONLY);
-        if (g_cmdfd >= 0)
-            break;
-        sleep(50);
-    }
-    if (g_cmdfd < 0)
-    {
-        printf("term: open cmd timeout\n");
-        return -1;
-    }
-    for (tries = 0; tries < 600; tries++)
-    {
-        g_evtfd = (int)open(COMP_EVT_FIFO, O_RDONLY | O_NONBLOCK);
-        if (g_evtfd >= 0)
-            break;
-        sleep(50);
-    }
-    if (g_evtfd < 0)
-    {
-        printf("term: open evt timeout\n");
-        close(g_cmdfd);
-        g_cmdfd = -1;
-        return -1;
+        int open_err = 0;
+
+        for (tries = 0; tries < 600; tries++)
+        {
+            g_cmdfd = (int)open(COMP_CMD_FIFO, O_WRONLY);
+            if (g_cmdfd >= 0)
+                break;
+            open_err = errno;
+            sleep(50);
+        }
+        if (g_cmdfd < 0)
+        {
+            printf("term: open cmd timeout (errno=%d)\n", open_err);
+            return -1;
+        }
+        for (tries = 0; tries < 600; tries++)
+        {
+            g_evtfd = (int)open(COMP_EVT_FIFO, O_RDONLY | O_NONBLOCK);
+            if (g_evtfd >= 0)
+                break;
+            open_err = errno;
+            sleep(50);
+        }
+        if (g_evtfd < 0)
+        {
+            printf("term: open evt timeout (errno=%d)\n", open_err);
+            close(g_cmdfd);
+            g_cmdfd = -1;
+            return -1;
+        }
     }
     comp_reader_init(&g_evtr);
     /* 先发 CREATE，rendezvous 上等 ASSIGN（u32 win_id），再切私有对 */
@@ -130,8 +136,7 @@ int term_handshake(void)
             printf("term: ASSIGN timeout\n");
             return -1;
         }
-        if (win_id >= COMP_MAX_WIN)
-            return -1;
+        /* win_id 为服务端序号（不设上限）：直接拼私有管道路径 */
         comp_pipe_path(cpath, sizeof(cpath), COMP_CMD_PAT, win_id);
         comp_pipe_path(epath, sizeof(epath), COMP_EVT_PAT, win_id);
         close(g_cmdfd);
@@ -205,6 +210,18 @@ int term_handshake(void)
     /* 左上锚定：网格从 (0,0) 起排，多余像素只留右/下（现代终端铁律） */
     g_ox = 0;
     g_oy = 0;
+    /* 关掉从父进程继承的无关 fd（只留标准输入输出与私有对）：
+     * 否则每个 term 都攥着历史窗口的管道，既耗尽 FD_MAX，
+     * 又让对端永远收不到 EOF（僵尸窗口判不死）。 */
+    {
+        int fd;
+
+        for (fd = 3; fd < 64; fd++)
+        {
+            if (fd != g_cmdfd && fd != g_evtfd)
+                close(fd);
+        }
+    }
     printf("term: win %ux%u scale %u grid %ux%u\n",
            w.w, w.h, scale, g_cols, g_rows);
     return 0;

@@ -9,6 +9,9 @@
  */
 
 /* 系统调用号：rdi/rsi/rdx 传参，rax 传调用号兼收返回值 */
+/* 自陷向量：用户态执行 int $0x80，内核以 DPL3 中断门接住
+ * （硬件经 TSS rsp0 原子切栈，入口见 kernel/interrupt.S） */
+#define SYSCALL_TRAP_VECTOR 0x80
 #define SYS_WRITE 1    /* rdi=fd, rsi=buf, rdx=len -> 写入字节数/-1 */
 #define SYS_EXIT 2     /* rdi=code -> 不返回 */
 #define SYS_SLEEP 3    /* rdi=ms -> 0 */

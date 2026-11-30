@@ -1,21 +1,25 @@
 #include "comp.h"
 #include "frame.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
-/* v2 多窗口：窗口数组 + z 序（g_z 底→顶存槽位号），rendezvous 对只做分配。
- * 本文件只拥有“窗口模型与状态”，窗框绘制/命中在 frame.c。 */
+/* 多窗口：堆分配窗口对象 + z 序指针数组（底→顶）+ 创建顺序链表（任务栏）。
+ * rendezvous 对只做分配。本文件只拥有“窗口模型与状态”，
+ * 窗框绘制/命中在 frame.c。 */
 
-struct win g_wins[COMP_MAX_WIN];
-int g_z[COMP_MAX_WIN]; /* z 序，底→顶 */
+static struct win *g_whead = NULL; /* 创建顺序链表头（任务栏稳定排序用） */
+static struct win *g_wtail = NULL;
+struct win **g_z = NULL; /* z 序指针数组，底→顶（动态扩容） */
+static int g_zcap;
 int g_nwin;
-int g_focus;         /* 聚焦槽位，-1=无 */
+struct win *g_focus = NULL; /* 聚焦窗口，NULL=无 */
 uint32_t g_mbuttons; /* 按键电平：bit0 左 bit1 右 bit2 中 */
-int g_dragwin = -1;  /* 正在拖拽的窗口槽位（单指针） */
-int g_btnwin = -1;   /* 标题栏按钮已 arm 的窗口槽位 */
-int g_btnid = -1;    /* 已 arm 的按钮 id（CAP_*） */
-int g_resizewin = -1;  /* 正在缩放的窗口槽位（单指针） */
-int g_resize_mode = -1; /* 缩放模式（FRAME_HIT_* 边框/角码） */
+struct win *g_dragwin = NULL; /* 正在拖拽的窗口（单指针） */
+struct win *g_btnwin = NULL;  /* 标题栏按钮已 arm 的窗口 */
+int g_btnid = -1;             /* 已 arm 的按钮 id（CAP_*） */
+struct win *g_resizewin = NULL; /* 正在缩放的窗口（单指针） */
+int g_resize_mode = -1;         /* 缩放模式（FRAME_HIT_* 边框/角码） */
 int g_spawn_armed;   /* 在任务栏启动钮上按下，松开即拉起 */
 int g_spawn_pending; /* 已 fork 等对端 CREATE；防连点起两个 */
 int g_spawn_ttl;     /* pending 超时计数 */
@@ -24,50 +28,100 @@ int g_drag_oy;
 unsigned long g_evt_drops;
 unsigned long g_layout_gen; /* 每次重排 +1：输入层据此跳过过期的悬停定点重绘 */
 struct win *g_curw; /* 当前服务窗口（exec_* 用它定位客户区） */
-static unsigned long g_win_seq; /* 建窗序号分配器：只增不减，任务栏据此稳定排序 */
+static unsigned long g_win_seq; /* 建窗序号分配器：只增不减 */
 
-/* 按槽位取窗口（须 used） */
-struct win *win_at(int idx)
+/* 按创建顺序遍历窗口（供 ipc 轮询私有对用） */
+struct win *win_first(void)
 {
-    if (idx < 0 || idx >= COMP_MAX_WIN || !g_wins[idx].used)
+    return g_whead;
+}
+
+struct win *win_next(struct win *w)
+{
+    return w != NULL ? w->tnext : NULL;
+}
+
+/* z 序数组扩容（倍增）；失败返回 -1 */
+static int z_grow(void)
+{
+    int ncap = g_zcap != 0 ? g_zcap * 2 : 8;
+    struct win **nz;
+
+    if (g_nwin < g_zcap)
+        return 0;
+    nz = (struct win **)realloc(g_z, (unsigned long)ncap * sizeof(*nz));
+    if (nz == NULL)
+        return -1;
+    g_z = nz;
+    g_zcap = ncap;
+    return 0;
+}
+
+/* 创建顺序链表：尾部追加 */
+static void tlist_append(struct win *w)
+{
+    w->tnext = NULL;
+    w->tprev = g_wtail;
+    if (g_wtail != NULL)
+        g_wtail->tnext = w;
+    else
+        g_whead = w;
+    g_wtail = w;
+}
+
+/* 创建顺序链表：摘除 */
+static void tlist_remove(struct win *w)
+{
+    if (w->tprev != NULL)
+        w->tprev->tnext = w->tnext;
+    else
+        g_whead = w->tnext;
+    if (w->tnext != NULL)
+        w->tnext->tprev = w->tprev;
+    else
+        g_wtail = w->tprev;
+    w->tnext = NULL;
+    w->tprev = NULL;
+}
+
+/* 分配窗口（堆上）：挂入 z 序尾（置顶）与创建链表尾；失败返回 NULL */
+struct win *win_new(void)
+{
+    struct win *w = (struct win *)malloc(sizeof(*w));
+
+    if (w == NULL)
         return NULL;
-    return &g_wins[idx];
-}
-
-/* 分配空槽（返回槽号，满返回 -1）；新窗置顶 */
-int win_alloc(void)
-{
-    int i;
-
-    for (i = 0; i < COMP_MAX_WIN; i++)
+    w->focused = 0;
+    w->seq = ++g_win_seq;
+    w->minimized = 0;
+    w->maximized = 0;
+    w->cmdfd = -1;
+    w->evtfd = -1;
+    w->established = 0;
+    w->eof_grace = 0;
+    w->cursor_sent = 0;
+    w->tnext = NULL;
+    w->tprev = NULL;
+    if (z_grow() != 0)
     {
-        if (!g_wins[i].used)
-        {
-            g_wins[i].used = 1;
-            g_wins[i].focused = 0;
-            g_wins[i].seq = ++g_win_seq;
-            g_wins[i].minimized = 0;
-            g_wins[i].maximized = 0;
-            g_wins[i].cmdfd = -1;
-            g_wins[i].evtfd = -1;
-            g_wins[i].established = 0;
-            g_wins[i].eof_grace = 0;
-            g_wins[i].cursor_sent = 0;
-            g_z[g_nwin++] = i;
-            return i;
-        }
+        free(w);
+        return NULL;
     }
-    return -1;
+    g_z[g_nwin++] = w;
+    tlist_append(w);
+    return w;
 }
 
-/* z 序中摘掉槽位 */
-void win_unlink_z(int idx)
+/* z 序中摘掉窗口 */
+void win_unlink_z(struct win *w)
 {
     int zi;
 
+    if (w == NULL)
+        return;
     for (zi = 0; zi < g_nwin; zi++)
     {
-        if (g_z[zi] == idx)
+        if (g_z[zi] == w)
         {
             for (; zi + 1 < g_nwin; zi++)
                 g_z[zi] = g_z[zi + 1];
@@ -90,41 +144,45 @@ void win_sync_client(struct win *w)
                    : 0;
 }
 
-/* 销毁窗口：排空→关两端→摘槽→焦点/拖拽/按钮状态清理 */
-void win_teardown(int idx, const char *why, int drain_evt)
+/* 销毁窗口：排空→关两端→摘链→焦点/拖拽/按钮状态清理→释放 */
+void win_teardown(struct win *w, const char *why, int drain_evt)
 {
-    struct win *w = win_at(idx);
+    unsigned id;
 
     if (w == NULL)
         return;
-    printf("compositor: window %d lost (%s, evt drops %lu)\n", idx, why,
+    id = (unsigned)w->seq;
+    printf("compositor: window %u lost (%s, evt drops %lu)\n", id, why,
            g_evt_drops);
     g_evt_drops = 0;
     drain_fd(w->cmdfd);
     if (w->cmdfd >= 0)
         close(w->cmdfd);
     if (drain_evt) /* CLOSE 已在管道里时跳过，见 do_close */
-        drain_evt_pipe_slot(idx);
+        drain_evt_pipe_slot(id);
     if (w->evtfd >= 0)
         close(w->evtfd);
-    w->used = 0;
     w->cmdfd = -1;
     w->evtfd = -1;
-    win_unlink_z(idx);
-    if (g_focus == idx)
-        g_focus = -1;
-    if (g_dragwin == idx)
-        g_dragwin = -1;
-    if (g_resizewin == idx)
+    win_unlink_z(w);
+    tlist_remove(w);
+    if (g_focus == w)
+        g_focus = NULL;
+    if (g_dragwin == w)
+        g_dragwin = NULL;
+    if (g_resizewin == w)
     {
-        g_resizewin = -1;
+        g_resizewin = NULL;
         g_resize_mode = -1;
     }
-    if (g_btnwin == idx)
+    if (g_btnwin == w)
     {
-        g_btnwin = -1;
+        g_btnwin = NULL;
         g_btnid = -1;
     }
+    if (g_curw == w)
+        g_curw = NULL;
+    free(w);
 }
 
 void repaint_all(void)
@@ -135,7 +193,7 @@ void repaint_all(void)
     paint_desktop_rect(0, 0, g_width, g_height);
     for (zi = 0; zi < g_nwin; zi++)
     {
-        struct win *w = win_at(g_z[zi]);
+        struct win *w = g_z[zi];
 
         if (w != NULL)
             frame_paint(w); /* 内部 hide/show 幂等，结束时光标是显的 */
@@ -166,7 +224,7 @@ void layout_changed(void)
     repaint_layout();
     for (zi = 0; zi < g_nwin; zi++)
     {
-        struct win *w = win_at(g_z[zi]);
+        struct win *w = g_z[zi];
 
         if (w != NULL && !w->minimized)
             evt_send_on(w, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
@@ -184,9 +242,8 @@ static int rect_covers(const comp_rect_t *a, const comp_rect_t *b)
  * 返回 1=状态有变化（已重排并通知需要重画的窗），0=本来就在顶层聚焦。
  * 点击已聚焦窗走 0 分支：不再整屏重绘、不再让客户端全量重画（否则每次
  * 点击都闪一下）。标题栏按下态由调用方定点重画。 */
-int win_focus_raise(int idx)
+int win_focus_raise(struct win *w)
 {
-    struct win *w = win_at(idx);
     struct win *old;
     comp_rect_t dmg;
     uint32_t one = 1;
@@ -195,22 +252,22 @@ int win_focus_raise(int idx)
 
     if (w == NULL)
         return 0;
-    if (w->focused && g_focus == idx && !w->minimized &&
-        g_nwin > 0 && g_z[g_nwin - 1] == idx)
+    if (w->focused && g_focus == w && !w->minimized &&
+        g_nwin > 0 && g_z[g_nwin - 1] == w)
         return 0; /* 已在顶层聚焦：什么都不用做 */
     if (w->minimized)
-        printf("compositor: window %d unminimized\n", idx);
+        printf("compositor: window %lu unminimized\n", w->seq);
     w->minimized = 0;
-    old = win_at(g_focus);
+    old = g_focus;
     if (old != NULL && old != w)
     {
         old->focused = 0;
         evt_send_on(old, COMP_MSG_FOCUS, &zero, sizeof(zero));
     }
-    win_unlink_z(idx);
-    g_z[g_nwin++] = idx;
+    win_unlink_z(w);
+    g_z[g_nwin++] = w;
     w->focused = 1;
-    g_focus = idx;
+    g_focus = w;
     evt_send_on(w, COMP_MSG_FOCUS, &one, sizeof(one));
     repaint_layout();
     /* 被新顶窗完整遮住的下层窗不用重画（看不见），只通知真正可见的窗 */
@@ -220,7 +277,7 @@ int win_focus_raise(int idx)
     dmg.h = 0;
     for (zi = 0; zi < g_nwin; zi++)
     {
-        struct win *o = win_at(g_z[zi]);
+        struct win *o = g_z[zi];
 
         if (o == NULL || o->minimized)
             continue;
@@ -236,17 +293,17 @@ void refocus_top(void)
 {
     int zi;
 
-    if (g_focus >= 0 || g_nwin <= 0)
+    if (g_focus != NULL || g_nwin <= 0)
         return;
     for (zi = g_nwin - 1; zi >= 0; zi--)
     {
-        struct win *top = win_at(g_z[zi]);
+        struct win *top = g_z[zi];
         uint32_t one = 1;
 
         if (top == NULL || top->minimized)
             continue;
         top->focused = 1;
-        g_focus = g_z[zi];
+        g_focus = top;
         evt_send_on(top, COMP_MSG_FOCUS, &one, sizeof(one));
         return;
     }
@@ -260,7 +317,7 @@ int move_window(struct win *w, int nx, int ny)
     int max_x;
     int max_y;
 
-    if (w == NULL || !w->used || w->maximized)
+    if (w == NULL || w->maximized)
         return -1;
     max_x = (int)g_width - (int)w->frame.w;
     max_y = (int)dh - (int)w->frame.h;
@@ -276,10 +333,22 @@ int move_window(struct win *w, int nx, int ny)
         ny = max_y;
     if ((uint32_t)nx == w->frame.x && (uint32_t)ny == w->frame.y)
         return 0;
+    {
+        /* 拖拽前已置顶，客户区像素整体有效：直接搬运，
+         * 被移动窗随后只收 WIN_GEOM（网格不变则客户端免重画）。 */
+        uint32_t th = title_h();
+        uint32_t ox = w->frame.x;
+        uint32_t oy = w->frame.y;
+
+        cursor_paint(g_cx, g_cy, 1); /* 搬运前后藏光标，防残影 */
+        blit_rect(ox + COMP_BORDER, oy + COMP_BORDER + th, w->win.w,
+                  w->win.h, (uint32_t)nx + COMP_BORDER,
+                  (uint32_t)ny + COMP_BORDER + th);
+        cursor_paint(g_cx, g_cy, 0);
+    }
     w->frame.x = (uint32_t)nx;
     w->frame.y = (uint32_t)ny;
     win_sync_client(w);
-    printf("compositor: window moved to %d,%d\n", nx, ny);
     /* 拖动重排：只给“被移动窗之外”的可见窗发 EXPOSE（移动会露出它们），
      * 被移动窗由 WIN_GEOM 自行重画，避免同一次移动两次全量重画。 */
     {
@@ -293,7 +362,7 @@ int move_window(struct win *w, int nx, int ny)
         repaint_layout();
         for (zi = 0; zi < g_nwin; zi++)
         {
-            struct win *o = win_at(g_z[zi]);
+            struct win *o = g_z[zi];
 
             if (o != NULL && o != w && !o->minimized)
                 evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
@@ -318,7 +387,7 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
     int left;
     int top;
 
-    if (w == NULL || !w->used || w->maximized || !FRAME_HIT_IS_RESIZE(mode))
+    if (w == NULL || w->maximized || !FRAME_HIT_IS_RESIZE(mode))
         return -1;
     x0 = (int)w->frame.x;
     y0 = (int)w->frame.y;
@@ -373,8 +442,6 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
     w->frame.w = (uint32_t)(x1 - x0);
     w->frame.h = (uint32_t)(y1 - y0);
     win_sync_client(w);
-    printf("compositor: window resized to %dx%d @%d,%d\n",
-           x1 - x0, y1 - y0, x0, y0);
     /* 与移动同策略：重排，只给其它可见窗发 EXPOSE，被缩窗走 WIN_GEOM */
     {
         comp_rect_t dmg;
@@ -387,7 +454,7 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
         repaint_layout();
         for (zi = 0; zi < g_nwin; zi++)
         {
-            struct win *o = win_at(g_z[zi]);
+            struct win *o = g_z[zi];
 
             if (o != NULL && o != w && !o->minimized)
                 evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
@@ -399,25 +466,27 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
 /* 最小化：从绘制/命中中隐去，焦点转给下一个可见窗；任务栏标签常驻 */
 void win_minimize(struct win *w)
 {
-    int idx;
-
-    if (w == NULL || !w->used || w->minimized)
+    if (w == NULL || w->minimized)
         return;
-    idx = (int)(w - g_wins);
     w->minimized = 1;
-    if (g_focus == idx)
+    if (g_focus == w)
     {
         w->focused = 0;
-        g_focus = -1;
+        g_focus = NULL;
     }
-    if (g_dragwin == idx)
-        g_dragwin = -1;
-    if (g_btnwin == idx)
+    if (g_dragwin == w)
+        g_dragwin = NULL;
+    if (g_resizewin == w)
     {
-        g_btnwin = -1;
+        g_resizewin = NULL;
+        g_resize_mode = -1;
+    }
+    if (g_btnwin == w)
+    {
+        g_btnwin = NULL;
         g_btnid = -1;
     }
-    printf("compositor: window %d minimized\n", idx);
+    printf("compositor: window %lu minimized\n", w->seq);
     refocus_top();
     layout_changed();
 }
@@ -427,7 +496,7 @@ void win_toggle_max(struct win *w)
 {
     uint32_t dh;
 
-    if (w == NULL || !w->used)
+    if (w == NULL)
         return;
     dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
     if (!w->maximized)
@@ -438,7 +507,7 @@ void win_toggle_max(struct win *w)
         w->frame.y = 0;
         w->frame.w = g_width;
         w->frame.h = dh;
-        printf("compositor: window %d maximized\n", (int)(w - g_wins));
+        printf("compositor: window %lu maximized\n", w->seq);
     }
     else
     {
@@ -448,54 +517,56 @@ void win_toggle_max(struct win *w)
             w->frame.x = g_width > w->frame.w ? g_width - w->frame.w : 0;
         if (w->frame.y + w->frame.h > dh)
             w->frame.y = dh > w->frame.h ? dh - w->frame.h : 0;
-        printf("compositor: window %d restored\n", (int)(w - g_wins));
+        printf("compositor: window %lu restored\n", w->seq);
     }
     win_sync_client(w);
     layout_changed();
     send_win_geom(w);
 }
 
-/* 第 n 个任务栏标签对应的窗口槽位：按建窗序号排序，聚焦/置顶不改变它。
- * 调用方保证 n>=0；返回 -1 表示没有第 n 个标签。 */
-int taskbar_nth(int n)
+/* 第 n 个任务栏标签对应的窗口：按建窗顺序链表遍历；无则返回 NULL */
+struct win *taskbar_nth(int n)
 {
-    int order[COMP_MAX_WIN];
-    int m = 0;
-    int i;
-    int j;
+    struct win *w;
 
     if (n < 0)
-        return -1;
-    for (i = 0; i < COMP_MAX_WIN; i++)
+        return NULL;
+    for (w = g_whead; w != NULL; w = w->tnext)
     {
-        if (g_wins[i].used)
-            order[m++] = i;
+        if (n-- == 0)
+            return w;
     }
-    for (i = 0; i < m; i++)
-    {
-        for (j = i + 1; j < m; j++)
-        {
-            if (g_wins[order[j]].seq < g_wins[order[i]].seq)
-            {
-                int t = order[i];
-
-                order[i] = order[j];
-                order[j] = t;
-            }
-        }
-    }
-    return n < m ? order[n] : -1;
+    return NULL;
 }
 
-/* 顶层命中：z 序从顶到底，返回槽位号，-1=点空（最小化窗不参与） */
-int hit_top(uint32_t x, uint32_t y)
+/* 按建窗序号找窗口（悬停签名回查用）；无则返回 NULL */
+struct win *win_by_seq(unsigned long seq)
+{
+    struct win *w;
+
+    for (w = g_whead; w != NULL; w = w->tnext)
+    {
+        if (w->seq == seq)
+            return w;
+    }
+    return NULL;
+}
+
+/* 任务栏标签总数（伸缩排布用） */
+int taskbar_count(void)
+{
+    return g_nwin;
+}
+
+/* 顶层命中：z 序从顶到底，返回窗口指针，NULL=点空（最小化窗不参与） */
+struct win *hit_top(uint32_t x, uint32_t y)
 {
     int zi;
 
     for (zi = g_nwin - 1; zi >= 0; zi--)
     {
-        if (frame_hit(&g_wins[g_z[zi]], x, y) != FRAME_HIT_NONE)
+        if (frame_hit(g_z[zi], x, y) != FRAME_HIT_NONE)
             return g_z[zi];
     }
-    return -1;
+    return NULL;
 }

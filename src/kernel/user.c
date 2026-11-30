@@ -242,8 +242,7 @@ static void setup_kstack_and_enter(uint64_t rip)
 
     kstack_top = (uint64_t)(uintptr_t)kstack_page + USER_KSTACK_SIZE;
     self->kstack_top = kstack_top;
-    syscall_kstack_top = kstack_top; /* 供 syscall 入口切栈 */
-    tss_set_rsp0(kstack_top);
+    tss_set_rsp0(kstack_top); /* 用户态 int 0x80 的硬件切栈入口 */
 
     /* 进 init 前清屏 */
     fb_console_clear_full();
