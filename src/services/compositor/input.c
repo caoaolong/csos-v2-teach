@@ -94,13 +94,18 @@ int poll_mouse(int mfd)
                     }
                     else
                     {
-                        int zbi = winbtn_at(g_cx, g_cy);
+                        int pos = winbtn_at(g_cx, g_cy);
 
-                        if (zbi >= 0)
+                        if (pos >= 0)
                         {
-                            printf("compositor: taskbar switch %d\n",
-                                   g_z[zbi]);
-                            win_focus_raise(g_z[zbi]);
+                            int idx = taskbar_nth(pos);
+
+                            if (idx >= 0)
+                            {
+                                printf("compositor: taskbar switch %d\n",
+                                       idx);
+                                win_focus_raise(idx);
+                            }
                         }
                     }
                 }

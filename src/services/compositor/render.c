@@ -225,29 +225,32 @@ void winbtn_rect(int n, comp_rect_t *r)
     }
 }
 
-/* 点落在第几个窗口按钮上（z 序 n），-1=不在任一上 */
+/* 点落在第几个窗口标签上（任务栏位 n，与 z 序无关），-1=不在任一上 */
 int winbtn_at(uint32_t x, uint32_t y)
 {
-    int zi;
+    int n;
 
-    for (zi = 0; zi < g_nwin; zi++)
+    for (n = 0;; n++)
     {
         comp_rect_t b;
+        int idx = taskbar_nth(n);
 
-        winbtn_rect(zi, &b);
+        if (idx < 0)
+            return -1;
+        winbtn_rect(n, &b);
         if (b.w != 0 && x >= b.x && x < b.x + b.w && y >= b.y &&
             y < b.y + b.h)
-            return zi;
+            return n;
     }
-    return -1;
 }
 
-/* 任务栏按钮行：启动钮 + 每窗一钮（统一走全局按钮组件） */
+/* 任务栏按钮行：启动钮 + 每窗一钮（统一走全局按钮组件）。
+ * 标签按建窗顺序稳定排列（taskbar_nth），聚焦只换高亮不换位。 */
 void paint_taskbar(void)
 {
     comp_rect_t r;
     button_t b;
-    int zi;
+    int n;
 
     taskbtn_rect(&r);
     if (r.w != 0)
@@ -261,13 +264,17 @@ void paint_taskbar(void)
         btn_set_state(&b, btn_hit(&b, g_cx, g_cy), g_spawn_armed, full);
         btn_paint(&b);
     }
-    for (zi = 0; zi < g_nwin; zi++)
+    for (n = 0;; n++)
     {
-        struct win *w = win_at(g_z[zi]);
+        struct win *w;
+        int idx = taskbar_nth(n);
 
+        if (idx < 0)
+            break;
+        w = win_at(idx);
         if (w == NULL)
             continue;
-        winbtn_rect(zi, &r);
+        winbtn_rect(n, &r);
         if (r.w == 0)
             break;
         btn_init(&b, &r, BTN_ICON_TEXT, w->title, BTN_STYLE_TASKBAR);

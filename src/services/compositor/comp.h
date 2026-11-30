@@ -29,6 +29,7 @@ struct win
     comp_rect_t frame; /* 含标题栏/边框 */
     comp_rect_t win;   /* 客户区（裁剪与坐标原点） */
     char title[32];
+    unsigned long seq; /* 建窗序号：任务栏按它稳定排列，聚焦/置顶不改变 */
     int minimized;     /* 最小化：不绘制、不参与命中，任务栏标签常驻 */
     int maximized;     /* 最大化：frame 铺满桌面，restore 存还原几何 */
     comp_rect_t restore;
@@ -74,6 +75,8 @@ void win_sync_client(struct win *w);
 void win_minimize(struct win *w);
 void win_toggle_max(struct win *w);
 int hit_top(uint32_t x, uint32_t y);
+/* 第 n 个任务栏标签对应的窗口槽位（按建窗序号稳定排列）；无则 -1 */
+int taskbar_nth(int n);
 
 /* render.c：帧缓冲与绘制状态 */
 extern uint32_t *g_px;

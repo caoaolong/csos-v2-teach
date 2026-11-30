@@ -22,6 +22,7 @@ int g_drag_oy;
 unsigned long g_evt_drops;
 unsigned long g_layout_gen; /* 每次重排 +1：输入层据此跳过过期的悬停定点重绘 */
 struct win *g_curw; /* 当前服务窗口（exec_* 用它定位客户区） */
+static unsigned long g_win_seq; /* 建窗序号分配器：只增不减，任务栏据此稳定排序 */
 
 /* 按槽位取窗口（须 used） */
 struct win *win_at(int idx)
@@ -42,6 +43,7 @@ int win_alloc(void)
         {
             g_wins[i].used = 1;
             g_wins[i].focused = 0;
+            g_wins[i].seq = ++g_win_seq;
             g_wins[i].minimized = 0;
             g_wins[i].maximized = 0;
             g_wins[i].cmdfd = -1;
@@ -350,6 +352,38 @@ void win_toggle_max(struct win *w)
     win_sync_client(w);
     layout_changed();
     send_win_geom(w);
+}
+
+/* 第 n 个任务栏标签对应的窗口槽位：按建窗序号排序，聚焦/置顶不改变它。
+ * 调用方保证 n>=0；返回 -1 表示没有第 n 个标签。 */
+int taskbar_nth(int n)
+{
+    int order[COMP_MAX_WIN];
+    int m = 0;
+    int i;
+    int j;
+
+    if (n < 0)
+        return -1;
+    for (i = 0; i < COMP_MAX_WIN; i++)
+    {
+        if (g_wins[i].used)
+            order[m++] = i;
+    }
+    for (i = 0; i < m; i++)
+    {
+        for (j = i + 1; j < m; j++)
+        {
+            if (g_wins[order[j]].seq < g_wins[order[i]].seq)
+            {
+                int t = order[i];
+
+                order[i] = order[j];
+                order[j] = t;
+            }
+        }
+    }
+    return n < m ? order[n] : -1;
 }
 
 /* 顶层命中：z 序从顶到底，返回槽位号，-1=点空（最小化窗不参与） */
