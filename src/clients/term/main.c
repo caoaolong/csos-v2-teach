@@ -23,7 +23,8 @@ int main()
         exit(1);
     for (;;)
     {
-        int idle = 1;
+        int key_active = 0; /* 本轮是否有按键活动（键盘/鼠标键）：
+                             * 纯鼠标移动与光标同步不算，不复位闪烁 */
         int fr;
         comp_hdr_t *h = &g_evth;
         uint8_t *payload = g_evt_payload;
@@ -36,19 +37,20 @@ int main()
                 break;
             if (fr < 0)
                 goto reconnect; /* compositor 挂了，重连 */
-            idle = 0;
             if (h->type == COMP_MSG_FOCUS)
             {
                 /* 单窗口恒聚焦；记下状态备用 */
                 if (h->len >= 4)
                     g_focused = payload[0] | ((uint32_t)payload[1] << 8) |
                                 ((uint32_t)payload[2] << 16) | ((uint32_t)payload[3] << 24);
+                key_active = 1; /* 焦点变化：光标立刻可见 */
                 continue;
             }
             if (h->type == COMP_MSG_EXPOSE)
             {
                 if (full_redraw() != 0)
                     goto reconnect;
+                key_active = 1; /* 重画后：光标立刻可见 */
                 continue;
             }
             if (h->type == COMP_MSG_WIN_GEOM)
@@ -92,6 +94,7 @@ int main()
                     else if (full_redraw() != 0)
                         goto reconnect;
                 }
+                key_active = 1; /* 几何变化重画后：光标立刻可见 */
                 continue;
             }
             if (h->type == COMP_MSG_CURSOR)
@@ -123,15 +126,25 @@ int main()
             {
                 long nev = (long)(h->len / sizeof(input_event_t));
                 input_event_t *evs = (input_event_t *)payload;
+                long k;
 
+                /* 只有按键类事件（键盘/鼠标键）算活动：纯 REL 移动不复位闪烁 */
+                for (k = 0; k < nev; k++)
+                {
+                    if (evs[k].type == INPUT_EV_KEY)
+                    {
+                        key_active = 1;
+                        break;
+                    }
+                }
                 if (shell_on_evts(evs, nev) != 0)
                     goto reconnect;
             }
         }
-        if (screen_tick(!idle) != 0)
+        if (screen_tick(key_active) != 0)
             goto reconnect;
-        if (idle)
-            sleep(5);
+        if (!key_active)
+            sleep(5); /* 无按键：~200Hz 轮询，闪烁节拍与空闲时一致 */
         continue;
     reconnect:
         printf("term: compositor lost, reconnecting\n");

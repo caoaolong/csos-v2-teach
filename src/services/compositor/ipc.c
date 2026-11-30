@@ -284,6 +284,10 @@ void drain_evt_pipe_slot(int idx)
 void spawn_term(void)
 {
     long pid = fork();
+    uint32_t sx;
+    uint32_t sy;
+    uint32_t i;
+    uint32_t j;
 
     if (pid < 0)
     {
@@ -306,10 +310,26 @@ void spawn_term(void)
         }
         exit(0); /* 中间进程退出，断开与 compositor 的父子关系 */
     }
+    /* 诊断色块（挂起定位用，找到根因后删除）：wait 前涂红，wait 后涂绿。
+     * 直接写显存、不经光标/管道；卡死时看桌面右下角颜色即可区分
+     * “卡在 wait”（红）还是“卡在后续 printf”（绿）。 */
+    sx = g_width > 24 ? g_width - 20 : 0;
+    sy = g_height > taskbar_h() + 24 ? g_height - taskbar_h() - 20 : 0;
+    for (j = 0; j < 16; j++)
+    {
+        for (i = 0; i < 16; i++)
+            g_px[(unsigned long)(sy + j) * g_stride + sx + i] = 0x00FF0000u;
+    }
+    printf("compositor: spawn wait pid=%ld\n", pid);
     {
         int st;
 
         wait(&st); /* 回收中间进程（转瞬即逝，不久等） */
+    }
+    for (j = 0; j < 16; j++)
+    {
+        for (i = 0; i < 16; i++)
+            g_px[(unsigned long)(sy + j) * g_stride + sx + i] = 0x0000FF00u;
     }
     g_spawn_pending = 1;
     g_spawn_ttl = 400; /* 约 2s 内等 CREATE，超时则允许再点 */

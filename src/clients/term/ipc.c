@@ -35,6 +35,39 @@ static int send_create(uint32_t w, uint32_t h, const char *name)
     return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, 8 + n + 1);
 }
 
+/* 有界读：语义同 comp_read_all，但 EAGAIN 空转超限则放弃。
+ * rendezvous 上的 ASSIGN 若丢失（compositor 没处理 CREATE），无限等
+ * 只会静默卡死；超限返回 -1 并由调用方报错，term 退出后用户点一下即可重建。 */
+static int read_all_timeout(int fd, void *buf, unsigned long len)
+{
+    char *p = (char *)buf;
+    unsigned long off = 0;
+    int tries = 0;
+
+    while (off < len)
+    {
+        long r;
+
+        errno = 0;
+        r = read(fd, p + off, len - off);
+        if (r == 0)
+            return -1; /* 对端关闭 */
+        if (r < 0)
+        {
+            if (errno == EAGAIN)
+            {
+                if (++tries >= 600) /* 约 30s，与 open 超时同量级 */
+                    return -1;
+                sleep(50);
+                continue;
+            }
+            return -1;
+        }
+        off += (unsigned long)r;
+    }
+    return 0;
+}
+
 /* 与 compositor 握手：rendezvous 发 CREATE 取 ASSIGN，切私有对后等 WIN_GEOM */
 int term_handshake(void)
 {
@@ -79,8 +112,11 @@ int term_handshake(void)
     /* 先发 CREATE，rendezvous 上等 ASSIGN（u32 win_id），再切私有对 */
     if (send_create(0, 0, "term") != 0)
         return -1;
-    if (comp_read_all(g_evtfd, &h, sizeof(h)) != 0)
+    if (read_all_timeout(g_evtfd, &h, sizeof(h)) != 0)
+    {
+        printf("term: ASSIGN timeout\n");
         return -1;
+    }
     if (h.magic != COMP_IPC_MAGIC || h.type != COMP_MSG_WIN_ASSIGN ||
         h.len != sizeof(uint32_t))
         return -1;
@@ -89,8 +125,11 @@ int term_handshake(void)
         char cpath[64];
         char epath[64];
 
-        if (comp_read_all(g_evtfd, &win_id, sizeof(win_id)) != 0)
+        if (read_all_timeout(g_evtfd, &win_id, sizeof(win_id)) != 0)
+        {
+            printf("term: ASSIGN timeout\n");
             return -1;
+        }
         if (win_id >= COMP_MAX_WIN)
             return -1;
         comp_pipe_path(cpath, sizeof(cpath), COMP_CMD_PAT, win_id);

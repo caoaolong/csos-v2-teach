@@ -1,7 +1,7 @@
 #include "comp.h"
+#include "cursor.h"
 #include "widget.h"
 #include "font.h"
-#include <gfx/cursor.h>
 
 #define COMP_TITLE_H 28 /* 未缩放标题栏高，实际乘 g_scale */
 #define TASKBAR_H 28         /* 未缩放任务栏高，实际乘 g_scale */
@@ -22,12 +22,7 @@ uint32_t g_cy;
 uint32_t g_max_x;
 uint32_t g_max_y;
 
-/* 光标下像素保存区：erase 时恢复原像素，不涂底色 */
-/* g_cursor_px/py 记录绘制位置：paint 同位重复调用直接返回，保证幂等 */
-static uint32_t g_cursor_save[CURSOR_WIDTH * CURSOR_HEIGHT];
-static int g_cursor_visible;
-static uint32_t g_cursor_px;
-static uint32_t g_cursor_py;
+/* 光标下像素保存区与绘制已移入 cursor.c（热点偏移、多形状） */
 
 /* 帧缓冲与字号初始化：DPI>140 用 2x；无物理尺寸按高度保底；光标居中 */
 void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
@@ -51,7 +46,8 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     }
     g_cx = g_width / 2;
     g_cy = g_height / 2;
-    /* 热点钳制：光标左上点在屏内即可，保证屏上每点都可点到 */
+    cursor_init(); /* 默认箭头、不可见 */
+    /* 热点钳制：指针点（热点）在屏内即可，保证屏上每点都可点到 */
     g_max_x = g_width > 0 ? g_width - 1 : 0;
     g_max_y = g_height > 0 ? g_height - 1 : 0;
     /* 首屏铺底，避免 handshake 间隙显示显存残像 */
@@ -67,63 +63,6 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     }
 }
 
-void cursor_paint(uint32_t cx, uint32_t cy, int erase)
-{
-    uint32_t i;
-    uint32_t j;
-
-    if (erase)
-    {
-        if (!g_cursor_visible)
-            return;
-        cx = g_cursor_px; /* 在绘制处恢复，与传入坐标无关 */
-        cy = g_cursor_py;
-        for (j = 0; j < CURSOR_HEIGHT; j++)
-        {
-            uint32_t at;
-
-            if (cy + j >= g_height)
-                break;
-            for (i = 0; i < CURSOR_WIDTH; i++)
-            {
-                if (cx + i >= g_width)
-                    break;
-                at = (unsigned long)(cy + j) * g_stride + cx + i;
-                g_px[at] = g_cursor_save[j * CURSOR_WIDTH + i];
-            }
-        }
-        g_cursor_visible = 0;
-        return;
-    }
-    if (g_cursor_visible)
-    {
-        if (cx == g_cursor_px && cy == g_cursor_py)
-            return;                                /* 已画在此处，保存区仍有效 */
-        cursor_paint(g_cursor_px, g_cursor_py, 1); /* 先清旧处再画新处 */
-    }
-    for (j = 0; j < CURSOR_HEIGHT; j++)
-    {
-        uint32_t at;
-        uint32_t c;
-
-        if (cy + j >= g_height)
-            break;
-        for (i = 0; i < CURSOR_WIDTH; i++)
-        {
-            if (cx + i >= g_width)
-                break;
-            at = (unsigned long)(cy + j) * g_stride + cx + i;
-            g_cursor_save[j * CURSOR_WIDTH + i] = g_px[at];
-            c = CURSOR[j * CURSOR_WIDTH + i];
-            if (c != 0)
-                g_px[at] = c;
-        }
-    }
-    g_cursor_px = cx;
-    g_cursor_py = cy;
-    g_cursor_visible = 1;
-}
-
 /* 任务栏高（像素） */
 uint32_t taskbar_h(void)
 {
@@ -132,7 +71,7 @@ uint32_t taskbar_h(void)
 
 void clear_screen(void)
 {
-    g_cursor_visible = 0; /* 整屏重写，保存区失效 */
+    cursor_invalidate(); /* 整屏重写，保存区失效 */
     paint_desktop_rect(0, 0, g_width, g_height);
 }
 

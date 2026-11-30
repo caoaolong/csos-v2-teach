@@ -89,7 +89,6 @@ extern uint32_t g_max_y;
 
 void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
                  uint32_t phys_w_mm);
-void cursor_paint(uint32_t cx, uint32_t cy, int erase);
 void clear_screen(void);
 uint32_t clamp_u32(int v, uint32_t max);
 /* 裁剪绘制原语：按钮/窗框组件共用（坐标为屏坐标） */
@@ -108,6 +107,12 @@ void paint_taskbar(void);
 /* 只重画任务栏条：悬停反馈用，不碰桌面其余部分 */
 void repaint_taskbar(void);
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+
+/* cursor.c：光标形状与绘制（热点偏移、悬停选形） */
+void cursor_init(void);
+void cursor_update(void);
+void cursor_invalidate(void);
+void cursor_paint(uint32_t cx, uint32_t cy, int erase);
 void exec_fill(const uint8_t *p);
 void exec_text(const uint8_t *p, unsigned long len);
 

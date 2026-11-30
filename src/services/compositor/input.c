@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "cursor.h"
 #include "frame.h"
 #include <stdio.h>
 #include <errno.h>
@@ -236,6 +237,7 @@ int poll_mouse(int mfd)
                 frame_hot_repaint(old, sig);
         }
     }
+    cursor_update(); /* 按当前位置重选形状（文本区 ibeam、按钮 hand 等） */
     return 1;
 }
 
