@@ -60,6 +60,7 @@ int poll_mouse(int mfd)
                         struct win *w = &g_wins[wi];
                         int hit = frame_hit(w, g_cx, g_cy);
                         int cap = frame_caption_at(w, g_cx, g_cy);
+                        int changed;
 
                         printf("compositor: left down @%u,%u win=%d hit=%d\n",
                                g_cx, g_cy, wi, hit);
@@ -77,11 +78,16 @@ int poll_mouse(int mfd)
                             printf("compositor: drag start off=%d,%d\n",
                                    g_drag_ox, g_drag_oy);
                         }
-                        win_focus_raise(wi);
+                        changed = win_focus_raise(wi);
+                        /* 已聚焦窗不重排：按下态只需定点重画标题栏，
+                         * 不能整屏重绘（否则每次点击都闪一下） */
+                        if (!changed && cap >= 0)
+                            frame_paint_caption(w);
                     }
                     else if (in_taskbtn(g_cx, g_cy))
                     {
                         g_spawn_armed = 1;
+                        repaint_taskbar(); /* 立刻画出按下态 */
                         printf("compositor: spawn armed @%u,%u\n",
                                g_cx, g_cy);
                     }
@@ -120,10 +126,14 @@ int poll_mouse(int mfd)
                             else if (bid == CAP_MAX)
                                 win_toggle_max(&g_wins[bw]);
                         }
+                        /* 按钮恢复常态（关窗/最小化后窗口可能已不在） */
+                        if (win_at(bw) != NULL && !g_wins[bw].minimized)
+                            frame_paint_caption(&g_wins[bw]);
                     }
                     else if (g_spawn_armed)
                     {
                         g_spawn_armed = 0;
+                        repaint_taskbar(); /* 取消按下态 */
                         if (in_taskbtn(g_cx, g_cy) &&
                             g_nwin < COMP_MAX_WIN && !g_spawn_pending)
                             spawn_term();
@@ -164,11 +174,18 @@ int poll_mouse(int mfd)
                 (win_at(g_btnwin) == NULL ||
                  frame_caption_at(&g_wins[g_btnwin], g_cx, g_cy) != g_btnid))
             {
+                int bw = g_btnwin;
+
                 g_btnwin = -1; /* 移出按钮，取消待点击 */
                 g_btnid = -1;
+                if (win_at(bw) != NULL && !g_wins[bw].minimized)
+                    frame_paint_caption(&g_wins[bw]); /* 恢复常态 */
             }
             if (g_spawn_armed && !in_taskbtn(g_cx, g_cy))
+            {
                 g_spawn_armed = 0; /* 移出启动钮，取消待拉起 */
+                repaint_taskbar();
+            }
             if (g_dragwin >= 0)
             {
                 struct win *dw = win_at(g_dragwin);

@@ -136,6 +136,14 @@ void repaint_all(void)
     cursor_paint(g_cx, g_cy, 0); /* 收尾重存，全帧干净 */
 }
 
+/* 重画整屏并推进布局代数；不通知客户端（调用方决定 EXPOSE 谁）。
+ * 悬停定点重绘用它判断本轮是否已整屏重画过。 */
+void repaint_layout(void)
+{
+    repaint_all();
+    g_layout_gen++;
+}
+
 /* 布局变化后：重排 + 给可见窗发整窗 EXPOSE（客户端重画内容） */
 void layout_changed(void)
 {
@@ -146,8 +154,7 @@ void layout_changed(void)
     dmg.y = 0;
     dmg.w = 0;
     dmg.h = 0;
-    repaint_all();
-    g_layout_gen++;
+    repaint_layout();
     for (zi = 0; zi < g_nwin; zi++)
     {
         struct win *w = win_at(g_z[zi]);
@@ -157,16 +164,31 @@ void layout_changed(void)
     }
 }
 
-/* 聚焦并置顶；最小化的窗被聚焦即还原。已是焦点且置顶也无妨（重排幂等） */
-void win_focus_raise(int idx)
+/* a 是否完整包住 b（用于判断下层窗是否被完全遮挡） */
+static int rect_covers(const comp_rect_t *a, const comp_rect_t *b)
+{
+    return b->x >= a->x && b->y >= a->y &&
+           b->x + b->w <= a->x + a->w && b->y + b->h <= a->y + a->h;
+}
+
+/* 聚焦并置顶；最小化的窗被聚焦即还原。
+ * 返回 1=状态有变化（已重排并通知需要重画的窗），0=本来就在顶层聚焦。
+ * 点击已聚焦窗走 0 分支：不再整屏重绘、不再让客户端全量重画（否则每次
+ * 点击都闪一下）。标题栏按下态由调用方定点重画。 */
+int win_focus_raise(int idx)
 {
     struct win *w = win_at(idx);
     struct win *old;
+    comp_rect_t dmg;
     uint32_t one = 1;
     uint32_t zero = 0;
+    int zi;
 
     if (w == NULL)
-        return;
+        return 0;
+    if (w->focused && g_focus == idx && !w->minimized &&
+        g_nwin > 0 && g_z[g_nwin - 1] == idx)
+        return 0; /* 已在顶层聚焦：什么都不用做 */
     if (w->minimized)
         printf("compositor: window %d unminimized\n", idx);
     w->minimized = 0;
@@ -181,7 +203,23 @@ void win_focus_raise(int idx)
     w->focused = 1;
     g_focus = idx;
     evt_send_on(w, COMP_MSG_FOCUS, &one, sizeof(one));
-    layout_changed();
+    repaint_layout();
+    /* 被新顶窗完整遮住的下层窗不用重画（看不见），只通知真正可见的窗 */
+    dmg.x = 0;
+    dmg.y = 0;
+    dmg.w = 0;
+    dmg.h = 0;
+    for (zi = 0; zi < g_nwin; zi++)
+    {
+        struct win *o = win_at(g_z[zi]);
+
+        if (o == NULL || o->minimized)
+            continue;
+        if (o != w && rect_covers(&w->frame, &o->frame))
+            continue;
+        evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
+    }
+    return 1;
 }
 
 /* 焦点空了且还有可见窗：把焦点给最上面的可见窗（teardown/最小化后调用） */
@@ -233,7 +271,25 @@ int move_window(struct win *w, int nx, int ny)
     w->frame.y = (uint32_t)ny;
     win_sync_client(w);
     printf("compositor: window moved to %d,%d\n", nx, ny);
-    layout_changed();
+    /* 拖动重排：只给“被移动窗之外”的可见窗发 EXPOSE（移动会露出它们），
+     * 被移动窗由 WIN_GEOM 自行重画，避免同一次移动两次全量重画。 */
+    {
+        comp_rect_t dmg;
+        int zi;
+
+        dmg.x = 0;
+        dmg.y = 0;
+        dmg.w = 0;
+        dmg.h = 0;
+        repaint_layout();
+        for (zi = 0; zi < g_nwin; zi++)
+        {
+            struct win *o = win_at(g_z[zi]);
+
+            if (o != NULL && o != w && !o->minimized)
+                evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
+        }
+    }
     return send_win_geom(w);
 }
 

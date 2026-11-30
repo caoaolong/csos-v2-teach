@@ -64,8 +64,10 @@ int win_alloc(void);
 void win_unlink_z(int idx);
 void win_teardown(int idx, const char *why, int drain_evt);
 void repaint_all(void);
+void repaint_layout(void);
 void layout_changed(void);
-void win_focus_raise(int idx);
+/* 返回 1=焦点/z 序/可见性有变化（已重排）；0=本来就在顶层聚焦（未重画） */
+int win_focus_raise(int idx);
 void refocus_top(void);
 int move_window(struct win *w, int nx, int ny);
 void win_sync_client(struct win *w);
