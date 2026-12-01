@@ -114,6 +114,9 @@ static void pci_add_func(uint8_t bus, uint8_t slot, uint8_t func)
     d->prog_if = (uint8_t)(ccs >> 8);
     d->header = pci_cfg_read8(bus, slot, func, 0x0E) & 0x7F;
     d->irq = pci_cfg_read8(bus, slot, func, 0x3C);
+    d->int_pin = pci_cfg_read8(bus, slot, func, 0x3D);
+    d->cmd = 0;
+    d->bound = NULL;
     for (i = 0; i < 6; i++)
     {
         d->bars[i].present = 0;
@@ -176,7 +179,7 @@ static void pci_scan_bus(uint8_t bus)
     }
 }
 
-int pci_count(void)
+int pci_count()
 {
     return g_pci_count;
 }
@@ -188,10 +191,68 @@ const pci_dev_t *pci_get(int idx)
     return &g_pci_devs[idx];
 }
 
-void init_pci(void)
+static const pci_driver_t *g_pci_drvs[PCI_MAX_DRIVERS];
+static int g_pci_ndrv;
+
+int pci_register_driver(const pci_driver_t *drv)
+{
+    if (drv == NULL || drv->probe == NULL || drv->name == NULL)
+        return -1;
+    if (g_pci_ndrv >= PCI_MAX_DRIVERS)
+        return -1;
+    g_pci_drvs[g_pci_ndrv++] = drv;
+    return 0;
+}
+
+void pci_bind_drivers()
+{
+    int i;
+    int j;
+
+    for (i = 0; i < g_pci_count; i++)
+    {
+        pci_dev_t *d = &g_pci_devs[i];
+
+        if (d->bound != NULL)
+            continue;
+        for (j = 0; j < g_pci_ndrv; j++)
+        {
+            const pci_driver_t *drv = g_pci_drvs[j];
+
+            if (drv->vendor != 0xFFFF && drv->vendor != d->vendor)
+                continue;
+            if (drv->device != 0xFFFF && drv->device != d->device)
+                continue;
+            if (drv->class_code != 0xFF && drv->class_code != d->class_code)
+                continue;
+            if (drv->subclass != 0xFF && drv->subclass != d->subclass)
+                continue;
+            if (drv->probe(d) == 0)
+            {
+                d->bound = drv;
+                break;
+            }
+        }
+    }
+}
+
+uint16_t pci_enable(const pci_dev_t *d, uint16_t flags)
+{
+    uint16_t cmd;
+
+    if (d == NULL)
+        return 0;
+    cmd = pci_cfg_read16(d->bus, d->slot, d->func, 0x04);
+    cmd |= flags;
+    pci_cfg_write32(d->bus, d->slot, d->func, 0x04, (uint32_t)cmd);
+    return pci_cfg_read16(d->bus, d->slot, d->func, 0x04);
+}
+
+void init_pci()
 {
     int i;
     int b;
+    int bound = 0;
 
     for (i = 0; i < PCI_MAX_DEVICES; i++)
     {
@@ -200,20 +261,38 @@ void init_pci(void)
         g_pci_devs[i].vendor = 0xFFFF;
         for (k = 0; k < 6; k++)
             g_pci_devs[i].bars[k].present = 0;
+        g_pci_devs[i].bound = NULL;
+        g_pci_devs[i].cmd = 0;
     }
     for (b = 0; b < 32; b++)
         g_bus_seen[b] = 0;
     g_pci_count = 0;
     pci_scan_bus(0);
-    log_success("PCI", "%d device(s)\n", g_pci_count);
+    for (i = 0; i < g_pci_count; i++)
+        g_pci_devs[i].cmd = (uint8_t)pci_enable(&g_pci_devs[i],
+                                                PCI_CMD_IO_SPACE |
+                                                    PCI_CMD_MEM_SPACE);
+    pci_bind_drivers();
+    for (i = 0; i < g_pci_count; i++)
+    {
+        if (g_pci_devs[i].bound != NULL)
+            bound++;
+    }
+    log_success("PCI", "%d device(s), %d bound\n", g_pci_count, bound);
     for (i = 0; i < g_pci_count; i++)
     {
         const pci_dev_t *d = &g_pci_devs[i];
+        const char *dname = pci_device_name(d->vendor, d->device);
         int k;
 
-        log_success("PCI", "%02x:%02x.%x %04x:%04x class %02x%02x%02x irq %u",
+        if (dname == NULL)
+            dname = pci_vendor_name(d->vendor);
+        log_success("PCI", "%02x:%02x.%x %04x:%04x %s | class %02x%02x%02x %s | irq %u pin %u cmd 0x%x drv %s",
                     d->bus, d->slot, d->func, d->vendor, d->device,
-                    d->class_code, d->subclass, d->prog_if, d->irq);
+                    dname, d->class_code, d->subclass, d->prog_if,
+                    pci_class_name(d->class_code, d->subclass),
+                    d->irq, d->int_pin, d->cmd,
+                    d->bound != NULL ? d->bound->name : "-");
         for (k = 0; k < 6; k++)
         {
             if (!d->bars[k].present)

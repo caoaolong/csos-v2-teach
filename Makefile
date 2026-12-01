@@ -118,6 +118,8 @@ qemu: master
 		-drive format=raw,file=qemu/DGPT.img,if=ide,index=3,media=disk \
 		-net none \
 		-vga std \
+		-device piix3-usb-uhci,id=uhci \
+		-device usb-kbd,bus=uhci.0 \
 		-serial stdio \
 		-debugcon file:debug.log \
 		-global isa-debugcon.iobase=0x402

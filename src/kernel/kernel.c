@@ -19,6 +19,7 @@
 #include <kernel/apic/ioapic.h>
 #include <kernel/kbd.h>
 #include <kernel/mouse.h>
+#include <kernel/usb/uhci.h>
 #include <kernel/timer.h>
 #include <kernel/sched.h>
 #include <kernel/smp.h>
@@ -90,6 +91,9 @@ void kernel_main(boot_info_t *boot_info)
 
     if (task_create_pinned(user_task, "init") == NULL)
         panic("FATAL: user task_create failed\n");
+    /* USB 任务：UHCI 枚举 + 键盘轮询（独立任务，msleep 可用） */
+    if (task_create_pinned(usb_bootstrap, "usb") == NULL)
+        log_failure("USB", "task create failed\n");
 
     __asm__ volatile("sti");
 }

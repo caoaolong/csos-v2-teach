@@ -14,6 +14,8 @@ void handler_kbd(exception_frame_t *frame);
 
 void init_kbd_dev();
 
+void kbd_inject_key(uint16_t code, int press);
+
 int64_t kbd_read_blocking(void *buf, uint64_t len);
 
 #endif /* CSOS_KBD_H */

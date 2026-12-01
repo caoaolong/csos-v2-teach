@@ -130,6 +130,23 @@ static void kbd_push_event(uint64_t now, uint16_t type, uint16_t code, int32_t v
     spin_unlock_irqrestore(&g_kbd_lock, flags);
 }
 
+void kbd_inject_key(uint16_t code, int press)
+{
+    uint64_t now;
+    task_t *w;
+
+    if (code == 0)
+        return;
+    now = uptime_ms();
+    kbd_push_event(now, INPUT_EV_KEY, code,
+                   press ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
+    kbd_push_event(now, INPUT_EV_SYN, INPUT_SYN_REPORT, 0);
+    w = g_kbd_waiter;
+    g_kbd_waiter = NULL;
+    if (w != NULL)
+        sched_unblock(w);
+}
+
 static void kbd_halt(const char *msg)
 {
     panic("%s", msg);
