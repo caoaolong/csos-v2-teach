@@ -126,7 +126,7 @@ BootGraphicsSelectMode (
     Mode = Setup->GopMode;
   }
 
-  Print (L"EfiBoot: GOP mode %u%s\n",
+  Print (L"\x1B[32m[SUCCESS]\x1B[0m EFIBOOT: GOP mode %u%s\n",
          Mode, (Mode == Gop->Mode->Mode) ? L" (current)" : L" (stored)");
   *ModeIndex = Mode;
   return EFI_SUCCESS;
@@ -161,7 +161,7 @@ BootGraphicsApplyMode (
 
   Status = Gop->SetMode (Gop, TargetMode);
   if (EFI_ERROR (Status)) {
-    Print (L"EfiBoot: SetMode(%u) failed: %r\n", TargetMode, Status);
+    Print (L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: SetMode(%u) failed: %r\n", TargetMode, Status);
   }
 
   return Status;

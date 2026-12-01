@@ -48,7 +48,7 @@ LoadBootConfig(
     Status = File->SetPosition(File, 0);
     if (EFI_ERROR(Status))
     {
-        Print(L"EfiBoot: csos.cfg SetPosition failed: %r\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: csos.cfg SetPosition failed: %r\n", Status);
         goto Done;
     }
 
@@ -58,7 +58,7 @@ LoadBootConfig(
         Status = File->Read(File, &Chunk, Buf + Total);
         if (EFI_ERROR(Status))
         {
-            Print(L"EfiBoot: csos.cfg Read failed: %r\n", Status);
+            Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: csos.cfg Read failed: %r\n", Status);
             goto Done;
         }
         if (Chunk == 0)
@@ -80,7 +80,7 @@ LoadBootConfig(
     Status = gBS->AllocatePages(AllocateAnyPages, EfiLoaderData, Pages, &KeptAddr);
     if (EFI_ERROR(Status))
     {
-        Print(L"EfiBoot: csos.cfg keep failed: %r (continue without config)\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: csos.cfg keep failed: %r (continue without config)\n", Status);
         goto Done;
     }
 

@@ -238,5 +238,5 @@ const fs_driver_t pipefs_driver = {
 void init_pipefs()
 {
     if (vfs_register_driver(&pipefs_driver) != VFS_OK)
-        put_string("[PIPEFS] register driver failed\n");
+        log_failure("PIPEFS", "register driver failed\n");
 }

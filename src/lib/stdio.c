@@ -170,3 +170,45 @@ int printf(const char *fmt, ...)
     va_end(ap);
     return r;
 }
+
+static int log_vstatus(int ok, const char *mod, const char *fmt, va_list ap)
+{
+    int n = 0;
+
+    printf("[");
+    printf(ok ? "\x1b[32mSUCCESS\x1b[0m" : "\x1b[31mFAILURE\x1b[0m");
+    printf("] ");
+    if (mod == NULL)
+        mod = "?";
+    while (mod[n] != '\0' && n < 31)
+    {
+        char c = mod[n];
+
+        printf("%c", (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c);
+        n++;
+    }
+    printf(": ");
+    return vprintf(fmt, ap);
+}
+
+int log_success(const char *mod, const char *fmt, ...)
+{
+    va_list ap;
+    int r;
+
+    va_start(ap, fmt);
+    r = log_vstatus(1, mod, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+int log_failure(const char *mod, const char *fmt, ...)
+{
+    va_list ap;
+    int r;
+
+    va_start(ap, fmt);
+    r = log_vstatus(0, mod, fmt, ap);
+    va_end(ap);
+    return r;
+}

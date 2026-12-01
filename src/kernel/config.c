@@ -262,11 +262,11 @@ void boot_config_summary()
 
     if (!g_boot_config.present)
     {
-        put_string("[CFG] no csos.cfg, using built-in defaults\n");
+        log_success("CFG", "no csos.cfg, using built-in defaults\n");
         return;
     }
 
-    fput_string("[CFG] pmm=%s disk=%s root=%s init=%s debug=%s timeout=%d mounts=%d",
+    log_success("CFG", "pmm=%s disk=%s root=%s init=%s debug=%s timeout=%d mounts=%d",
                 g_boot_config.pmm, g_boot_config.disk,
                 g_boot_config.root[0] ? g_boot_config.root : "(none)",
                 g_boot_config.init, g_boot_config.debug,
@@ -279,13 +279,13 @@ void boot_config_summary()
     fput_string("\n");
     for (i = 0; i < g_boot_config.mount_count; i++)
     {
-        fput_string("[CFG] mount %s %s %s\n",
+        log_success("CFG", "mount %s %s %s\n",
                     g_boot_config.mounts[i].dev,
                     g_boot_config.mounts[i].mountpoint,
                     g_boot_config.mounts[i].fstype);
     }
     if (kernel_strcmp(g_boot_config.pmm, "bitmap") != 0)
-        fput_string("[CFG] unknown pmm '%s', using bitmap\n", g_boot_config.pmm);
+        log_success("CFG", "unknown pmm '%s', using bitmap\n", g_boot_config.pmm);
     if (kernel_strcmp(g_boot_config.disk, "ata-pio") != 0)
-        fput_string("[CFG] unknown disk '%s', using ata-pio\n", g_boot_config.disk);
+        log_success("CFG", "unknown disk '%s', using ata-pio\n", g_boot_config.disk);
 }

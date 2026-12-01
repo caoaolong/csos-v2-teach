@@ -18,11 +18,11 @@ static long start_compositor()
         execve("/sbin/compositor", argv, NULL);
 
         /* execve 失败才会返回 */
-        printf("execve compositor failed\n");
+        log_failure("INIT", "execve compositor failed\n");
         exit(1);
     }
 
-    printf("compositor started, pid=%ld\n", pid);
+    log_success("INIT", "compositor started, pid=%ld\n", pid);
     return pid;
 }
 
@@ -41,11 +41,11 @@ static long start_term()
         execve("/bin/term", argv, NULL);
 
         /* execve 失败才会返回 */
-        printf("execve term failed\n");
+        log_failure("INIT", "execve term failed\n");
         exit(1);
     }
 
-    printf("term started, pid=%ld\n", pid);
+    log_success("INIT", "term started, pid=%ld\n", pid);
     return pid;
 }
 
@@ -71,13 +71,16 @@ int main()
             continue;
         }
 
-        printf("reaped pid=%ld exit=%d\n", pid, status);
+        if (status == 0)
+            log_success("INIT", "reaped pid=%ld exit=%d\n", pid, status);
+        else
+            log_failure("INIT", "reaped pid=%ld exit=%d\n", pid, status);
         if (pid == compositor_pid)
         {
             /* exit 0=主动退出，不再拉起；崩溃才重启 */
             if (status == 0)
             {
-                printf("compositor exited cleanly, no respawn\n");
+                log_success("INIT", "compositor exited cleanly, no respawn\n");
                 compositor_pid = -1;
             }
             else
@@ -88,7 +91,7 @@ int main()
             /* 用户关窗后 term 以 0 退出：不再拉起，桌面保持空窗 */
             if (status == 0)
             {
-                printf("term closed, no respawn\n");
+                log_success("INIT", "term closed, no respawn\n");
                 term_pid = -1;
             }
             else

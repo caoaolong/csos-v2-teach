@@ -46,14 +46,14 @@ static int start_one_ap(uint32_t apic_id)
     tramp_size = (size_t)(smp_trampoline_end - smp_trampoline_start);
     if (tramp_size > PAGE_SIZE)
     {
-        put_string("FATAL: smp trampoline > 4K\n");
+        log_failure("SMP", "trampoline > 4K\n");
         return -1;
     }
 
     stack_page = (void *)alloc_page();
     if (stack_page == NULL)
     {
-        put_string("FATAL: smp AP stack alloc failed\n");
+        log_failure("SMP", "AP stack alloc failed\n");
         return -1;
     }
     kernel_memset(stack_page, 0, (uint32_t)PAGE_SIZE);
@@ -71,7 +71,7 @@ static int start_one_ap(uint32_t apic_id)
 
     if (bi->cr3 > 0xFFFFFFFFull)
     {
-        put_string("FATAL: CR3 above 4GiB; trampoline 32-bit CR3 load unsupported\n");
+        log_failure("SMP", "CR3 above 4GiB; trampoline 32-bit CR3 load unsupported\n");
         return -1;
     }
 
@@ -81,13 +81,13 @@ static int start_one_ap(uint32_t apic_id)
     {
         if (bi->started)
         {
-            fput_string("[SMP] AP apic_id=%u acknowledged\n", (unsigned)apic_id);
+            log_success("SMP", "AP apic_id=%u acknowledged\n", (unsigned)apic_id);
             return 0;
         }
         cpu_pause();
     }
 
-    fput_string("FATAL: AP apic_id=%u start timeout\n", (unsigned)apic_id);
+    log_failure("SMP", "AP apic_id=%u start timeout\n", (unsigned)apic_id);
     return -1;
 }
 
@@ -101,12 +101,12 @@ void init_smp()
     madt = acpi_madt();
     if (madt == NULL)
     {
-        put_string("[SMP] no MADT, skip\n");
+        log_failure("SMP", "no MADT, skip\n");
         return;
     }
 
     bsp_id = lapic_id();
-    fput_string("[SMP] BSP apic_id=%u cpus=%u\n",
+    log_success("SMP", "BSP apic_id=%u cpus=%u\n",
                 (unsigned)bsp_id, (unsigned)madt->cpu_count);
 
     for (i = 0; i < madt->cpu_count; i++)
@@ -122,7 +122,7 @@ void init_smp()
             started++;
     }
 
-    fput_string("[SMP] brought up %u AP(s)\n", (unsigned)started);
+    log_success("SMP", "brought up %u AP(s)\n", (unsigned)started);
 }
 
 void ap_main()
@@ -134,7 +134,7 @@ void ap_main()
     sched_cpu_init();
     apic_timer_start_calibrated();
 
-    fput_string("[SMP] AP apic_id=%u online\n", (unsigned)lapic_id());
+    log_success("SMP", "AP apic_id=%u online\n", (unsigned)lapic_id());
     bootinfo_at_trampoline()->started = 1;
 
     __asm__ volatile("sti");

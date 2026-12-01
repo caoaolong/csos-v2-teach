@@ -35,7 +35,7 @@ void init_syscall()
     /* 防御：清掉 EFER.SCE，残留的 syscall 指令会立刻 #UD 暴露，
      * 不会跳进固件遗留的 LSTAR 野地址 */
     wrmsr(MSR_EFER, rdmsr(MSR_EFER) & ~EFER_SCE);
-    fput_string("[SYSCALL] int 0x80 gate ready (vector=%u)\n",
+    log_success("SYSCALL", "int 0x80 gate ready (vector=%u)\n",
                 (unsigned)SYSCALL_TRAP_VECTOR);
 }
 
@@ -364,11 +364,15 @@ static void do_sys_fbctl(exception_frame_t *frame)
 
 static void do_sys_exit(exception_frame_t *frame)
 {
-    fput_string("[USER] task '%s' exit(%llu)\n",
-                sched_current() != NULL && sched_current()->name != NULL
-                    ? sched_current()->name
-                    : "?",
-                (unsigned long long)frame->rdi);
+    const char *nm = sched_current() != NULL && sched_current()->name != NULL
+                         ? sched_current()->name
+                         : "?";
+    unsigned long long code = (unsigned long long)frame->rdi;
+
+    if (code == 0)
+        log_success("USER", "task '%s' exit(%llu)\n", nm, code);
+    else
+        log_failure("USER", "task '%s' exit(%llu)\n", nm, code);
     task_exit_current((int)frame->rdi);
 }
 
@@ -794,7 +798,7 @@ void handler_syscall(exception_frame_t *frame)
 
     if (num > SYS_GETDENTS || g_sys_table[num] == NULL)
     {
-        fput_string("[SYSCALL] unknown num=%llu\n",
+        log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);
         frame->rax = (uint64_t)-1; /* 无效系统调用号 */
         return;

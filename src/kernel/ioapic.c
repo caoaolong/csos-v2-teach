@@ -133,7 +133,7 @@ void ioapic_route_isa_irq(uint8_t isa_irq, uint8_t vector, uint32_t dest_lapic_i
     dev = ioapic_for_gsi(gsi, &pin);
     if (dev == NULL)
     {
-        fput_string("FATAL: no IOAPIC covers GSI %u (ISA IRQ %u)\n",
+        log_failure("IOAPIC", "no IOAPIC covers GSI %u (ISA IRQ %u)\n",
                     (unsigned)gsi, (unsigned)isa_irq);
         for (;;)
             __asm__ volatile("hlt");
@@ -145,7 +145,7 @@ void ioapic_route_isa_irq(uint8_t isa_irq, uint8_t vector, uint32_t dest_lapic_i
 
     ioapic_write_rte(dev, pin, low, high);
 
-    fput_string("[IOAPIC] route ISA IRQ%u -> GSI %u pin %u vec %u dest %u\n",
+    log_success("IOAPIC", "route ISA IRQ%u -> GSI %u pin %u vec %u dest %u\n",
                 (unsigned)isa_irq,
                 (unsigned)gsi,
                 (unsigned)pin,
@@ -188,7 +188,7 @@ void init_ioapic()
         for (pin = 0; pin <= dev->max_redir; pin++)
             ioapic_write_rte(dev, pin, IOAPIC_REDTBL_MASK, 0);
 
-        fput_string("[IOAPIC] id=%u addr=0x%x gsi_base=%u max_redir=%u\n",
+        log_success("IOAPIC", "id=%u addr=0x%x gsi_base=%u max_redir=%u\n",
                     (unsigned)dev->id,
                     (unsigned)info->addr,
                     (unsigned)dev->gsi_base,

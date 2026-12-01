@@ -29,11 +29,11 @@ static int mount_dev_probe(const char *mp, const char *dev,
 
         if (rc == VFS_OK)
         {
-            fput_string("[MOUNT] %s -> %s driver='%s'\n", dev, mp, probe[k]);
+            log_success("MOUNT", "%s -> %s driver='%s'\n", dev, mp, probe[k]);
             return VFS_OK;
         }
         if (rc != VFS_ERR_NODEV && rc != VFS_ERR_NOTSUP)
-            fput_string("[MOUNT] probe %s with '%s' rc=%d\n", dev, probe[k], rc);
+            log_failure("MOUNT", "probe %s with '%s' rc=%d\n", dev, probe[k], rc);
     }
     return VFS_ERR_NODEV;
 }
@@ -54,14 +54,14 @@ static int mount_auto(const char *mp, const char *const *probe, int nprobe)
 
             if (rc == VFS_OK)
             {
-                fput_string("[MOUNT] %s -> %s driver='%s'\n", name, mp, probe[k]);
+                log_success("MOUNT", "%s -> %s driver='%s'\n", name, mp, probe[k]);
                 return VFS_OK;
             }
             if (rc != VFS_ERR_NODEV && rc != VFS_ERR_NOTSUP)
-                fput_string("[MOUNT] probe %s with '%s' rc=%d\n", name, probe[k], rc);
+                log_failure("MOUNT", "probe %s with '%s' rc=%d\n", name, probe[k], rc);
         }
     }
-    fput_string("[MOUNT] no probeable fs for %s, skip\n", mp);
+    log_failure("MOUNT", "no probeable fs for %s, skip\n", mp);
     return VFS_ERR_NODEV;
 }
 
@@ -69,7 +69,7 @@ static int mount_auto(const char *mp, const char *const *probe, int nprobe)
 static void init_mounts_legacy(void)
 {
     if (vfs_mount("ramfs", "/", "ramfs") != VFS_OK)
-        put_string("[MOUNT] FATAL: root mount failed\n");
+        log_failure("MOUNT", "root mount failed\n");
 
     /* 自动探测数据分区 */
     mount_auto("/fat", g_probe_fat, (int)(sizeof(g_probe_fat) / sizeof(g_probe_fat[0])));
@@ -98,18 +98,18 @@ static void init_mounts_config(void)
                                 (int)(sizeof(g_probe_ext) / sizeof(g_probe_ext[0]))) == VFS_OK)
                 root_done = 1;
             else
-                fput_string("[MOUNT] root %s (auto) failed\n", m->dev);
+                log_failure("MOUNT", "root %s (auto) failed\n", m->dev);
         }
         else
         {
             rc = vfs_mount(m->fstype, "/", m->dev);
             if (rc == VFS_OK)
             {
-                fput_string("[MOUNT] %s -> %s driver='%s'\n", m->dev, m->mountpoint, m->fstype);
+                log_success("MOUNT", "%s -> %s driver='%s'\n", m->dev, m->mountpoint, m->fstype);
                 root_done = 1;
             }
             else
-                fput_string("[MOUNT] root %s (%s) failed rc=%d\n", m->dev, m->fstype, rc);
+                log_failure("MOUNT", "root %s (%s) failed rc=%d\n", m->dev, m->fstype, rc);
         }
         break; /* 只取第一条根记录 */
     }
@@ -127,7 +127,7 @@ static void init_mounts_config(void)
     if (!root_done)
     {
         if (vfs_mount("ramfs", "/", "ramfs") != VFS_OK)
-            put_string("[MOUNT] FATAL: root mount failed\n");
+            log_failure("MOUNT", "root mount failed\n");
     }
 
     /* 再挂载其余挂载点 */
@@ -150,10 +150,10 @@ static void init_mounts_config(void)
         {
             rc = vfs_mount(m->fstype, m->mountpoint, m->dev);
             if (rc == VFS_OK)
-                fput_string("[MOUNT] %s -> %s driver='%s'\n", m->dev, m->mountpoint, m->fstype);
+                log_success("MOUNT", "%s -> %s driver='%s'\n", m->dev, m->mountpoint, m->fstype);
         }
         if (rc != VFS_OK)
-            fput_string("[MOUNT] %s -> %s (%s) failed rc=%d, skip\n",
+            log_failure("MOUNT", "%s -> %s (%s) failed rc=%d, skip\n",
                         m->dev, m->mountpoint, m->fstype, rc);
     }
 }
@@ -161,19 +161,19 @@ static void init_mounts_config(void)
 void init_mounts()
 {
     if (vfs_register_driver(&ramfs_driver) != VFS_OK)
-        put_string("[MOUNT] register ramfs failed\n");
+        log_failure("MOUNT", "register ramfs failed\n");
     if (vfs_register_driver(&fat32_driver) != VFS_OK)
-        put_string("[MOUNT] register fat32 failed\n");
+        log_failure("MOUNT", "register fat32 failed\n");
     if (vfs_register_driver(&ext4_driver) != VFS_OK)
-        put_string("[MOUNT] register ext4 failed\n");
+        log_failure("MOUNT", "register ext4 failed\n");
     if (vfs_register_driver(&pipefs_driver) != VFS_OK)
-        put_string("[MOUNT] register pipefs failed\n");
+        log_failure("MOUNT", "register pipefs failed\n");
 
     /* 固定挂载，不探测 */
     if (vfs_mount("devfs", "/dev", "devfs") != VFS_OK)
-        put_string("[MOUNT] mount /dev failed\n");
+        log_failure("MOUNT", "mount /dev failed\n");
     if (vfs_mount("pipefs", "/pipe", "pipefs") != VFS_OK)
-        put_string("[MOUNT] mount /pipe failed\n");
+        log_failure("MOUNT", "mount /pipe failed\n");
 
     if (g_boot_config.present)
         init_mounts_config();

@@ -1366,7 +1366,7 @@ static int fat32_mount(vfs_mount_t *m, const char *dev)
     }
 
     m->priv = sb;
-    fput_string("[FAT32] mount %s base=%u spc=%u fats=%u fat_secs=%u root=%u clusters=%u bps=512\n",
+    log_success("FAT32", "mount %s base=%u spc=%u fats=%u fat_secs=%u root=%u clusters=%u bps=512\n",
                 dev, (unsigned)sb->base_lba, (unsigned)sb->sec_per_clus,
                 (unsigned)sb->num_fats, (unsigned)sb->fat_secs, (unsigned)sb->root_clus,
                 (unsigned)sb->cluster_count);

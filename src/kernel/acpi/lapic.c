@@ -162,7 +162,7 @@ void init_apic_timer(uint32_t freq_hz)
     timer_set_hz(freq_hz);
     lapic_timer_start(init_count, APIC_TIMER_VECTOR);
 
-    fput_string("[LAPIC] timer periodic vector=%u init_count=%u hz=%u\n",
+    log_success("LAPIC", "timer periodic vector=%u init_count=%u hz=%u\n",
                 (unsigned)APIC_TIMER_VECTOR, (unsigned)init_count, (unsigned)freq_hz);
 }
 
@@ -179,7 +179,7 @@ void lapic_timer_start(uint32_t init_count, uint8_t vector)
     lapic_write(LAPIC_LVT_TIMER, LAPIC_TIMER_PERIODIC | (uint32_t)vector);
     lapic_write(LAPIC_INIT_COUNT, init_count);
 
-    fput_string("[LAPIC] timer periodic vector=%u init_count=%u (qemu hardcoded)\n",
+    log_success("LAPIC", "timer periodic vector=%u init_count=%u (qemu hardcoded)\n",
                 (unsigned)vector, (unsigned)init_count);
 }
 
@@ -236,7 +236,7 @@ void init_lapic()
                           PTE_PRESENT | PTE_WRITABLE | PTE_CACHE_DISABLE);
     if (map_rc != 0)
     {
-        fput_string("FATAL: map LAPIC MMIO failed rc=%d phys=0x%llx free=%llu\n",
+        log_failure("LAPIC", "map LAPIC MMIO failed rc=%d phys=0x%llx free=%llu\n",
                     map_rc,
                     (unsigned long long)phys,
                     (unsigned long long)pmm_free_pages());
@@ -263,7 +263,7 @@ void init_lapic()
     id = lapic_read(LAPIC_ID) >> 24;
     ver = lapic_read(LAPIC_VER) & 0xFF;
     g_bsp_apic_id = id;
-    fput_string("[LAPIC] base=0x%llx id=%u version=0x%x\n",
+    log_success("LAPIC", "base=0x%llx id=%u version=0x%x\n",
                 (unsigned long long)phys, (unsigned)id, (unsigned)ver);
 }
 

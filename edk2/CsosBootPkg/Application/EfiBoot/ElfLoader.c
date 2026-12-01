@@ -21,7 +21,7 @@ LoadElf64(
     Status = Root->Open(Root, &File, FileName, EFI_FILE_MODE_READ, 0);
     if (EFI_ERROR(Status))
     {
-        Print(L"LoadElf64: Open %s failed: %r\n", FileName, Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: LoadElf64: Open %s failed: %r\n", FileName, Status);
         return Status;
     }
 
@@ -39,7 +39,7 @@ LoadElf64(
         Ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
         Ehdr.e_machine != EM_X86_64)
     {
-        Print(L"LoadElf64: invalid ELF header (Status=%r)\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: LoadElf64: invalid ELF header (Status=%r)\n", Status);
         File->Close(File);
         return EFI_UNSUPPORTED;
     }
@@ -95,7 +95,7 @@ LoadElf64(
             &Addr);
         if (EFI_ERROR(Status))
         {
-            Print(L"LoadElf64: AllocatePages(0x%lx, %d pages) failed: %r\n",
+            Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: LoadElf64: AllocatePages(0x%lx, %d pages) failed: %r\n",
                   Ph->p_paddr, Pages, Status);
             goto Done;
         }
@@ -123,7 +123,7 @@ LoadElf64(
         Status = File->Read(File, &ReadSize, (VOID *)(UINTN)Addr);
         if (EFI_ERROR(Status))
         {
-            Print(L"LoadElf64: Read segment failed: %r\n", Status);
+            Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: LoadElf64: Read segment failed: %r\n", Status);
             goto Done;
         }
     }

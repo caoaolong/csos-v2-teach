@@ -59,8 +59,8 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
         if (g_back != NULL)
         {
             g_doublebuf = 1;
-            printf("compositor: double buffer %uKB\n",
-                   (unsigned)(npx * 4 / 1024));
+            log_success("COMP", "double buffer %uKB\n",
+                        (unsigned)(npx * 4 / 1024));
         }
     }
     if (!g_doublebuf)

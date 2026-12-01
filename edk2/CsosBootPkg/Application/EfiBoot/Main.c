@@ -81,13 +81,13 @@ InitGraphics(
         (VOID **)&Gop);
     if (EFI_ERROR(Status))
     {
-        Print(L"EfiBoot: Locate GOP failed: %r\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: Locate GOP failed: %r\n", Status);
         return Status;
     }
 
     if ((Gop->Mode == NULL) || (Gop->Mode->Info == NULL))
     {
-        Print(L"EfiBoot: GOP mode info unavailable\n");
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: GOP mode info unavailable\n");
         return EFI_UNSUPPORTED;
     }
 
@@ -150,13 +150,13 @@ UefiMain(
     }
     else
     {
-        Print(L"EfiBoot: Setup Utility init failed: %r (continue without GUI)\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: Setup Utility init failed: %r (continue without GUI)\n", Status);
     }
 
     Status = BootGraphicsApplyMode(&SetupConfig);
     if (EFI_ERROR(Status))
     {
-        Print(L"EfiBoot: graphics mode setup failed: %r\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: graphics mode setup failed: %r\n", Status);
     }
 
     if (SetupInitialized)
@@ -164,7 +164,7 @@ UefiMain(
         Status = CsosSetupUtilityBeginUi();
         if (EFI_ERROR(Status))
         {
-            Print(L"EfiBoot: Setup Utility UI unavailable: %r (continue without GUI)\n", Status);
+            Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: Setup Utility UI unavailable: %r (continue without GUI)\n", Status);
             SetupInitialized = FALSE;
         }
         else
@@ -185,7 +185,7 @@ UefiMain(
                 Status = CsosSetupUtilityRun(&BootRequested);
                 if (EFI_ERROR(Status))
                 {
-                    Print(L"EfiBoot: Setup Utility failed: %r\n", Status);
+                    Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: Setup Utility failed: %r\n", Status);
                     break;
                 }
 
@@ -235,7 +235,7 @@ UefiMain(
         EFI_STATUS CfgStatus = LoadBootConfig(Root, L"\\csos.cfg", &CfgAddr, &CfgSize);
         if (EFI_ERROR(CfgStatus) && CfgStatus != EFI_NOT_FOUND)
         {
-            Print(L"EfiBoot: csos.cfg load error: %r (continue with defaults)\n", CfgStatus);
+            Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: csos.cfg load error: %r (continue with defaults)\n", CfgStatus);
             CfgAddr = 0;
             CfgSize = 0;
         }
@@ -271,14 +271,14 @@ UefiMain(
     Status = FindAcpiRsdp(&BootInfoPtr->rsdp);
     if (EFI_ERROR(Status))
     {
-        Print(L"EfiBoot: ACPI RSDP not found: %r\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: ACPI RSDP not found: %r\n", Status);
         BootInfoPtr->rsdp = 0;
     }
 
     Status = InitGraphics(BootInfoPtr);
     if (EFI_ERROR(Status))
     {
-        Print(L"EfiBoot: InitGraphics failed: %r (continue without FB)\n", Status);
+        Print(L"\x1B[31m[FAILURE]\x1B[0m EFIBOOT: InitGraphics failed: %r (continue without FB)\n", Status);
         BootInfoPtr->framebuffer_base = 0;
     }
 

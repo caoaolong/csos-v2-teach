@@ -100,43 +100,43 @@ static int check_ehdr(const elf64_ehdr_t *e, uint64_t file_size)
     if (e->e_ident[0] != ELF_MAGIC0 || e->e_ident[1] != ELF_MAGIC1 ||
         e->e_ident[2] != ELF_MAGIC2 || e->e_ident[3] != ELF_MAGIC3)
     {
-        put_string("[USER] ELF bad magic\n");
+        log_failure("USER", "ELF bad magic\n");
         return -1;
     }
     if (e->e_ident[4] != ELFCLASS64 || e->e_ident[5] != ELFDATA2LSB ||
         e->e_ident[6] != EV_CURRENT)
     {
-        put_string("[USER] ELF only support 64-bit LE v1\n");
+        log_failure("USER", "ELF only support 64-bit LE v1\n");
         return -1;
     }
     if (e->e_type != ET_EXEC)
     {
-        fput_string("[USER] ELF type=%u not EXEC (no DYN/PIE yet)\n", e->e_type);
+        log_failure("USER", "ELF type=%u not EXEC (no DYN/PIE yet)\n", e->e_type);
         return -1;
     }
     if (e->e_machine != EM_X86_64)
     {
-        put_string("[USER] ELF machine != x86-64\n");
+        log_failure("USER", "ELF machine != x86-64\n");
         return -1;
     }
     if (e->e_phentsize != sizeof(elf64_phdr_t))
     {
-        put_string("[USER] ELF bad phentsize\n");
+        log_failure("USER", "ELF bad phentsize\n");
         return -1;
     }
     if (e->e_phnum == 0 || e->e_phnum > ELF_MAX_SEGS)
     {
-        fput_string("[USER] ELF bad phnum=%u\n", e->e_phnum);
+        log_failure("USER", "ELF bad phnum=%u\n", e->e_phnum);
         return -1;
     }
     if (e->e_phoff + (uint64_t)e->e_phnum * sizeof(elf64_phdr_t) > file_size)
     {
-        put_string("[USER] ELF phdr past EOF\n");
+        log_failure("USER", "ELF phdr past EOF\n");
         return -1;
     }
     if (e->e_entry < PAGE_SIZE || e->e_entry >= (uint64_t)0x0000800000000000ULL)
     {
-        put_string("[USER] ELF bad entry\n");
+        log_failure("USER", "ELF bad entry\n");
         return -1;
     }
     return 0;
@@ -157,26 +157,26 @@ static int load_file_to_mem(const char *path, uint8_t **out_buf, uint64_t *out_s
     rc = vfs_stat(path, &size, &is_dir);
     if (rc != VFS_OK)
     {
-        fput_string("[USER] stat '%s' rc=%d\n", path, rc);
+        log_failure("USER", "stat '%s' rc=%d\n", path, rc);
         return -1;
     }
     if (is_dir || size < sizeof(elf64_ehdr_t) || size > ELF_MAX_FILE_SIZE)
     {
-        fput_string("[USER] bad init size=%llu\n", (unsigned long long)size);
+        log_failure("USER", "bad init size=%llu\n", (unsigned long long)size);
         return -1;
     }
 
     buf = (uint8_t *)kmalloc((size_t)size);
     if (buf == NULL)
     {
-        put_string("[USER] kmalloc for init failed\n");
+        log_failure("USER", "kmalloc for init failed\n");
         return -1;
     }
 
     rc = vfs_open(path, VFS_O_RDONLY, &f);
     if (rc != VFS_OK)
     {
-        fput_string("[USER] open '%s' rc=%d\n", path, rc);
+        log_failure("USER", "open '%s' rc=%d\n", path, rc);
         kfree(buf);
         return -1;
     }
@@ -191,7 +191,7 @@ static int load_file_to_mem(const char *path, uint8_t **out_buf, uint64_t *out_s
         n = vfs_read(f, buf + off, chunk);
         if (n <= 0)
         {
-            fput_string("[USER] read '%s' failed n=%lld off=%llu\n",
+            log_failure("USER", "read '%s' failed n=%lld off=%llu\n",
                         path, (long long)n, (unsigned long long)off);
             vfs_close(f);
             kfree(buf);
@@ -247,7 +247,7 @@ static void setup_kstack_and_enter(uint64_t rip)
     /* 进 init 前清屏 */
     fb_console_clear_full();
 
-    fput_string("[USER] enter rip=0x%llx rsp=0x%llx rsp0=0x%llx\n",
+    log_success("USER", "enter rip=0x%llx rsp=0x%llx rsp0=0x%llx\n",
                 (unsigned long long)rip,
                 (unsigned long long)user_rsp,
                 (unsigned long long)kstack_top);
@@ -274,30 +274,30 @@ static uint64_t map_elf_image(const uint8_t *img, uint64_t file_size,
         if (ph[i].p_type != PT_LOAD)
         {
             if (ph[i].p_type == PT_INTERP)
-                put_string("[USER] ELF needs INTERP (dynamic), not supported\n");
+                log_failure("USER", "ELF needs INTERP (dynamic), not supported\n");
             continue;
         }
         n_load++;
 
         if (ph[i].p_filesz > ph[i].p_memsz)
         {
-            put_string("[USER] ELF bad filesz>memsz\n");
+            log_failure("USER", "ELF bad filesz>memsz\n");
             return 0;
         }
         if (ph[i].p_memsz > ELF_MAX_SEG_MEMSZ)
         {
-            put_string("[USER] ELF segment too large\n");
+            log_failure("USER", "ELF segment too large\n");
             return 0;
         }
         if (ph[i].p_offset + ph[i].p_filesz > file_size ||
             ph[i].p_offset + ph[i].p_filesz < ph[i].p_offset)
         {
-            put_string("[USER] ELF segment past EOF\n");
+            log_failure("USER", "ELF segment past EOF\n");
             return 0;
         }
         if (!user_range_ok(ph[i].p_vaddr, ph[i].p_memsz))
         {
-            fput_string("[USER] ELF bad vaddr=0x%llx memsz=0x%llx\n",
+            log_failure("USER", "ELF bad vaddr=0x%llx memsz=0x%llx\n",
                         (unsigned long long)ph[i].p_vaddr,
                         (unsigned long long)ph[i].p_memsz);
             return 0;
@@ -310,7 +310,7 @@ static uint64_t map_elf_image(const uint8_t *img, uint64_t file_size,
         }
         if (ph[i].p_vaddr + ph[i].p_memsz > USER_FB_BASE)
         {
-            fput_string("[USER] ELF overlaps fb window [0x%llx, 0x%llx)\n",
+            log_failure("USER", "ELF overlaps fb window [0x%llx, 0x%llx)\n",
                         (unsigned long long)USER_FB_BASE,
                         (unsigned long long)USER_IMAGE_END);
             return 0;
@@ -321,7 +321,7 @@ static uint64_t map_elf_image(const uint8_t *img, uint64_t file_size,
                             (ph[i].p_flags & PF_W) != 0, img) != 0)
             return 0;
 
-        fput_string("[USER] LOAD vaddr=0x%llx filesz=0x%llx memsz=0x%llx flags=%u\n",
+        log_success("USER", "LOAD vaddr=0x%llx filesz=0x%llx memsz=0x%llx flags=%u\n",
                     (unsigned long long)ph[i].p_vaddr,
                     (unsigned long long)ph[i].p_filesz,
                     (unsigned long long)ph[i].p_memsz,
@@ -330,7 +330,7 @@ static uint64_t map_elf_image(const uint8_t *img, uint64_t file_size,
 
     if (n_load == 0)
     {
-        put_string("[USER] ELF has no LOAD segments\n");
+        log_failure("USER", "ELF has no LOAD segments\n");
         return 0;
     }
 
@@ -351,7 +351,7 @@ static uint64_t map_elf_image(const uint8_t *img, uint64_t file_size,
         }
         if (!ok)
         {
-            put_string("[USER] ELF entry outside LOAD\n");
+            log_failure("USER", "ELF entry outside LOAD\n");
             return 0;
         }
     }
@@ -423,7 +423,7 @@ void user_enter_init(const char *init_path)
     sched_set_init_task(self);
     vmm_switch_active(pgdir);
 
-    fput_string("[USER] loading init '%s'\n", init_path);
+    log_success("USER", "loading init '%s'\n", init_path);
     if (load_and_check_elf(init_path, &img, &file_size) != 0)
         user_halt("FATAL: load init failed\n");
 
@@ -431,7 +431,7 @@ void user_enter_init(const char *init_path)
     if (entry == 0)
         user_halt("FATAL: ELF map init failed\n");
 
-    fput_string("[USER] init '%s' mapped entry=0x%llx size=%llu\n",
+    log_success("USER", "init '%s' mapped entry=0x%llx size=%llu\n",
                 init_path, (unsigned long long)entry,
                 (unsigned long long)file_size);
     heap_reset_for_task(self, image_end);
@@ -539,7 +539,7 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
         return -1;
 
     /* 自此旧映像已销毁，失败即终止 */
-    fput_string("[USER] exec '%s'\n", kpath);
+    log_success("USER", "exec '%s'\n", kpath);
     unmap_user_range(USER_IMAGE_BASE, USER_IMAGE_END);
 
     entry = map_loaded_elf(img, file_size, &image_end);

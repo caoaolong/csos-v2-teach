@@ -208,20 +208,20 @@ static int on_create(const uint8_t *p, unsigned long len)
     w = win_new();
     if (w == NULL)
     {
-        printf("compositor: CREATE ignored (out of memory)\n");
+        log_failure("COMP", "CREATE ignored (out of memory)\n");
         return 0;
     }
     id = (unsigned)w->seq; /* 私有管道名 + ASSIGN 下发的窗口 id，永不复用 */
     priv_pipe_path(cpath, epath, id);
     if (mkfifo(cpath, 0) != 0 && errno != EEXIST)
     {
-        printf("compositor: mkfifo priv cmd failed\n");
+        log_failure("COMP", "mkfifo priv cmd failed\n");
         win_teardown(w, "mkfifo failed", 0);
         return -1;
     }
     if (mkfifo(epath, 0) != 0 && errno != EEXIST)
     {
-        printf("compositor: mkfifo priv evt failed\n");
+        log_failure("COMP", "mkfifo priv evt failed\n");
         win_teardown(w, "mkfifo failed", 0);
         return -1;
     }
@@ -230,7 +230,7 @@ static int on_create(const uint8_t *p, unsigned long len)
     w->evtfd = (int)open(epath, O_WRONLY | O_NONBLOCK);
     if (w->cmdfd < 0 || w->evtfd < 0)
     {
-        printf("compositor: priv fifo open failed (errno=%d)\n", errno);
+        log_failure("COMP", "priv fifo open failed (errno=%d)\n", errno);
         win_teardown(w, "priv fifo open failed", 0);
         return -1;
     }
@@ -241,7 +241,7 @@ static int on_create(const uint8_t *p, unsigned long len)
     wid = (uint32_t)id;
     if (evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, &wid, sizeof(wid)) != 0)
     {
-        printf("compositor: ASSIGN failed\n");
+        log_failure("COMP", "ASSIGN failed\n");
         win_teardown(w, "ASSIGN failed", 0);
         return -1;
     }
@@ -315,8 +315,8 @@ static int on_create(const uint8_t *p, unsigned long len)
         return -1;
     }
     win_focus_raise(w); /* 置顶 + 差量合成；EXPOSE 随 GEOM 下发 */
-    printf("compositor: window %lu '%s' %ux%u scale %u (phys %umm)\n",
-           w->seq, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
+    log_success("COMP", "window %lu '%s' %ux%u scale %u (phys %umm)\n",
+                w->seq, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
     if (send_win_geom(w) != 0)
     {
         win_teardown(w, "GEOM failed", 1);
@@ -348,7 +348,7 @@ void spawn_term(void)
 
     if (pid < 0)
     {
-        printf("compositor: fork term failed\n");
+        log_failure("COMP", "fork term failed\n");
         return;
     }
     if (pid == 0)
@@ -370,13 +370,13 @@ void spawn_term(void)
             char *const argv[] = {"term", NULL};
 
             execve("/bin/term", argv, NULL);
-            printf("compositor: execve term failed\n");
+            log_failure("COMP", "execve term failed\n");
             exit(1);
         }
         exit(0); /* 中间进程退出，断开与 compositor 的父子关系 */
     }
     /* wait 回收中间进程（转瞬即逝，不久等） */
-    printf("compositor: spawn wait pid=%ld\n", pid);
+    log_success("COMP", "spawn wait pid=%ld\n", pid);
     {
         int st;
 
@@ -384,7 +384,7 @@ void spawn_term(void)
     }
     g_spawn_pending = 1;
     g_spawn_ttl = 400; /* 约 2s 内等 CREATE，超时则允许再点 */
-    printf("compositor: spawn term requested\n");
+    log_success("COMP", "spawn term requested\n");
 }
 
 /* 用户点关闭钮：下发 CLOSE（尽力），撕掉窗口并重排，其余窗重画 */
@@ -395,7 +395,7 @@ void do_close(struct win *w)
     if (w == NULL)
         return;
     id = (unsigned)w->seq;
-    printf("compositor: window %u close requested\n", id);
+    log_success("COMP", "window %u close requested\n", id);
     g_btnwin = NULL;
     g_btnid = -1;
     g_dragwin = NULL;
@@ -445,24 +445,24 @@ int ipc_handshake(void)
     comp_reader_init(&g_cmdr);
     if (mkfifo(COMP_CMD_FIFO, 0) != 0 && errno != EEXIST)
     {
-        printf("compositor: mkfifo cmd failed\n");
+        log_failure("COMP", "mkfifo cmd failed\n");
         return -1;
     }
     if (mkfifo(COMP_EVT_FIFO, 0) != 0 && errno != EEXIST)
     {
-        printf("compositor: mkfifo evt failed\n");
+        log_failure("COMP", "mkfifo evt failed\n");
         return -1;
     }
     g_cmdfd = (int)open(COMP_CMD_FIFO, O_RDONLY | O_NONBLOCK);
     if (g_cmdfd < 0)
     {
-        printf("compositor: open cmd failed\n");
+        log_failure("COMP", "open cmd failed\n");
         return -1;
     }
     g_evtfd = (int)open(COMP_EVT_FIFO, O_WRONLY | O_NONBLOCK);
     if (g_evtfd < 0)
     {
-        printf("compositor: open evt failed\n");
+        log_failure("COMP", "open evt failed\n");
         close(g_cmdfd);
         g_cmdfd = -1;
         return -1;
@@ -475,7 +475,7 @@ int ipc_handshake(void)
     g_spawn_armed = 0;
     g_evt_drops = 0;
     g_focus = NULL; /* 等首个 CREATE 到达才算有焦点 */
-    printf("compositor: waiting for client...\n");
+    log_success("COMP", "waiting for client...\n");
     return 0;
 }
 
@@ -504,7 +504,7 @@ int ipc_poll_rendezvous(void)
         if (h->type == COMP_MSG_CREATE)
         {
             if (on_create(payload, h->len) != 0)
-                printf("compositor: CREATE failed\n");
+                log_failure("COMP", "CREATE failed\n");
         }
         /* 其余类型在 rendezvous 上忽略 */
     }

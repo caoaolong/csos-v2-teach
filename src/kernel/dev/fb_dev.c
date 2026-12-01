@@ -57,5 +57,5 @@ static vdev_t g_fb0 = {
 void init_fb_dev()
 {
     if (vdev_register(&g_fb0) != VFS_OK)
-        put_string("[FB] register fb0 failed\n");
+        log_failure("FB", "register fb0 failed\n");
 }

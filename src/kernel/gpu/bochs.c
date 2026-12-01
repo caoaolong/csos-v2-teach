@@ -68,22 +68,22 @@ void bochs_modeset(struct boot_info *boot)
     }
     if (vga == NULL)
     {
-        fput_string("[BOCHS] no std vga, keep GOP\n");
+        log_success("BOCHS", "no std vga, keep GOP\n");
         return;
     }
     if (!vga->bars[0].present || vga->bars[0].is_io)
     {
-        fput_string("[BOCHS] no LFB bar, keep GOP\n");
+        log_success("BOCHS", "no LFB bar, keep GOP\n");
         return;
     }
     lfb = vga->bars[0].addr;
     vram = vga->bars[0].size;
     id = dispi_read(BOCHS_ID);
-    fput_string("[BOCHS] dispi id=0x%x lfb=0x%llx vram=0x%llx\n", id,
+    log_success("BOCHS", "dispi id=0x%x lfb=0x%llx vram=0x%llx\n", id,
                 (unsigned long long)lfb, (unsigned long long)vram);
     if (id < 0xB0C4 || id == 0xFFFF)
     {
-        fput_string("[BOCHS] dispi too old, keep GOP\n");
+        log_success("BOCHS", "dispi too old, keep GOP\n");
         return;
     }
     /* csos.cfg resolution= 优先（精确值，不降档；失败回 GOP） */
@@ -116,7 +116,7 @@ void bochs_modeset(struct boot_info *boot)
     }
     if (w == 0)
     {
-        fput_string("[BOCHS] vram too small, keep GOP\n");
+        log_success("BOCHS", "vram too small, keep GOP\n");
         return;
     }
     dispi_write(BOCHS_ENABLE, 0); /* 先关显示再改模式 */
@@ -131,7 +131,7 @@ void bochs_modeset(struct boot_info *boot)
     if (dispi_read(BOCHS_XRES) != w || dispi_read(BOCHS_YRES) != h ||
         !(dispi_read(BOCHS_ENABLE) & BOCHS_EN_ENABLED))
     {
-        fput_string("[BOCHS] modeset verify failed, keep GOP\n");
+        log_success("BOCHS", "modeset verify failed, keep GOP\n");
         return;
     }
     boot->framebuffer_base = lfb;
@@ -141,6 +141,6 @@ void bochs_modeset(struct boot_info *boot)
     boot->framebuffer_pixel_format = 1; /* Bochs 32bpp 为 BGRX */
     boot->framebuffer_phys_w_mm = 0;    /* 无 EDID，按未知处理 */
     boot->framebuffer_phys_h_mm = 0;
-    fput_string("[BOCHS] %ux%ux32 lfb=0x%llx\n", w, h,
+    log_success("BOCHS", "%ux%ux32 lfb=0x%llx\n", w, h,
                 (unsigned long long)lfb);
 }

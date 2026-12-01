@@ -193,12 +193,12 @@ void init_heap()
     {
         if (heap_add_page() == NULL)
         {
-            put_string("[HEAP] init failed: alloc_page\n");
+            log_failure("HEAP", "init failed: alloc_page\n");
             return;
         }
     }
 
-    fput_string("[HEAP] ready pages=%u hdr=%u\n",
+    log_success("HEAP", "ready pages=%u hdr=%u\n",
                 HEAP_INIT_PAGES, (uint32_t)sizeof(heap_block_t));
 }
 
@@ -242,7 +242,7 @@ void kfree(void *ptr)
     block = payload_to_block(ptr);
     if (!block_valid(block) || !block->used)
     {
-        put_string("[HEAP] kfree: invalid pointer\n");
+        log_failure("HEAP", "kfree: invalid pointer\n");
         return;
     }
 

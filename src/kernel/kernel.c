@@ -67,7 +67,7 @@ void kernel_main(boot_info_t *boot_info)
         uint32_t rows = 0;
 
         fb_console_size(&cols, &rows);
-        fput_string("[CONSOLE] READY %ux%u\n", cols, rows);
+        log_success("CONSOLE", "READY %ux%u\n", cols, rows);
     }
 
     init_acpi(boot_info);

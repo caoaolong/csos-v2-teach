@@ -18,25 +18,25 @@ int main()
     fd = open("/dev/fb0", O_RDONLY);
     if (fd < 0)
     {
-        printf("compositor: open /dev/fb0 failed\n");
+        log_failure("COMP", "open /dev/fb0 failed\n");
         exit(1);
     }
     n = read(fd, &info, sizeof(info));
     if (n != (long)sizeof(info))
     {
-        printf("compositor: fb info read failed n=%ld\n", n);
+        log_failure("COMP", "fb info read failed n=%ld\n", n);
         exit(1);
     }
     close((int)fd);
     if (fbctl(FB_ACQUIRE) != 0)
     {
-        printf("compositor: fb acquire failed\n");
+        log_failure("COMP", "fb acquire failed\n");
         exit(1);
     }
     px = (uint32_t *)fbmap();
     if (px == (void *)0 || px == (void *)-1)
     {
-        printf("compositor: fbmap failed\n");
+        log_failure("COMP", "fbmap failed\n");
         exit(1);
     }
     render_init(px, info.pitch / 4, info.width, info.height,
@@ -45,18 +45,18 @@ int main()
     mfd = (int)open("/dev/mouse0", O_RDONLY | O_NONBLOCK);
     if (mfd < 0)
     {
-        printf("compositor: open /dev/mouse0 failed\n");
+        log_failure("COMP", "open /dev/mouse0 failed\n");
         exit(1);
     }
     kfd = (int)open("/dev/kbd0", O_RDONLY | O_NONBLOCK);
     if (kfd < 0)
     {
-        printf("compositor: open /dev/kbd0 failed\n");
+        log_failure("COMP", "open /dev/kbd0 failed\n");
         exit(1);
     }
 
-    printf("compositor: input ready %ux%u, waiting client\n",
-           g_width, g_height);
+    log_success("COMP", "input ready %ux%u, waiting client\n",
+                g_width, g_height);
     if (ipc_handshake() != 0) /* 打开即返（皆非阻塞），等首个 CREATE 才算连接 */
         exit(1);
     repaint_all(); /* 桌面 + 任务栏按钮 + 光标：无客户端时也要画全 */

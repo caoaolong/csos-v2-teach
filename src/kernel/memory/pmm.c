@@ -43,7 +43,7 @@ void init_pmm(boot_info_t *boot)
     if (boot == NULL || boot->magic != CSOS_BOOT_INFO_MAGIC ||
         boot->descriptor_size == 0)
     {
-        put_string("[PMM] init failed: bad boot_info\n");
+        log_failure("PMM", "init failed: bad boot_info\n");
         return;
     }
 
@@ -51,7 +51,7 @@ void init_pmm(boot_info_t *boot)
 
     if (alloc == NULL || alloc->init == NULL || alloc->mark_used == NULL || alloc->mark_free == NULL)
     {
-        put_string("[PMM] init failed: no allocator\n");
+        log_failure("PMM", "init failed: no allocator\n");
         return;
     }
 
@@ -75,9 +75,7 @@ void init_pmm(boot_info_t *boot)
     managed_pages = max_end / PAGE_SIZE;
     if (alloc->init(managed_pages) != 0)
     {
-        put_string("[PMM] init failed: allocator ");
-        put_string(alloc->name);
-        put_string("\n");
+        log_failure("PMM", "init failed: allocator %s\n", alloc->name);
         return;
     }
 
@@ -109,7 +107,7 @@ void init_pmm(boot_info_t *boot)
     /* 内存映射表暂保留占用 */
     alloc->mark_used(boot->memory_map, boot->memory_map + boot->memory_map_size);
 
-    fput_string("[PMM] allocator=%s managed pages=%llu free pages=%llu kernel=0x%llx-0x%llx\n",
+    log_success("PMM", "allocator=%s managed pages=%llu free pages=%llu kernel=0x%llx-0x%llx\n",
                 alloc->name, alloc->total_pages(), alloc->free_pages(), kernel_start, kernel_end);
 }
 

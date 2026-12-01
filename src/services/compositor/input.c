@@ -67,8 +67,8 @@ int poll_mouse(int mfd)
                         int cap = frame_caption_at(w, g_cx, g_cy);
                         int changed;
 
-                        printf("compositor: left down @%u,%u win=%lu hit=%d\n",
-                               g_cx, g_cy, w->seq, hit);
+                        log_success("COMP", "left down @%u,%u win=%lu hit=%d\n",
+                                      g_cx, g_cy, w->seq, hit);
                         /* 先 arm 再聚焦：focus 触发的重排会立刻画出按下态 */
                         if (cap >= 0)
                         {
@@ -81,16 +81,16 @@ int poll_mouse(int mfd)
                             g_drag_ox = (int)g_cx - (int)w->frame.x;
                             g_drag_oy = (int)g_cy - (int)w->frame.y;
                             g_move_coal = 2; /* 首步 SYN 即落位，免去起手延迟 */
-                            printf("compositor: drag start off=%d,%d\n",
-                                   g_drag_ox, g_drag_oy);
+                            log_success("COMP", "drag start off=%d,%d\n",
+                                        g_drag_ox, g_drag_oy);
                         }
                         else if (FRAME_HIT_IS_RESIZE(hit) && !w->maximized)
                         {
                             g_resizewin = w;
                             g_resize_mode = hit;
                             g_move_coal = 2;
-                            printf("compositor: resize start mode=%d\n",
-                                   hit);
+                            log_success("COMP", "resize start mode=%d\n",
+                                        hit);
                         }
                         changed = win_focus_raise(w);
                         /* 已聚焦窗不重排：按下态只需定点重画标题栏，
@@ -102,8 +102,8 @@ int poll_mouse(int mfd)
                     {
                         g_spawn_armed = 1;
                         repaint_taskbar(); /* 立刻画出按下态 */
-                        printf("compositor: spawn armed @%u,%u\n",
-                               g_cx, g_cy);
+                        log_success("COMP", "spawn armed @%u,%u\n",
+                                    g_cx, g_cy);
                     }
                     else
                     {
@@ -115,8 +115,8 @@ int poll_mouse(int mfd)
 
                             if (tw != NULL)
                             {
-                                printf("compositor: taskbar switch %lu\n",
-                                       tw->seq);
+                                log_success("COMP", "taskbar switch %lu\n",
+                                            tw->seq);
                                 win_focus_raise(tw);
                             }
                         }
@@ -135,8 +135,8 @@ int poll_mouse(int mfd)
                         /* 松开时仍在同一按钮上才算点击（按下后可滑出取消） */
                         if (frame_caption_at(bw, g_cx, g_cy) == bid)
                         {
-                            printf("compositor: caption %d on window %lu\n",
-                                   bid, bw->seq);
+                            log_success("COMP", "caption %d on window %lu\n",
+                                        bid, bw->seq);
                             if (bid == CAP_CLOSE)
                                 do_close(bw); /* 窗口已释放，后面不再碰 bw */
                             else
@@ -163,14 +163,14 @@ int poll_mouse(int mfd)
                         if (in_taskbtn(g_cx, g_cy) && !g_spawn_pending)
                             spawn_term();
                         else
-                            printf("compositor: spawn ignored\n");
+                            log_failure("COMP", "spawn ignored\n");
                     }
                     else if (g_dragwin != NULL)
                     {
                         /* 松手即最终落位（节流可能欠了两步），再清状态 */
                         move_window(g_dragwin, (int)g_cx - g_drag_ox,
                                     (int)g_cy - g_drag_oy);
-                        printf("compositor: drag end\n");
+                        log_success("COMP", "drag end\n");
                         g_dragwin = NULL;
                     }
                     else if (g_resizewin != NULL)
@@ -181,7 +181,7 @@ int poll_mouse(int mfd)
                             g_resizewin = NULL;
                             g_resize_mode = -1;
                         }
-                        printf("compositor: resize end\n");
+                        log_success("COMP", "resize end\n");
                         g_resizewin = NULL;
                         g_resize_mode = -1;
                     }
@@ -316,9 +316,9 @@ int poll_keyboard(int kfd)
         {
             char ch = input_key_to_ascii(kevs[i].code);
 
-            printf("compositor: key '%c' (code=%u)\n",
-                   ch != 0 && ch >= 32 && ch < 127 ? ch : '.',
-                   (unsigned)kevs[i].code);
+            log_success("COMP", "key '%c' (code=%u)\n",
+                        ch != 0 && ch >= 32 && ch < 127 ? ch : '.',
+                        (unsigned)kevs[i].code);
         }
     }
     /* 键盘发给焦点窗 */

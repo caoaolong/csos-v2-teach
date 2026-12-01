@@ -224,7 +224,7 @@ void init_sched()
     g_sched_on = 1;
     spin_lock_init(&g_sched_lock);
 
-    put_string("[SCHED] per-CPU runqueue ready\n");
+    log_success("SCHED", "per-CPU runqueue ready\n");
 }
 
 void sched_cpu_init()
@@ -564,9 +564,12 @@ void task_exit_current(int code)
      * 回收时的 fd_table_cleanup 会因此变为空操作，保留无妨 */
     fd_table_cleanup(cur);
 
-    fput_string("[USER] task '%s' pid=%d exit(%d)\n",
-                cur->name != NULL ? cur->name : "?",
-                cur->pid, code);
+    if (code == 0)
+        log_success("USER", "task '%s' pid=%d exit(%d)\n",
+                    cur->name != NULL ? cur->name : "?", cur->pid, code);
+    else
+        log_failure("USER", "task '%s' pid=%d exit(%d)\n",
+                    cur->name != NULL ? cur->name : "?", cur->pid, code);
     if (wake != NULL)
         sched_unblock(wake);
     /* 僵尸不再入队，由父 wait 回收 */

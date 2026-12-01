@@ -71,7 +71,7 @@ static vdev_t g_zero = {
 void init_mem_dev()
 {
     if (vdev_register(&g_null) != VFS_OK)
-        put_string("[MEM] register null failed\n");
+        log_failure("MEM", "register null failed\n");
     if (vdev_register(&g_zero) != VFS_OK)
-        put_string("[MEM] register zero failed\n");
+        log_failure("MEM", "register zero failed\n");
 }

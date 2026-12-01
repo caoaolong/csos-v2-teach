@@ -165,12 +165,12 @@ static void part_add(part_disk_t *pd, uint8_t drive, uint8_t type,
 
     if (pd->count >= PART_MAX_PER_DRIVE)
     {
-        fput_string("[PART] drive=%u too many partitions, ignored\n", drive);
+        log_failure("PART", "drive=%u too many partitions, ignored\n", drive);
         return;
     }
     if (sectors == 0 || start == 0 || start + sectors > pd->disk_sectors)
     {
-        fput_string("[PART] drive=%u bad range start=%llu sectors=%llu, skipped\n",
+        log_failure("PART", "drive=%u bad range start=%llu sectors=%llu, skipped\n",
                     drive, start, sectors);
         return;
     }
@@ -191,12 +191,12 @@ static void part_add_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *type_gui
 
     if (pd->count >= PART_MAX_PER_DRIVE)
     {
-        fput_string("[PART] drive=%u too many partitions, ignored\n", drive);
+        log_failure("PART", "drive=%u too many partitions, ignored\n", drive);
         return;
     }
     if (sectors == 0 || start == 0 || start + sectors > pd->disk_sectors)
     {
-        fput_string("[PART] drive=%u bad range start=%llu sectors=%llu, skipped\n",
+        log_failure("PART", "drive=%u bad range start=%llu sectors=%llu, skipped\n",
                     drive, start, sectors);
         return;
     }
@@ -320,14 +320,14 @@ static int part_scan_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
         (esize % 8) != 0 || entries_lba == 0 ||
         entries_lba >= pd->disk_sectors)
     {
-        fput_string("[PART] drive=%u GPT header invalid, skipped\n", drive);
+        log_failure("PART", "drive=%u GPT header invalid, skipped\n", drive);
         return has_protective ? 1 : 0;
     }
     entries_bytes = (uint64_t)num * (uint64_t)esize;
     entries_secs = (entries_bytes + PART_SEC_SIZE - 1) / PART_SEC_SIZE;
     if (entries_lba + entries_secs > pd->disk_sectors)
     {
-        fput_string("[PART] drive=%u GPT entries out of range, skipped\n", drive);
+        log_failure("PART", "drive=%u GPT entries out of range, skipped\n", drive);
         return has_protective ? 1 : 0;
     }
 
@@ -339,7 +339,7 @@ static int part_scan_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
     hdr_crc_calc = part_crc32_update(0xffffffffu, tmp, hdr_size) ^ 0xffffffffu;
     if (hdr_crc_calc != hdr_crc_stored)
     {
-        fput_string("[PART] drive=%u GPT header CRC mismatch, skipped\n", drive);
+        log_failure("PART", "drive=%u GPT header CRC mismatch, skipped\n", drive);
         return has_protective ? 1 : 0;
     }
 
@@ -353,7 +353,7 @@ static int part_scan_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
 
         if (parent->bops->read_blocks(parent, entries_lba + s, 1, sec) != 0)
         {
-            fput_string("[PART] drive=%u GPT entries unreadable, skipped\n", drive);
+            log_failure("PART", "drive=%u GPT entries unreadable, skipped\n", drive);
             return 1;
         }
         entries_crc_calc = part_crc32_update(entries_crc_calc, sec, chunk);
@@ -361,7 +361,7 @@ static int part_scan_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
     entries_crc_calc ^= 0xffffffffu;
     if (entries_crc_calc != entries_crc_stored)
     {
-        fput_string("[PART] drive=%u GPT entries CRC mismatch, skipped\n", drive);
+        log_failure("PART", "drive=%u GPT entries CRC mismatch, skipped\n", drive);
         return 1;
     }
 
@@ -373,14 +373,14 @@ static int part_scan_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
 
         if (pd->count >= PART_MAX_PER_DRIVE)
         {
-            fput_string("[PART] drive=%u GPT too many partitions, capped at %u\n",
+            log_failure("PART", "drive=%u GPT too many partitions, capped at %u\n",
                         drive, PART_MAX_PER_DRIVE);
             break;
         }
         if (part_read_range(parent, entries_lba * PART_SEC_SIZE + (uint64_t)i * esize,
                             e, esize) != 0)
         {
-            fput_string("[PART] drive=%u GPT entry %u unreadable, stop\n", drive, i);
+            log_failure("PART", "drive=%u GPT entry %u unreadable, stop\n", drive, i);
             break;
         }
         if (part_guid_is_zero(e))
@@ -389,12 +389,12 @@ static int part_scan_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
         last = part_rd64(e + 40);
         if (first == 0 || last < first || last >= pd->disk_sectors)
         {
-            fput_string("[PART] drive=%u GPT entry %u bad range, skipped\n", drive, i);
+            log_failure("PART", "drive=%u GPT entry %u bad range, skipped\n", drive, i);
             continue;
         }
         part_add_gpt(pd, drive, e, first, last - first + 1);
     }
-    fput_string("[PART] drive=%u GPT valid entries=%u parts=%d\n",
+    log_success("PART", "drive=%u GPT valid entries=%u parts=%d\n",
                 drive, num, pd->count);
     return 1;
 }
@@ -418,7 +418,7 @@ static void part_scan_mbr(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
             continue;
         if (type == PART_TYPE_GPT_PROTECT)
         {
-            fput_string("[PART] drive=%u GPT protective entry without valid GPT header, skipped\n", drive);
+            log_failure("PART", "drive=%u GPT protective entry without valid GPT header, skipped\n", drive);
             continue;
         }
         if (type == PART_TYPE_EXT || type == PART_TYPE_EXT_LBA)
@@ -510,13 +510,13 @@ static void part_scan_drive(uint8_t drive)
     if (parent->bops->read_blocks(parent, 0, 1, sec) != 0 ||
         part_rd16(sec + 510) != PART_BOOT_SIG)
     {
-        fput_string("[PART] %s no boot signature, no partition table\n", dname);
+        log_failure("PART", "%s no boot signature, no partition table\n", dname);
         return;
     }
 
     if (!part_scan_gpt(pd, drive, sec, parent))
         part_scan_mbr(pd, drive, sec, parent);
-    fput_string("[PART] %s sectors=%llu parts=%d\n", dname, pd->disk_sectors, pd->count);
+    log_success("PART", "%s sectors=%llu parts=%d\n", dname, pd->disk_sectors, pd->count);
     for (i = 0; i < pd->count; i++)
     {
         char pname[PART_NAME_MAX];
@@ -539,18 +539,18 @@ static void part_scan_drive(uint8_t drive)
 
         rc = vdev_register(d);
         if (rc != VFS_OK)
-            fput_string("[PART] register %s failed rc=%d\n", pname, rc);
+            log_failure("PART", "register %s failed rc=%d\n", pname, rc);
         else if (pd->parts[i].is_gpt)
         {
             char guid[37];
 
             part_guid_str(pd->parts[i].type_guid, guid);
-            fput_string("[PART]   %s start=%llu sectors=%llu GPT %s\n",
+            log_success("PART", "  %s start=%llu sectors=%llu GPT %s\n",
                         pname, pd->parts[i].start, pd->parts[i].sectors,
                         guid);
         }
         else
-            fput_string("[PART]   %s start=%llu sectors=%llu type=0x%x\n",
+            log_success("PART", "  %s start=%llu sectors=%llu type=0x%x\n",
                         pname, pd->parts[i].start, pd->parts[i].sectors,
                         pd->parts[i].type);
     }

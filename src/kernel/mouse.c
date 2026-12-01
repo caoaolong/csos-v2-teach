@@ -194,7 +194,7 @@ void init_mouse()
     r = mouse_read_byte();
     if (r < 0)
     {
-        fput_string("[MOUSE] no aux port, disabled\n");
+        log_failure("MOUSE", "no aux port, disabled\n");
         return;
     }
     cfg = (uint8_t)r;
@@ -209,19 +209,19 @@ void init_mouse()
     if (mouse_read_byte() != AUX_REPLY_ACK ||
         mouse_read_byte() != 0xAA || mouse_read_byte() != 0x00)
     {
-        fput_string("[MOUSE] reset failed, disabled\n");
+        log_failure("MOUSE", "reset failed, disabled\n");
         return;
     }
     if (mouse_cmd_ack(MOUSE_CMD_DEFAULTS) != 0 ||
         mouse_cmd_ack(MOUSE_CMD_ENABLE) != 0)
     {
-        fput_string("[MOUSE] enable failed, disabled\n");
+        log_failure("MOUSE", "enable failed, disabled\n");
         return;
     }
 
     ioapic_route_isa_irq(MOUSE_ISA_IRQ, MOUSE_VECTOR, lapic_id());
     mouse_available = 1;
-    fput_string("[MOUSE] ready IRQ%u vector=%u\n",
+    log_success("MOUSE", "ready IRQ%u vector=%u\n",
                 (unsigned)MOUSE_ISA_IRQ, (unsigned)MOUSE_VECTOR);
 }
 
@@ -282,5 +282,5 @@ void init_mouse_dev()
         return;
     }
     if (vdev_register(&g_mouse0) != VFS_OK)
-        put_string("[MOUSE] register mouse0 failed\n");
+        log_failure("MOUSE", "register mouse0 failed\n");
 }

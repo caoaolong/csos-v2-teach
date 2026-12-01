@@ -89,8 +89,8 @@ void init_ata_dev()
 
         rc = vdev_register(d);
         if (rc != VFS_OK)
-            fput_string("[ATA-DEV] register hd%d failed rc=%d\n", i, rc);
+            log_failure("ATA-DEV", "register hd%d failed rc=%d\n", i, rc);
         else
-            fput_string("[ATA-DEV] register hd%d sectors=%llu\n", i, sectors);
+            log_success("ATA-DEV", "register hd%d sectors=%llu\n", i, sectors);
     }
 }

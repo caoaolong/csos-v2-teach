@@ -64,5 +64,5 @@ static vdev_t g_uptime = {
 void init_timer_dev()
 {
     if (vdev_register(&g_uptime) != VFS_OK)
-        put_string("[TIMER] register uptime failed\n");
+        log_failure("TIMER", "register uptime failed\n");
 }

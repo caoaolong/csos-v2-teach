@@ -2,6 +2,7 @@
 #include "frame.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 /* 多窗口：堆分配窗口对象 + z 序指针数组（底→顶）+ 创建顺序链表（任务栏）。
@@ -177,8 +178,8 @@ int win_sync_buffer(struct win *w)
     nb = (uint32_t *)malloc((unsigned long)nw * (unsigned long)nh * 4u);
     if (nb == NULL)
     {
-        printf("compositor: window %lu buffer %ux%u OOM, keep %ux%u\n",
-               w->seq, nw, nh, w->bw, w->bh);
+        log_failure("COMP", "window %lu buffer %ux%u OOM, keep %ux%u\n",
+                    w->seq, nw, nh, w->bw, w->bh);
         return -1;
     }
     cw = 0;
@@ -218,8 +219,13 @@ void win_teardown(struct win *w, const char *why, int drain_evt)
     if (w == NULL)
         return;
     id = (unsigned)w->seq;
-    printf("compositor: window %u lost (%s, evt drops %lu)\n", id, why,
-           g_evt_drops);
+    /* 用户主动关闭（do_close 传 "closed"）算正常下线，其余丢失算故障 */
+    if (why != NULL && strcmp(why, "closed") == 0)
+        log_success("COMP", "window %u lost (%s, evt drops %lu)\n", id, why,
+                    g_evt_drops);
+    else
+        log_failure("COMP", "window %u lost (%s, evt drops %lu)\n", id,
+                    why != NULL ? why : "?", g_evt_drops);
     g_evt_drops = 0;
     drain_fd(w->cmdfd);
     if (w->cmdfd >= 0)
@@ -359,7 +365,7 @@ int win_focus_raise(struct win *w)
         g_nwin > 0 && g_z[g_nwin - 1] == w)
         return 0; /* 已在顶层聚焦：什么都不用做 */
     if (w->minimized)
-        printf("compositor: window %lu unminimized\n", w->seq);
+        log_success("COMP", "window %lu unminimized\n", w->seq);
     w->minimized = 0;
     old = g_focus;
     if (old != NULL && old != w)
@@ -594,7 +600,7 @@ void win_minimize(struct win *w)
         g_btnwin = NULL;
         g_btnid = -1;
     }
-    printf("compositor: window %lu minimized\n", w->seq);
+    log_success("COMP", "window %lu minimized\n", w->seq);
     refocus_top();
     layout_changed();
 }
@@ -615,7 +621,7 @@ void win_toggle_max(struct win *w)
         w->frame.y = 0;
         w->frame.w = g_width;
         w->frame.h = dh;
-        printf("compositor: window %lu maximized\n", w->seq);
+        log_success("COMP", "window %lu maximized\n", w->seq);
     }
     else
     {
@@ -625,7 +631,7 @@ void win_toggle_max(struct win *w)
             w->frame.x = g_width > w->frame.w ? g_width - w->frame.w : 0;
         if (w->frame.y + w->frame.h > dh)
             w->frame.y = dh > w->frame.h ? dh - w->frame.h : 0;
-        printf("compositor: window %lu restored\n", w->seq);
+        log_success("COMP", "window %lu restored\n", w->seq);
     }
     win_sync_client(w);
     win_sync_buffer(w); /* OOM 则保留旧缓冲，exec/合成按边界裁剪 */

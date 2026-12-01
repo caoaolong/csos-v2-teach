@@ -235,7 +235,7 @@ static void dump_madt()
 {
     uint32_t i;
 
-    fput_string("[ACPI] MADT lapic=0x%llx flags=0x%x cpus=%u ioapics=%u overrides=%u\n",
+    log_success("ACPI", "MADT lapic=0x%llx flags=0x%x cpus=%u ioapics=%u overrides=%u\n",
                 g_madt.lapic_addr,
                 (unsigned)g_madt.flags,
                 (unsigned)g_madt.cpu_count,
@@ -244,7 +244,7 @@ static void dump_madt()
 
     for (i = 0; i < g_madt.cpu_count; i++)
     {
-        fput_string("[ACPI] cpu[%u] acpi_id=%u apic_id=%u flags=0x%x\n",
+        log_success("ACPI", "cpu[%u] acpi_id=%u apic_id=%u flags=0x%x\n",
                     (unsigned)i,
                     (unsigned)g_madt.cpus[i].acpi_processor_id,
                     (unsigned)g_madt.cpus[i].apic_id,
@@ -253,7 +253,7 @@ static void dump_madt()
 
     for (i = 0; i < g_madt.ioapic_count; i++)
     {
-        fput_string("[ACPI] ioapic[%u] id=%u addr=0x%x gsi_base=%u\n",
+        log_success("ACPI", "ioapic[%u] id=%u addr=0x%x gsi_base=%u\n",
                     (unsigned)i,
                     (unsigned)g_madt.ioapics[i].id,
                     (unsigned)g_madt.ioapics[i].addr,
@@ -262,7 +262,7 @@ static void dump_madt()
 
     for (i = 0; i < g_madt.override_count; i++)
     {
-        fput_string("[ACPI] override[%u] bus=%u irq=%u gsi=%u flags=0x%x\n",
+        log_success("ACPI", "override[%u] bus=%u irq=%u gsi=%u flags=0x%x\n",
                     (unsigned)i,
                     (unsigned)g_madt.overrides[i].bus,
                     (unsigned)g_madt.overrides[i].irq,
@@ -297,7 +297,7 @@ void init_acpi(boot_info_t *boot)
             acpi_halt("FATAL: ACPI RSDP extended checksum bad\n");
     }
 
-    fput_string("[ACPI] RSDP=0x%llx rev=%u\n",
+    log_success("ACPI", "RSDP=0x%llx rev=%u\n",
                 (unsigned long long)boot->rsdp,
                 (unsigned)rsdp->revision);
 

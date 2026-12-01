@@ -774,5 +774,5 @@ const fs_driver_t devfs_driver = {
 void init_devfs()
 {
     if (vfs_register_driver(&devfs_driver) != VFS_OK)
-        put_string("[DEVFS] register driver failed\n");
+        log_failure("DEVFS", "register driver failed\n");
 }

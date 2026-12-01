@@ -462,7 +462,7 @@ static int ext4_mount(vfs_mount_t *m, const char *dev)
     incompat = ext4_rd32(sec + 96);
     if ((incompat & ~EXT4_INCOMPAT_SUPP) != 0 || (incompat & EXT4_FT_EXTENTS) == 0)
     {
-        fput_string("[EXT4] %s incompat=0x%x unsupported (need extents, no journal/meta_bg)\n",
+        log_failure("EXT4", "%s incompat=0x%x unsupported (need extents, no journal/meta_bg)\n",
                     dev, incompat);
         rc = VFS_ERR_NOTSUP;
         goto fail;
@@ -533,7 +533,7 @@ static int ext4_mount(vfs_mount_t *m, const char *dev)
         for (k = 0; k < 16; k++)
             label[k] = (char)sec[120 + k];
         label[16] = '\0';
-        fput_string("[EXT4] %s bs=%u groups=%u inodes/group=%u inode_size=%u 64bit=%u blocks=%llu label='%s'\n",
+        log_success("EXT4", "%s bs=%u groups=%u inodes/group=%u inode_size=%u 64bit=%u blocks=%llu label='%s'\n",
                     dev, sb->bs, sb->ngroups, sb->inodes_per_group, sb->inode_size,
                     sb->is_64bit, sb->total_blocks, label);
     }

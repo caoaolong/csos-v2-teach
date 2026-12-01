@@ -393,7 +393,7 @@ static int pio_init()
 
             if (rc == 0 && d->present && !d->atapi && d->sectors != 0)
             {
-                fput_string("[ATA-PIO] drive=%d %s %s sectors=%llu model='%s'\n",
+                log_success("ATA-PIO", "drive=%d %s %s sectors=%llu model='%s'\n",
                             bus * 2 + s,
                             bus == 0 ? "primary" : "secondary",
                             s == 0 ? "master" : "slave",
@@ -404,21 +404,21 @@ static int pio_init()
             }
             else if (rc == 0 && d->present && d->atapi)
             {
-                fput_string("[ATA-PIO] drive=%d ATAPI skipped\n", bus * 2 + s);
+                log_failure("ATA-PIO", "drive=%d ATAPI skipped\n", bus * 2 + s);
             }
         }
     }
 
     if (!found)
     {
-        fput_string("[ATA-PIO] no ATA drives (QEMU: add -drive if=id,index=N)\n");
+        log_failure("ATA-PIO", "no ATA drives (QEMU: add -drive if=id,index=N)\n");
         /* 无盘允许启动，后续读写返回 NODEV */
         g_pio_ready = 1;
         return -2;
     }
 
     g_pio_ready = 1;
-    fput_string("[ATA-PIO] ready boot=%d mode=PIO LBA28/48\n", g_boot_drive);
+    log_success("ATA-PIO", "ready boot=%d mode=PIO LBA28/48\n", g_boot_drive);
     return 0;
 }
 

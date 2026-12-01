@@ -170,7 +170,7 @@ void init_vfs()
     kernel_strncpy(g_cwd, "/", sizeof(g_cwd));
     g_vfs_ready = 1;
     spin_unlock_irqrestore(&g_vfs_lock, flags);
-    fput_string("[VFS] init facade+strategy ready\n");
+    log_success("VFS", "init facade+strategy ready\n");
 }
 
 int vfs_register_driver(const fs_driver_t *drv)
@@ -195,7 +195,7 @@ int vfs_register_driver(const fs_driver_t *drv)
     }
     g_drivers[g_driver_count++] = drv;
     spin_unlock_irqrestore(&g_vfs_lock, flags);
-    fput_string("[VFS] register driver='%s'\n", drv->name);
+    log_success("VFS", "register driver='%s'\n", drv->name);
     return VFS_OK;
 }
 
@@ -266,7 +266,7 @@ int vfs_mount(const char *fs_name, const char *mountpoint, const char *dev)
         spin_unlock_irqrestore(&g_vfs_lock, flags);
         return rc;
     }
-    fput_string("[VFS] mount %s -> %s driver='%s'\n", slot->dev, slot->mountpoint, fs_name);
+    log_success("VFS", "mount %s -> %s driver='%s'\n", slot->dev, slot->mountpoint, fs_name);
     return VFS_OK;
 }
 

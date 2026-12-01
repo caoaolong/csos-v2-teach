@@ -40,5 +40,5 @@ static vdev_t g_console = {
 void init_console_dev()
 {
     if (vdev_register(&g_console) != VFS_OK)
-        put_string("[CONSOLE] register console failed\n");
+        log_failure("CONSOLE", "register console failed\n");
 }

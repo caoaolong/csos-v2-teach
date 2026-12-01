@@ -205,13 +205,13 @@ void init_pci(void)
         g_bus_seen[b] = 0;
     g_pci_count = 0;
     pci_scan_bus(0);
-    fput_string("[PCI] %d device(s)\n", g_pci_count);
+    log_success("PCI", "%d device(s)\n", g_pci_count);
     for (i = 0; i < g_pci_count; i++)
     {
         const pci_dev_t *d = &g_pci_devs[i];
         int k;
 
-        fput_string("[PCI] %02x:%02x.%x %04x:%04x class %02x%02x%02x irq %u",
+        log_success("PCI", "%02x:%02x.%x %04x:%04x class %02x%02x%02x irq %u",
                     d->bus, d->slot, d->func, d->vendor, d->device,
                     d->class_code, d->subclass, d->prog_if, d->irq);
         for (k = 0; k < 6; k++)

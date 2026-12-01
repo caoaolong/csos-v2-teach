@@ -100,9 +100,9 @@ void fd_init_std(struct task *t)
     spin_unlock_irqrestore(&g_fd_lock, flags);
 
     if (rc0 != VFS_OK || rc1 != VFS_OK || rc2 != VFS_OK)
-        fput_string("[FD] stdio init rc=%d/%d/%d\n", rc0, rc1, rc2);
+        log_failure("FD", "stdio init rc=%d/%d/%d\n", rc0, rc1, rc2);
     else
-        put_string("[FD] stdio 0=/dev/kbd0 1,2=/dev/console ready\n");
+        log_success("FD", "stdio 0=/dev/kbd0 1,2=/dev/console ready\n");
 }
 
 vfs_file_t *fd_get(int fd)

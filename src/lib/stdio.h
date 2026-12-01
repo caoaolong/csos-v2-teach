@@ -8,4 +8,10 @@
 int printf(const char *fmt, ...);
 int vprintf(const char *fmt, va_list ap);
 
+/* 规范化日志（与内核 log_success/log_failure 同格式）：
+ * [SUCCESS]/[FAILURE] + 全大写模块名 + 消息；SUCCESS 绿、FAILURE 红。
+ * 换行由调用方负责。 */
+int log_success(const char *mod, const char *fmt, ...);
+int log_failure(const char *mod, const char *fmt, ...);
+
 #endif /* CSOS_LIBC_STDIO_H */

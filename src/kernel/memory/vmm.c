@@ -135,12 +135,12 @@ static int map_framebuffer(boot_info_t *boot)
     {
         if (map_page(pa, pa, PTE_PRESENT | PTE_WRITABLE | PTE_WRITE_THROUGH) != 0)
         {
-            fput_string("[VMM] map framebuffer failed at 0x%llx\n", pa);
+            log_failure("VMM", "map framebuffer failed at 0x%llx\n", pa);
             return -1;
         }
     }
 
-    fput_string("[VMM] framebuffer 0x%llx size=0x%llx (%ux%u)\n",
+    log_success("VMM", "framebuffer 0x%llx size=0x%llx (%ux%u)\n",
                 boot->framebuffer_base, size,
                 boot->framebuffer_width, boot->framebuffer_height);
     return 0;
@@ -292,7 +292,7 @@ void init_vmm(boot_info_t *boot)
     phys_end = pmm_total_pages() * PAGE_SIZE;
     if (phys_end == 0)
     {
-        put_string("[VMM] init failed: PMM not ready\n");
+        log_failure("VMM", "init failed: PMM not ready\n");
         return;
     }
 
@@ -300,7 +300,7 @@ void init_vmm(boot_info_t *boot)
     pml4_page = (void *)alloc_page();
     if (pml4_page == NULL)
     {
-        put_string("[VMM] init failed: no page for PML4\n");
+        log_failure("VMM", "init failed: no page for PML4\n");
         return;
     }
 
@@ -312,7 +312,7 @@ void init_vmm(boot_info_t *boot)
     {
         if (map_page(pa, pa, PTE_PRESENT | PTE_WRITABLE) != 0)
         {
-            fput_string("[VMM] identity map failed at 0x%llx\n", pa);
+            log_failure("VMM", "identity map failed at 0x%llx\n", pa);
             return;
         }
     }
@@ -322,7 +322,7 @@ void init_vmm(boot_info_t *boot)
 
     if (map_kernel_image() != 0)
     {
-        put_string("[VMM] kernel higher-half map failed\n");
+        log_failure("VMM", "kernel higher-half map failed\n");
         return;
     }
 
@@ -330,7 +330,7 @@ void init_vmm(boot_info_t *boot)
     flush_tlb_all();
     g_active_pml4 = kernel_pml4;
 
-    fput_string("[VMM] CR3=0x%llx identity 0x0-0x%llx kernel virt=0x%llx phys=0x%llx-0x%llx\n",
+    log_success("VMM", "CR3=0x%llx identity 0x0-0x%llx kernel virt=0x%llx phys=0x%llx-0x%llx\n",
                 read_cr3(), phys_end,
                 kernel_virt_start(), kernel_phys_start(), kernel_phys_end());
 }
@@ -392,7 +392,7 @@ uint64_t *vmm_new_user_pml4(uint64_t start, uint64_t end)
     }
     kernel_memcpy(pdpt, master_pdpt, (uint32_t)PAGE_SIZE);
     if (pdpt[slot] & PTE_PRESENT)
-        fput_string("[VMM] new_user_pml4: master slot in use, shadowed\n");
+        log_success("VMM", "new_user_pml4: master slot in use, shadowed\n");
     pdpt[slot] = ((uint64_t)(uintptr_t)pd) | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
     pml4[0] = (kernel_pml4[0] & ~PTE_ADDR_MASK) |
               ((uint64_t)(uintptr_t)pdpt & PTE_ADDR_MASK) | PTE_USER;
@@ -485,7 +485,7 @@ void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end)
         return;
     if (user_slot_ok(start, end, &slot) != 0)
     {
-        fput_string("[VMM] free_user_pml4: bad range\n");
+        log_failure("VMM", "free_user_pml4: bad range\n");
         return;
     }
     if ((pml4[0] & PTE_PRESENT) != 0)

@@ -264,7 +264,7 @@ void init_kbd()
 
     ioapic_route_isa_irq(KBD_ISA_IRQ, KBD_VECTOR, lapic_id());
 
-    fput_string("[KBD] ready IRQ%u vector=%u cfg=0x%x\n",
+    log_success("KBD", "ready IRQ%u vector=%u cfg=0x%x\n",
                 (unsigned)KBD_ISA_IRQ, (unsigned)KBD_VECTOR, (unsigned)cfg);
 }
 
@@ -358,5 +358,5 @@ static vdev_t g_kbd0 = {
 void init_kbd_dev()
 {
     if (vdev_register(&g_kbd0) != VFS_OK)
-        put_string("[KBD] register kbd0 failed\n");
+        log_failure("KBD", "register kbd0 failed\n");
 }
