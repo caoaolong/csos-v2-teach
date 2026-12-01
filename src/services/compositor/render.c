@@ -1,5 +1,6 @@
 #include "comp.h"
 #include "cursor.h"
+#include "frame.h"
 #include "widget.h"
 #include "font.h"
 #include <stdio.h>
@@ -269,80 +270,76 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
     }
 }
 
-/* 移动重绘的桌面部分：oldf 为移动前窗框（调用方已更新 w->frame）。
- * 只补被腾出的条带（oldf 减新窗框，至多 4 块），且跳过仍被其它
- * 可见窗盖住的地方；新窗框由调用方画。被移动窗须已置顶，此时
- * 客户区像素整体有效，无需任何客户端重画。 */
+/* a 减 b 拆成至多 4 块（调用方保证结果落在屏内绘制时裁剪） */
 static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
                       comp_rect_t *out, int cap);
-void paint_move_gap(struct win *w, const comp_rect_t *oldf)
+static int clip_visible(struct win *w, uint32_t x, uint32_t y,
+                        uint32_t ww, uint32_t hh);
+static int diff_strips(const comp_rect_t *a, const comp_rect_t *b,
+                       comp_rect_t out[4])
 {
-    comp_rect_t strips[4];
+    uint32_t my0 = a->y > b->y ? a->y : b->y;
+    uint32_t my1 = a->y + a->h < b->y + b->h ? a->y + a->h : b->y + b->h;
     int ns = 0;
-    uint32_t ox = oldf->x;
-    uint32_t oy = oldf->y;
-    uint32_t ow = oldf->w;
-    uint32_t oh = oldf->h;
-    uint32_t nx = w->frame.x;
-    uint32_t ny = w->frame.y;
-    uint32_t nw = w->frame.w;
-    uint32_t nh = w->frame.h;
-    uint32_t my0 = oy > ny ? oy : ny;
-    uint32_t my1 = oy + oh < ny + nh ? oy + oh : ny + nh;
-    int s;
 
-    if (ny > oy)
+    if (b->y > a->y)
     {
-        /* 顶部条带钳在旧框内：新框整体在旧框下方时只取旧框高 */
-        uint32_t ty1 = ny < oy + oh ? ny : oy + oh;
+        uint32_t ty1 = b->y < a->y + a->h ? b->y : a->y + a->h;
 
-        if (ty1 > oy)
+        if (ty1 > a->y)
         {
-            strips[ns].x = ox;
-            strips[ns].y = oy;
-            strips[ns].w = ow;
-            strips[ns].h = ty1 - oy;
+            out[ns].x = a->x;
+            out[ns].y = a->y;
+            out[ns].w = a->w;
+            out[ns].h = ty1 - a->y;
             ns++;
         }
     }
     {
-        uint32_t by0 = ny + nh > oy ? ny + nh : oy;
+        uint32_t by0 = b->y + b->h > a->y ? b->y + b->h : a->y;
 
-        if (oy + oh > by0)
+        if (a->y + a->h > by0)
         {
-            strips[ns].x = ox;
-            strips[ns].y = by0;
-            strips[ns].w = ow;
-            strips[ns].h = oy + oh - by0;
+            out[ns].x = a->x;
+            out[ns].y = by0;
+            out[ns].w = a->w;
+            out[ns].h = a->y + a->h - by0;
             ns++;
         }
     }
     if (my1 > my0)
     {
-        /* 左右条带必须钳在旧框内：新框整体偏出旧框时取整宽 */
-        uint32_t lx1 = nx < ox + ow ? nx : ox + ow;
+        uint32_t lx1 = b->x < a->x + a->w ? b->x : a->x + a->w;
 
-        if (lx1 > ox)
+        if (lx1 > a->x)
         {
-            strips[ns].x = ox;
-            strips[ns].y = my0;
-            strips[ns].w = lx1 - ox;
-            strips[ns].h = my1 - my0;
+            out[ns].x = a->x;
+            out[ns].y = my0;
+            out[ns].w = lx1 - a->x;
+            out[ns].h = my1 - my0;
             ns++;
         }
         {
-            uint32_t rx0 = nx + nw > ox ? nx + nw : ox;
+            uint32_t rx0 = b->x + b->w > a->x ? b->x + b->w : a->x;
 
-            if (ox + ow > rx0)
+            if (a->x + a->w > rx0)
             {
-                strips[ns].x = rx0;
-                strips[ns].y = my0;
-                strips[ns].w = ox + ow - rx0;
-                strips[ns].h = my1 - my0;
+                out[ns].x = rx0;
+                out[ns].y = my0;
+                out[ns].w = a->x + a->w - rx0;
+                out[ns].h = my1 - my0;
                 ns++;
             }
         }
     }
+    return ns;
+}
+
+/* 画 strips（已减新窗框），跳过其它可见窗盖住的地方 */
+static void paint_strips_skip(comp_rect_t *strips, int ns, struct win *skip)
+{
+    int s;
+
     for (s = 0; s < ns; s++)
     {
         int n = 1;
@@ -355,7 +352,7 @@ void paint_move_gap(struct win *w, const comp_rect_t *oldf)
             struct win *o = g_z[zi];
             int m = 0;
 
-            if (o == NULL || o == w || o->minimized)
+            if (o == NULL || o == skip || o->minimized)
                 continue;
             for (k = 0; k < n; k++)
             {
@@ -384,6 +381,35 @@ void paint_move_gap(struct win *w, const comp_rect_t *oldf)
             paint_desktop_rect(g_clip_a[k].x, g_clip_a[k].y,
                                g_clip_a[k].w, g_clip_a[k].h);
     }
+}
+
+/* 移动重绘的桌面部分：oldf 为移动前窗框（调用方已更新 w->frame）。
+ * 只补被腾出的条带（oldf 减新窗框），且跳过仍被其它
+ * 可见窗盖住的地方；新窗框由调用方画。被移动窗须已置顶，此时
+ * 客户区像素整体有效，无需任何客户端重画。 */
+void paint_move_gap(struct win *w, const comp_rect_t *oldf)
+{
+    comp_rect_t strips[4];
+    int ns;
+
+    if (w == NULL || oldf == NULL)
+        return;
+    ns = diff_strips(oldf, &w->frame, strips);
+    paint_strips_skip(strips, ns, w);
+}
+
+/* 缩放重绘的新增桌面部分：oldf 为缩放前窗框（调用方已更新 w->frame）。
+ * 只补新长出的条带（新窗框减 oldf），客户区旧像素由调用方 blit 保留，
+ * 新增区先涂桌面占位，随后整窗 EXPOSE 让客户端一次重画盖掉。 */
+void paint_grow_gap(struct win *w, const comp_rect_t *oldf)
+{
+    comp_rect_t strips[4];
+    int ns;
+
+    if (w == NULL || oldf == NULL)
+        return;
+    ns = diff_strips(&w->frame, oldf, strips);
+    paint_strips_skip(strips, ns, w);
 }
 
 /* 在窗口内画一个字形（按 g_scale 放大，裁剪到当前服务窗口） */
@@ -747,7 +773,111 @@ uint32_t title_h(void)
     return COMP_TITLE_H * g_scale;
 }
 
-/* 执行客户端 FILL 命令（窗口相对坐标）：只画未被上层窗遮住的部分 */
+/* 后备缓冲绘制：buf 为 w->buf（客户区坐标原点，行宽 stride）。
+ * 越界像素直接丢弃；调用方负责累脏。 */
+static void buf_fill_rect(uint32_t *buf, uint32_t stride, uint32_t bw,
+                          uint32_t bh, uint32_t x, uint32_t y,
+                          uint32_t w, uint32_t h, uint32_t color)
+{
+    uint32_t x1 = x + w;
+    uint32_t y1 = y + h;
+    uint32_t i;
+    uint32_t j;
+
+    if (buf == NULL || w == 0 || h == 0)
+        return;
+    if (x >= bw || y >= bh)
+        return;
+    if (x1 > bw)
+        x1 = bw;
+    if (y1 > bh)
+        y1 = bh;
+    for (j = y; j < y1; j++)
+    {
+        for (i = x; i < x1; i++)
+            buf[(unsigned long)j * stride + i] = color;
+    }
+}
+
+static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
+                      uint32_t bh, uint32_t x, uint32_t y, char ch,
+                      uint32_t fg, uint32_t bg)
+{
+    const uint8_t *g = comp_font_glyph(ch);
+    uint32_t r;
+    uint32_t c;
+    uint32_t sx;
+    uint32_t sy;
+
+    if (buf == NULL)
+        return;
+    for (r = 0; r < COMP_FONT_H; r++)
+    {
+        uint8_t bits = g[r];
+
+        for (sy = 0; sy < g_scale; sy++)
+        {
+            uint32_t py = y + r * g_scale + sy;
+
+            if (py >= bh)
+                continue;
+            for (c = 0; c < COMP_FONT_W; c++)
+            {
+                uint32_t color = (bits & (0x80u >> c)) ? fg : bg;
+
+                for (sx = 0; sx < g_scale; sx++)
+                {
+                    uint32_t px = x + c * g_scale + sx;
+
+                    if (px >= bw)
+                        continue;
+                    buf[(unsigned long)py * stride + px] = color;
+                }
+            }
+        }
+    }
+}
+
+/* 脏区并入包围盒（客户区坐标）：FILL/TEXT 落笔与布局变化共用。
+ * 越界/空矩形照单收下，合成时统一裁剪；每次并入 bump dirty_seq。 */
+void win_dirty_rect(struct win *w, uint32_t x, uint32_t y,
+                    uint32_t wdt, uint32_t hgt)
+{
+    uint32_t x1 = x + wdt;
+    uint32_t y1 = y + hgt;
+
+    if (w == NULL || wdt == 0 || hgt == 0)
+        return;
+    if (!w->dirty_valid)
+    {
+        w->dirty.x = x;
+        w->dirty.y = y;
+        w->dirty.w = wdt;
+        w->dirty.h = hgt;
+        w->dirty_valid = 1;
+    }
+    else
+    {
+        uint32_t ox1 = w->dirty.x + w->dirty.w;
+        uint32_t oy1 = w->dirty.y + w->dirty.h;
+
+        if (x < w->dirty.x)
+            w->dirty.x = x;
+        if (y < w->dirty.y)
+            w->dirty.y = y;
+        if (x1 > ox1)
+            ox1 = x1;
+        if (y1 > oy1)
+            oy1 = y1;
+        w->dirty.w = ox1 - w->dirty.x;
+        w->dirty.h = oy1 - w->dirty.y;
+    }
+    w->dirty_seq++;
+    w->has_content = 1;
+}
+
+/* 执行客户端 FILL 命令（窗口相对坐标）：只写后备缓冲并累脏，
+ * 不碰屏幕、不碰光标。合成器按脏区拼上屏，遮挡不再丢像素。 */
 void exec_fill(const uint8_t *p)
 {
     uint32_t x = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -760,20 +890,25 @@ void exec_fill(const uint8_t *p)
                  ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
     uint32_t color = (uint32_t)p[16] | ((uint32_t)p[17] << 8) |
                      ((uint32_t)p[18] << 16) | ((uint32_t)p[19] << 24);
-    int n;
-    int i;
+    struct win *cw = g_curw;
+    uint32_t x0;
+    uint32_t y0;
+    uint32_t x1;
+    uint32_t y1;
 
-    if (g_curw == NULL || g_curw->minimized)
+    if (cw == NULL || cw->minimized || cw->buf == NULL)
         return;
-    cursor_paint(g_cx, g_cy, 1); /* 先藏光标，FILL 可能盖住它 */
-    n = clip_visible(g_curw, g_curw->win.x + x, g_curw->win.y + y, w, h);
-    for (i = 0; i < n; i++)
-        comp_fill(g_clip_a[i].x, g_clip_a[i].y, g_clip_a[i].w,
-                  g_clip_a[i].h, color);
-    cursor_paint(g_cx, g_cy, 0); /* FILL 后重存：若已同位显示则无操作 */
+    buf_fill_rect(cw->buf, cw->bw, cw->bw, cw->bh, x, y, w, h, color);
+    /* 脏区按缓冲边界裁剪后并入 */
+    x0 = x < cw->bw ? x : cw->bw;
+    y0 = y < cw->bh ? y : cw->bh;
+    x1 = x + w > cw->bw ? cw->bw : x + w;
+    y1 = y + h > cw->bh ? cw->bh : y + h;
+    if (x1 > x0 && y1 > y0)
+        win_dirty_rect(cw, x0, y0, x1 - x0, y1 - y0);
 }
 
-/* 执行客户端 TEXT 命令（窗口相对坐标）：逐字只画可见部分 */
+/* 执行客户端 TEXT 命令（窗口相对坐标）：逐字写入后备缓冲 */
 void exec_text(const uint8_t *p, unsigned long len)
 {
     uint32_t x;
@@ -783,6 +918,11 @@ void exec_text(const uint8_t *p, unsigned long len)
     uint32_t chh;
     unsigned long n;
     unsigned long i;
+    struct win *w = g_curw;
+    uint32_t x0;
+    uint32_t y0;
+    uint32_t x1;
+    uint32_t y1;
 
     if (len < 14)
         return;
@@ -795,21 +935,120 @@ void exec_text(const uint8_t *p, unsigned long len)
     n = (unsigned long)p[12] | ((unsigned long)p[13] << 8);
     if (14 + n > len)
         return;
-    if (g_curw == NULL || g_curw->minimized)
+    if (w == NULL || w->minimized || w->buf == NULL)
         return;
     cw = COMP_FONT_W * g_scale;
     chh = COMP_FONT_H * g_scale;
-    cursor_paint(g_cx, g_cy, 1); /* 先藏光标，文本可能盖住它 */
     for (i = 0; i < n; i++)
     {
-        uint32_t gx = g_curw->win.x + x + (uint32_t)(i * COMP_FONT_W * g_scale);
-        uint32_t gy = g_curw->win.y + y;
-        int m = clip_visible(g_curw, gx, gy, cw, chh);
-        int k;
-
-        for (k = 0; k < m; k++)
-            comp_glyph_clip(gx, gy, (char)p[14 + i], color, COMP_BG_RGB,
-                            &g_clip_a[k]);
+        buf_glyph(w->buf, w->bw, w->bw, w->bh,
+                  x + (uint32_t)(i * COMP_FONT_W * g_scale), y,
+                  (char)p[14 + i], color, COMP_BG_RGB);
     }
-    cursor_paint(g_cx, g_cy, 0); /* 文本后重存：若已同位显示则无操作 */
+    /* 整串按包围盒一次累脏（连续字形，逐字累结果相同） */
+    x0 = x < w->bw ? x : w->bw;
+    y0 = y < w->bh ? y : w->bh;
+    x1 = x + (uint32_t)n * cw > w->bw ? w->bw : x + (uint32_t)n * cw;
+    y1 = y + chh > w->bh ? w->bh : y + chh;
+    if (x1 > x0 && y1 > y0)
+        win_dirty_rect(w, x0, y0, x1 - x0, y1 - y0);
+}
+
+/* 把一窗的脏区拼上屏（客户区坐标→屏坐标），清脏并记 shown_seq。
+ * 跳过：最小化/无缓冲/无内容/无脏。拷贝区 = 可见子矩形 ∩ 脏包围盒
+ * ∩ 缓冲边界，三重裁剪保证降级（缓冲小于窗口）也不越界。 */
+static void composite_win(struct win *w)
+{
+    int n;
+    int k;
+
+    if (w == NULL || w->minimized || w->buf == NULL || !w->has_content ||
+        !w->dirty_valid)
+        return;
+    n = clip_visible(w, w->win.x, w->win.y, w->win.w, w->win.h);
+    for (k = 0; k < n; k++)
+    {
+        comp_rect_t *r = &g_clip_a[k];
+        uint32_t dx0 = w->win.x + w->dirty.x;
+        uint32_t dy0 = w->win.y + w->dirty.y;
+        uint32_t dx1 = dx0 + w->dirty.w;
+        uint32_t dy1 = dy0 + w->dirty.h;
+        uint32_t x0 = r->x > dx0 ? r->x : dx0;
+        uint32_t y0 = r->y > dy0 ? r->y : dy0;
+        uint32_t x1 = r->x + r->w < dx1 ? r->x + r->w : dx1;
+        uint32_t y1 = r->y + r->h < dy1 ? r->y + r->h : dy1;
+        uint32_t i;
+        uint32_t j;
+
+        if (x1 <= x0 || y1 <= y0 || x0 >= g_width || y0 >= g_height)
+            continue;
+        if (x1 > g_width)
+            x1 = g_width;
+        if (y1 > g_height)
+            y1 = g_height;
+        for (j = y0; j < y1; j++)
+        {
+            uint32_t by = j - w->win.y;
+
+            if (by >= w->bh)
+                continue;
+            for (i = x0; i < x1; i++)
+            {
+                uint32_t bx = i - w->win.x;
+
+                if (bx >= w->bw)
+                    continue;
+                g_px[(unsigned long)j * g_stride + i] =
+                    w->buf[(unsigned long)by * w->bw + bx];
+            }
+        }
+        g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
+    }
+    w->dirty_valid = 0;
+    w->shown_seq = w->dirty_seq;
+    w->damage_shown = 1;
+}
+
+/* 每主循环收尾：把有脏窗口拼上屏（光标隐藏下），供 present 一次搬运 */
+void composite_pending(void)
+{
+    int zi;
+
+    cursor_paint(g_cx, g_cy, 1);
+    for (zi = 0; zi < g_nwin; zi++)
+        composite_win(g_z[zi]);
+    cursor_paint(g_cx, g_cy, 0);
+}
+
+/* 整屏合成（桌面 + 全部窗口 + 任务栏）：最小化/最大化/关窗等
+ * 罕见布局变化用；后备像素完好，不通知任何客户端重画。 */
+void repaint_all_composite(void)
+{
+    int zi;
+
+    cursor_paint(g_cx, g_cy, 1); /* 藏：以下绘制不经保存区 */
+    paint_desktop_rect(0, 0, g_width, g_height);
+    for (zi = 0; zi < g_nwin; zi++)
+    {
+        struct win *w = g_z[zi];
+
+        if (w == NULL || w->minimized)
+            continue;
+        /* 全窗标脏后按可见区拼：布局变化后一次到位 */
+        if (w->buf != NULL && w->has_content)
+        {
+            w->dirty.x = 0;
+            w->dirty.y = 0;
+            w->dirty.w = w->bw;
+            w->dirty.h = w->bh;
+            w->dirty_valid = 1;
+            w->dirty_seq++;
+        }
+        composite_win(w);
+        frame_paint(w); /* 内部 hide/show 幂等，结束时光标是显的 */
+    }
+    cursor_paint(g_cx, g_cy, 1); /* 任务栏前再藏：frame 末尾已重显 */
+    paint_taskbar();
+    cursor_paint(g_cx, g_cy, 0); /* 收尾重存，全帧干净 */
+    g_layout_gen++;
 }

@@ -3,8 +3,9 @@
 
 #include <kernel/fs/vfs.h>
 
-/* 窗口服务常驻十几个 fifo 私有对；16 不够，提到 32（task_t 走 kmalloc） */
-#define FD_MAX 32
+/* 单任务 fd 上限：compositor 每窗口 2 个私有管道 + 7 常驻，
+ * term 继承清理后仍需余量；256（task_t 走 kmalloc，约 2KB 表） */
+#define FD_MAX 256
 
 struct task;
 

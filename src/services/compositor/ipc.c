@@ -21,7 +21,8 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
     int retries;
     int r;
 
-    if (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR)
+    if (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR ||
+        type == COMP_MSG_FRAME_DONE)
         retries = 0;
     else
         retries = 500;
@@ -33,7 +34,10 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
         if (retries-- <= 0)
         {
             g_evt_drops++;
-            return (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR) ? 0 : -1;
+            return (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR ||
+                    type == COMP_MSG_FRAME_DONE)
+                       ? 0
+                       : -1;
         }
         sleep(2);
     }
@@ -136,9 +140,8 @@ int send_win_geom(struct win *w)
 }
 
 /* 移动落位用：只下发几何 + 焦点 + 光标，不带 EXPOSE。
- * 客户区像素已由 blit 原位保留、网格不变无需重画；
- * 旧 send_win_geom 的尾随 EXPOSE 会逼客户端整窗重画，
- * 与本轮 present 之间形成“擦掉→重画”的可见闪烁。 */
+ * 后备缓冲是真相：纯移动无需客户端重画；尾随 EXPOSE 只会逼整窗
+ * 重画、浪费管道。 */
 int send_win_geom_move(struct win *w)
 {
     comp_win_t gw;
@@ -157,6 +160,35 @@ int send_win_geom_move(struct win *w)
     if (evt_send_on(w, COMP_MSG_FOCUS, &focused, sizeof(focused)) != 0)
         return -1;
     return send_cursor(w);
+}
+
+/* 合成确认：给本轮 present 已上屏脏区的窗口发 FRAME_DONE。
+ * 丢失容忍（evt_send 内部 EAGAIN 直接计数丢弃）：下一帧的确认
+ * 序号自然超前，客户端按最新序号推进即可。发送失败不断连，
+ * 留待下轮 present 重发（damage_shown 保留）。 */
+void composite_ack(void)
+{
+    struct win *w;
+    struct win *nx;
+
+    for (w = win_first(); w != NULL; w = nx)
+    {
+        uint32_t seq;
+
+        nx = win_next(w);
+        if (!w->damage_shown)
+            continue;
+        if (w->shown_seq == w->acked_seq)
+        {
+            w->damage_shown = 0;
+            continue;
+        }
+        seq = (uint32_t)w->shown_seq;
+        if (evt_send_on(w, COMP_MSG_FRAME_DONE, &seq, sizeof(seq)) != 0)
+            continue;
+        w->acked_seq = w->shown_seq;
+        w->damage_shown = 0;
+    }
 }
 
 /* CREATE 建窗：分配空槽 + 私有对，回 ASSIGN；客户端切私有对后收几何 */
@@ -277,7 +309,12 @@ static int on_create(const uint8_t *p, unsigned long len)
         w->frame.y = (uint32_t)cy0;
     }
     win_sync_client(w);
-    win_focus_raise(w); /* 置顶 + 重排 + 通知各窗重画 */
+    if (win_sync_buffer(w) != 0)
+    {
+        win_teardown(w, "buffer OOM", 0);
+        return -1;
+    }
+    win_focus_raise(w); /* 置顶 + 差量合成；EXPOSE 随 GEOM 下发 */
     printf("compositor: window %lu '%s' %ux%u scale %u (phys %umm)\n",
            w->seq, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
     if (send_win_geom(w) != 0)
@@ -308,10 +345,6 @@ void drain_evt_pipe_slot(unsigned id)
 void spawn_term(void)
 {
     long pid = fork();
-    uint32_t sx;
-    uint32_t sy;
-    uint32_t i;
-    uint32_t j;
 
     if (pid < 0)
     {
@@ -325,8 +358,9 @@ void spawn_term(void)
 
         /* 先关掉从 compositor 继承的全部 fd（只留标准输入输出）：
          * 否则每个 term 都攥着所有历史窗口的私有管道，
-         * 不仅耗尽 FD_MAX（32），还让对端永远收不到 EOF。 */
-        for (fd = 3; fd < 64; fd++)
+         * 不仅耗尽 FD_MAX，还让对端永远收不到 EOF。
+         * 上限须覆盖内核 FD_MAX（256），不能只扫到 64。 */
+        for (fd = 3; fd < 256; fd++)
             close(fd);
         pid2 = fork();
         if (pid2 < 0)
@@ -341,26 +375,12 @@ void spawn_term(void)
         }
         exit(0); /* 中间进程退出，断开与 compositor 的父子关系 */
     }
-    /* 诊断色块（挂起定位用，找到根因后删除）：wait 前涂红，wait 后涂绿。
-     * 直接写显存、不经光标/管道；卡死时看桌面右下角颜色即可区分
-     * “卡在 wait”（红）还是“卡在后续 printf”（绿）。 */
-    sx = g_width > 24 ? g_width - 20 : 0;
-    sy = g_height > taskbar_h() + 24 ? g_height - taskbar_h() - 20 : 0;
-    for (j = 0; j < 16; j++)
-    {
-        for (i = 0; i < 16; i++)
-            g_px[(unsigned long)(sy + j) * g_stride + sx + i] = 0x00FF0000u;
-    }
+    /* wait 回收中间进程（转瞬即逝，不久等） */
     printf("compositor: spawn wait pid=%ld\n", pid);
     {
         int st;
 
-        wait(&st); /* 回收中间进程（转瞬即逝，不久等） */
-    }
-    for (j = 0; j < 16; j++)
-    {
-        for (i = 0; i < 16; i++)
-            g_px[(unsigned long)(sy + j) * g_stride + sx + i] = 0x0000FF00u;
+        wait(&st);
     }
     g_spawn_pending = 1;
     g_spawn_ttl = 400; /* 约 2s 内等 CREATE，超时则允许再点 */

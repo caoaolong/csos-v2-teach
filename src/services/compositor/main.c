@@ -68,8 +68,12 @@ int main()
         busy |= poll_keyboard(kfd);
         busy |= ipc_poll_rendezvous();
         busy |= ipc_poll_privates();
+        composite_pending(); /* 脏窗拼上屏（光标隐藏下一次完成） */
         if (g_dirty)
+        {
             present_frame(); /* 一轮最多上屏一次：撕裂只在这里 */
+            composite_ack(); /* 已上屏脏区发 FRAME_DONE，供客户端背压 */
+        }
         if (!busy)
             sleep(5); /* 都无事：让出 CPU，避免空转 */
     }

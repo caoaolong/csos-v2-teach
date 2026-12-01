@@ -6,6 +6,13 @@
 
 /* term：compositor 的第一个正式客户端（终端） */
 
+/* 合成背压：整窗重画发出后置 in_flight，直到收到 FRAME_DONE 才清零；
+ * 在途期间到达的 EXPOSE 只记 pending，由确认到来时合并重画一次。
+ * （GEOM 换尺寸必重画，不参与合并；确认丢失时下一次 GEOM/EXPOSE
+ * 自然恢复，不死锁。） */
+static int g_frame_inflight;
+static int g_expose_pending;
+
 int main()
 {
     printf("term: connecting compositor\n");
@@ -48,8 +55,16 @@ int main()
             }
             if (h->type == COMP_MSG_EXPOSE)
             {
-                if (full_redraw() != 0)
-                    goto reconnect;
+                if (g_frame_inflight)
+                {
+                    g_expose_pending = 1; /* 在途：合并到确认到来时一次重画 */
+                }
+                else
+                {
+                    if (full_redraw() != 0)
+                        goto reconnect;
+                    g_frame_inflight = 1;
+                }
                 key_active = 1; /* 重画后：光标立刻可见 */
                 continue;
             }
@@ -87,6 +102,7 @@ int main()
                         g_line_len = 0;
                         if (full_redraw() != 0)
                             goto reconnect;
+                        g_frame_inflight = 1; /* 新布局已发出，等确认 */
                         if (shell_reanchor() != 0)
                             goto reconnect;
                     }
@@ -118,6 +134,20 @@ int main()
                 comp_send(g_cmdfd, COMP_MSG_DESTROY, NULL, 0);
                 exit(0);
             }
+            if (h->type == COMP_MSG_FRAME_DONE)
+            {
+                /* 合成确认：清在途标记；有合并等待的重画现在补一次 */
+                g_frame_inflight = 0;
+                if (g_expose_pending)
+                {
+                    g_expose_pending = 0;
+                    if (full_redraw() != 0)
+                        goto reconnect;
+                    g_frame_inflight = 1;
+                }
+                key_active = 1;
+                continue;
+            }
             if (h->type != COMP_MSG_EVTS)
                 continue;
             {
@@ -145,6 +175,8 @@ int main()
         continue;
     reconnect:
         printf("term: compositor lost, reconnecting\n");
+        g_frame_inflight = 0; /* 新连接：确认序号归零 */
+        g_expose_pending = 0;
         if (term_handshake() != 0)
         {
             printf("term: re-handshake failed\n");

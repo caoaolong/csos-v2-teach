@@ -102,6 +102,15 @@ struct win *win_new(void)
     w->cursor_sent = 0;
     w->tnext = NULL;
     w->tprev = NULL;
+    w->buf = NULL;
+    w->bw = 0;
+    w->bh = 0;
+    w->dirty_valid = 0;
+    w->has_content = 0;
+    w->damage_shown = 0;
+    w->dirty_seq = 0;
+    w->shown_seq = 0;
+    w->acked_seq = 0;
     if (z_grow() != 0)
     {
         free(w);
@@ -144,6 +153,63 @@ void win_sync_client(struct win *w)
                    : 0;
 }
 
+/* 后备缓冲跟随客户区尺寸：左上锚定保留旧像素（取新旧交集），
+ * 新区未初始化（调用方随后必发 EXPOSE，客户端一次重画盖住）。
+ * 成功返回 0；OOM 时保留旧缓冲（exec/合成按缓冲边界裁剪，
+ * 降级显示不越界），返回 -1。 */
+int win_sync_buffer(struct win *w)
+{
+    uint32_t nw;
+    uint32_t nh;
+    uint32_t *nb;
+    uint32_t cw;
+    uint32_t ch;
+    uint32_t j;
+
+    if (w == NULL)
+        return -1;
+    nw = w->win.w;
+    nh = w->win.h;
+    if (nw == 0 || nh == 0)
+        return 0; /* 零面积：无缓冲可分，exec 自然跳过 */
+    if (w->buf != NULL && nw == w->bw && nh == w->bh)
+        return 0;
+    nb = (uint32_t *)malloc((unsigned long)nw * (unsigned long)nh * 4u);
+    if (nb == NULL)
+    {
+        printf("compositor: window %lu buffer %ux%u OOM, keep %ux%u\n",
+               w->seq, nw, nh, w->bw, w->bh);
+        return -1;
+    }
+    cw = 0;
+    ch = 0;
+    if (w->buf != NULL)
+    {
+        cw = w->bw < nw ? w->bw : nw;
+        ch = w->bh < nh ? w->bh : nh;
+        for (j = 0; j < ch; j++)
+        {
+            uint32_t i;
+
+            for (i = 0; i < cw; i++)
+                nb[(unsigned long)j * nw + i] =
+                    w->buf[(unsigned long)j * w->bw + i];
+        }
+        free(w->buf);
+    }
+    w->buf = nb;
+    w->bw = nw;
+    w->bh = nh;
+    /* 缓冲换了：全窗标脏，下次合成整窗拼（新像素由随后 EXPOSE 重画盖掉） */
+    w->dirty.x = 0;
+    w->dirty.y = 0;
+    w->dirty.w = nw;
+    w->dirty.h = nh;
+    w->dirty_valid = 1;
+    w->dirty_seq++;
+    return 0;
+}
+
 /* 销毁窗口：排空→关两端→摘链→焦点/拖拽/按钮状态清理→释放 */
 void win_teardown(struct win *w, const char *why, int drain_evt)
 {
@@ -164,6 +230,13 @@ void win_teardown(struct win *w, const char *why, int drain_evt)
         close(w->evtfd);
     w->cmdfd = -1;
     w->evtfd = -1;
+    if (w->buf != NULL)
+    {
+        free(w->buf);
+        w->buf = NULL;
+    }
+    w->bw = 0;
+    w->bh = 0;
     win_unlink_z(w);
     tlist_remove(w);
     if (g_focus == w)
@@ -211,24 +284,12 @@ void repaint_layout(void)
     g_layout_gen++;
 }
 
-/* 布局变化后：重排 + 给可见窗发整窗 EXPOSE（客户端重画内容） */
+/* 布局变化后：整屏合成（后备像素完好，无需任何客户端重画）。
+ * 最小化/最大化/关窗等罕见路径用；热路径（移动/缩放/聚焦）
+ * 走各自的差量合成，不经过这里。 */
 void layout_changed(void)
 {
-    comp_rect_t dmg;
-    int zi;
-
-    dmg.x = 0;
-    dmg.y = 0;
-    dmg.w = 0;
-    dmg.h = 0;
-    repaint_layout();
-    for (zi = 0; zi < g_nwin; zi++)
-    {
-        struct win *w = g_z[zi];
-
-        if (w != NULL && !w->minimized)
-            evt_send_on(w, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
-    }
+    repaint_all_composite();
 }
 
 /* a 是否完整包住 b（用于判断下层窗是否被完全遮挡） */
@@ -238,17 +299,59 @@ static int rect_covers(const comp_rect_t *a, const comp_rect_t *b)
            b->x + b->w <= a->x + a->w && b->y + b->h <= a->y + a->h;
 }
 
+/* 两窗框是否有任一像素重叠 */
+static int frame_overlap(const comp_rect_t *a, const comp_rect_t *b);
+
+/* 重画被腾出区域压住的下层窗框（调用方已更新 w->frame）。
+ * 窗框只活在共享后缓冲里、无备份：被上层窗盖住即脏，移开后必须
+ * 同步重画（客户区有后备缓冲，标脏等合成即可，窗框不行）。
+ * 按 z 序从底到顶画，调用方随后画 w（置顶最后盖住）。 */
+static void repaint_covered_frames(struct win *w, const comp_rect_t *oldf)
+{
+    int zi;
+
+    for (zi = 0; zi < g_nwin; zi++)
+    {
+        struct win *o = g_z[zi];
+
+        if (o != NULL && o != w && !o->minimized &&
+            frame_overlap(&o->frame, oldf))
+            frame_paint(o); /* 内部自带光标 hide/show，外层已藏则幂等 */
+    }
+}
+
+/* 把“屏幕矩形 r 露出”翻译成 o 的客户区脏区（o 为被盖住的窗）。
+ * 边框无像素可脏，只取落进客户区的交集；合成时再裁可见区。 */
+static void dirty_uncovered(struct win *o, const comp_rect_t *r)
+{
+    uint32_t cx0;
+    uint32_t cy0;
+    uint32_t cx1;
+    uint32_t cy1;
+
+    if (o == NULL || o->minimized)
+        return;
+    cx0 = r->x > o->win.x ? r->x : o->win.x;
+    cy0 = r->y > o->win.y ? r->y : o->win.y;
+    cx1 = r->x + r->w < o->win.x + o->win.w ? r->x + r->w
+                                            : o->win.x + o->win.w;
+    cy1 = r->y + r->h < o->win.y + o->win.h ? r->y + r->h
+                                            : o->win.y + o->win.h;
+    if (cx1 > cx0 && cy1 > cy0)
+        win_dirty_rect(o, cx0 - o->win.x, cy0 - o->win.y,
+                       cx1 - cx0, cy1 - cy0);
+}
+
 /* 聚焦并置顶；最小化的窗被聚焦即还原。
- * 返回 1=状态有变化（已重排并通知需要重画的窗），0=本来就在顶层聚焦。
- * 点击已聚焦窗走 0 分支：不再整屏重绘、不再让客户端全量重画（否则每次
- * 点击都闪一下）。标题栏按下态由调用方定点重画。 */
+ * 返回 1=状态有变化，0=本来就在顶层聚焦。
+ * 后备缓冲是像素的唯一真相：置顶只重画新旧两窗框 + 任务栏高亮，
+ * 被切换窗标全脏（合成器从缓冲拼），不擦客户区、不发 EXPOSE——
+ * 焦点切换零闪烁、无需客户端参与。 */
 int win_focus_raise(struct win *w)
 {
     struct win *old;
-    comp_rect_t dmg;
     uint32_t one = 1;
     uint32_t zero = 0;
-    int zi;
 
     if (w == NULL)
         return 0;
@@ -269,22 +372,16 @@ int win_focus_raise(struct win *w)
     w->focused = 1;
     g_focus = w;
     evt_send_on(w, COMP_MSG_FOCUS, &one, sizeof(one));
-    repaint_layout();
-    /* 被新顶窗完整遮住的下层窗不用重画（看不见），只通知真正可见的窗 */
-    dmg.x = 0;
-    dmg.y = 0;
-    dmg.w = 0;
-    dmg.h = 0;
-    for (zi = 0; zi < g_nwin; zi++)
-    {
-        struct win *o = g_z[zi];
-
-        if (o == NULL || o->minimized)
-            continue;
-        if (o != w && rect_covers(&w->frame, &o->frame))
-            continue;
-        evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
-    }
+    cursor_paint(g_cx, g_cy, 1); /* 藏：以下绘制不经保存区 */
+    if (old != NULL && old != w)
+        frame_paint(old);   /* 旧焦点窗框回 idle；内部自带光标 hide/show */
+    frame_paint(w);         /* 新焦点窗框转 active；只画框，不碰客户区 */
+    repaint_taskbar();      /* 只重画任务栏条：高亮须跟焦点走，不碰桌面 */
+    cursor_paint(g_cx, g_cy, 0);
+    /* 被切换窗全窗标脏：随后 composite_pending 从缓冲一次拼好，
+     * 同一 present 内完成，无“擦掉→等重画”的可见窗口。 */
+    win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
+    g_layout_gen++; /* 悬停层据此跳过过期定点重绘 */
     return 1;
 }
 
@@ -345,41 +442,31 @@ int move_window(struct win *w, int nx, int ny)
     if ((uint32_t)nx == w->frame.x && (uint32_t)ny == w->frame.y)
         return 0;
     {
-        /* 拖拽前已置顶，客户区像素整体有效：先搬运，再只补被腾出的
-         * 桌面条带（跳过其它可见窗），最后画新窗框。全程不擦客户区，
-         * 网格不变的纯移动无需任何客户端重画——从根上消掉
-         * “整屏擦掉→等客户端重画”这一帧的闪烁。blit 在此是保留机制，
-         * 不再是旧流程里“搬完即被整屏擦掉”的无用功。 */
-        uint32_t th = title_h();
-        uint32_t ox = w->frame.x;
-        uint32_t oy = w->frame.y;
+        /* 拖拽前已置顶：客户区像素在后备缓冲里完好，只需重排合成。
+         * 补被腾出的桌面条带（跳过其它可见窗），画新窗框；
+         * 被移动窗标全脏、被腾出区域压住的窗标对应脏区，
+         * 随后 composite_pending 一次拼好。零客户端 IO、零闪烁。 */
         comp_rect_t oldf = w->frame;
-        comp_rect_t dmg;
         int zi;
 
-        cursor_paint(g_cx, g_cy, 1); /* 搬运前后藏光标，防残影 */
-        blit_rect(ox + COMP_BORDER, oy + COMP_BORDER + th, w->win.w,
-                  w->win.h, (uint32_t)nx + COMP_BORDER,
-                  (uint32_t)ny + COMP_BORDER + th);
+        cursor_paint(g_cx, g_cy, 1); /* 藏光标，防残影 */
         w->frame.x = (uint32_t)nx;
         w->frame.y = (uint32_t)ny;
         win_sync_client(w);
         paint_move_gap(w, &oldf);
-        frame_paint(w); /* 只画边框/标题栏，不碰客户区；内部光标幂等 */
+        repaint_covered_frames(w, &oldf); /* 下层窗框同步重画，无备份 */
+        frame_paint(w); /* 置顶最后画，盖住重叠处；只画框，不碰客户区 */
         cursor_paint(g_cx, g_cy, 0);
+        win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
         g_layout_gen++; /* 悬停层据此跳过过期定点重绘 */
-        /* 只给被腾出区域真正压住的可见窗发 EXPOSE（露出才需重画） */
-        dmg.x = 0;
-        dmg.y = 0;
-        dmg.w = 0;
-        dmg.h = 0;
+        /* 被腾出区域压住的窗：标脏对应客户区，下轮合成恢复 */
         for (zi = 0; zi < g_nwin; zi++)
         {
             struct win *o = g_z[zi];
 
             if (o != NULL && o != w && !o->minimized &&
                 frame_overlap(&o->frame, &oldf))
-                evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
+                dirty_uncovered(o, &oldf);
         }
     }
     return send_win_geom_move(w); /* 只下发几何+焦点，不带 EXPOSE */
@@ -451,27 +538,34 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
         (uint32_t)(x1 - x0) == w->frame.w &&
         (uint32_t)(y1 - y0) == w->frame.h)
         return 0;
-    w->frame.x = (uint32_t)x0;
-    w->frame.y = (uint32_t)y0;
-    w->frame.w = (uint32_t)(x1 - x0);
-    w->frame.h = (uint32_t)(y1 - y0);
-    win_sync_client(w);
-    /* 与移动同策略：重排，只给其它可见窗发 EXPOSE，被缩窗走 WIN_GEOM */
     {
-        comp_rect_t dmg;
+        /* 保留式缩放：后备缓冲是真相，只需重排合成。
+         * 先同步缓冲（左上锚定保留旧像素），补缩小腾出的桌面条带
+         * 与新长出的占位条带，画新窗框；被腾出区域压住的窗标脏；
+         * 被缩窗走 WIN_GEOM + 整窗 EXPOSE（尺寸变了必须重排重画）。 */
+        comp_rect_t oldf = w->frame;
         int zi;
 
-        dmg.x = 0;
-        dmg.y = 0;
-        dmg.w = 0;
-        dmg.h = 0;
-        repaint_layout();
+        w->frame.x = (uint32_t)x0;
+        w->frame.y = (uint32_t)y0;
+        w->frame.w = (uint32_t)(x1 - x0);
+        w->frame.h = (uint32_t)(y1 - y0);
+        win_sync_client(w);
+        win_sync_buffer(w); /* OOM 则保留旧缓冲，exec/合成按边界裁剪 */
+        cursor_paint(g_cx, g_cy, 1); /* 藏光标，防残影 */
+        paint_move_gap(w, &oldf);
+        paint_grow_gap(w, &oldf);
+        repaint_covered_frames(w, &oldf); /* 下层窗框同步重画，无备份 */
+        frame_paint(w); /* 只画边框/标题栏，不碰客户区；内部光标幂等 */
+        cursor_paint(g_cx, g_cy, 0);
+        g_layout_gen++;
         for (zi = 0; zi < g_nwin; zi++)
         {
             struct win *o = g_z[zi];
 
-            if (o != NULL && o != w && !o->minimized)
-                evt_send_on(o, COMP_MSG_EXPOSE, &dmg, sizeof(dmg));
+            if (o != NULL && o != w && !o->minimized &&
+                frame_overlap(&o->frame, &oldf))
+                dirty_uncovered(o, &oldf);
         }
     }
     return send_win_geom(w);
@@ -534,6 +628,7 @@ void win_toggle_max(struct win *w)
         printf("compositor: window %lu restored\n", w->seq);
     }
     win_sync_client(w);
+    win_sync_buffer(w); /* OOM 则保留旧缓冲，exec/合成按边界裁剪 */
     layout_changed();
     send_win_geom(w);
 }

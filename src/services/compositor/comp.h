@@ -22,7 +22,11 @@
 #define COMP_BORDER 1
 
 /* 窗口对象：堆分配，window.c 拥有；各模块只存指针，不存槽位号。
- * seq 全局递增永不复用：任务栏排序、悬停签名、私有管道命名都用它。 */
+ * seq 全局递增永不复用：任务栏排序、悬停签名、私有管道命名都用它。
+ * buf 为本窗后备像素（客户区坐标原点，w*h 个 u32，无内容时为 NULL）：
+ * 客户端 FILL/TEXT 只写 buf 并累计脏区；合成器按需拼到后缓冲。
+ * 脏区为包围盒（dirty_valid 置位时有效）；dirty_seq 每次累脏 +1，
+ * shown_seq 记已上屏到的 seq，acked_seq 记已确认到的 seq。 */
 struct win
 {
     int focused;
@@ -43,6 +47,16 @@ struct win
     uint32_t sent_cy;
     struct win *tnext; /* 创建顺序链表（任务栏用） */
     struct win *tprev;
+    uint32_t *buf;        /* 后备像素，客户区坐标，bw*bh 个 u32 */
+    uint32_t bw;          /* 后备宽（像素，应 == win.w） */
+    uint32_t bh;          /* 后备高（像素，应 == win.h） */
+    comp_rect_t dirty;    /* 脏包围盒（客户区坐标），dirty_valid 时有效 */
+    int dirty_valid;      /* 有未合成的脏区 */
+    int has_content;      /* 收到过第一笔客户绘制，可合成 */
+    int damage_shown;     /* 本轮 present 已上屏脏区，待发 FRAME_DONE */
+    unsigned long dirty_seq; /* 累脏单调序号 */
+    unsigned long shown_seq; /* 已上屏到的 dirty_seq */
+    unsigned long acked_seq; /* 已确认到的 dirty_seq */
 };
 
 extern struct win **g_z; /* z 序指针数组，底→顶（动态扩容） */
@@ -78,6 +92,7 @@ void refocus_top(void);
 int move_window(struct win *w, int nx, int ny);
 int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy);
 void win_sync_client(struct win *w);
+int win_sync_buffer(struct win *w); /* 后备缓冲跟随客户区尺寸 */
 void win_minimize(struct win *w);
 void win_toggle_max(struct win *w);
 struct win *hit_top(uint32_t x, uint32_t y);
@@ -125,7 +140,15 @@ void paint_taskbar(void);
 void repaint_taskbar(void);
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 /* 移动重绘的桌面部分：oldf 为移动前窗框，只补被腾出的条带 */
+void win_dirty_rect(struct win *w, uint32_t x, uint32_t y,
+                    uint32_t wdt, uint32_t hgt);
 void paint_move_gap(struct win *w, const comp_rect_t *oldf);
+/* 缩放重绘的新增桌面部分：oldf 为缩放前窗框，只补新长出的条带 */
+void paint_grow_gap(struct win *w, const comp_rect_t *oldf);
+/* 每主循环收尾：把有脏窗口拼上屏，供 present 一次搬运 */
+void composite_pending(void);
+/* 整屏合成（罕见布局变化用，不通知客户端） */
+void repaint_all_composite(void);
 
 /* cursor.c：光标形状与绘制（热点偏移、悬停选形） */
 void cursor_init(void);
@@ -144,6 +167,7 @@ int forward_events(struct win *w, const input_event_t *evs, long nev);
 int send_cursor(struct win *w);
 int send_win_geom(struct win *w);
 int send_win_geom_move(struct win *w); /* 移动落位：几何+焦点，不带 EXPOSE */
+void composite_ack(void); /* 已上屏脏区发 FRAME_DONE（丢弃容忍） */
 void spawn_term(void);
 void do_close(struct win *w);
 int ipc_handshake(void);

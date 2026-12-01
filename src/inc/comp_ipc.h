@@ -26,6 +26,9 @@
 #define COMP_MSG_CURSOR 6   /* payload: comp_cursor_t（光标绝对屏坐标，已钳制） */
 #define COMP_MSG_CLOSE 7    /* S→C 关窗通知：空 payload；客户端回 DESTROY 后退出 */
 #define COMP_MSG_WIN_ASSIGN 8 /* rendezvous 应答：payload u32 win_id，后续走私有对 */
+#define COMP_MSG_FRAME_DONE 9 /* S→C 合成确认：payload u32 frame_seq；客户端据此
+                               * 合并未上屏的重画请求（背压），丢失无害
+                               * （下一次确认自然超前，见 evt_send 丢弃语义） */
 
 /* 私有管道命名：id 为服务端分配的窗口序号（单调递增，永不复用） */
 #define COMP_CMD_PAT "/pipe/comp-cmd."

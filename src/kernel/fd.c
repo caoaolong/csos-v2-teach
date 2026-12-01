@@ -203,37 +203,28 @@ void fd_clone_table(task_t *dst, task_t *src)
     spin_unlock_irqrestore(&g_fd_lock, flags);
 }
 
-/* 任务回收，逐项关闭 */
+/* 任务回收，逐项关闭：一次摘一项、锁外关闭，不在栈上攒整表
+ *（FD_MAX=256 时旧写法要 4KB 栈数组，会撑爆 8KB 内核栈）。 */
 void fd_table_cleanup(task_t *t)
 {
-    fd_entry_t *es[FD_MAX];
-    vfs_file_t *vfs[FD_MAX];
-    uint64_t flags;
     int i;
-    int n = 0;
 
     if (t == NULL)
         return;
-    flags = spin_lock_irqsave(&g_fd_lock);
     for (i = 0; i < FD_MAX; i++)
     {
         vfs_file_t *vf = NULL;
         fd_entry_t *e = NULL;
+        uint64_t flags;
+        int rc;
 
-        if (fd_close_for_locked(t, i, &vf, &e) != 0)
+        flags = spin_lock_irqsave(&g_fd_lock);
+        rc = fd_close_for_locked(t, i, &vf, &e);
+        spin_unlock_irqrestore(&g_fd_lock, flags);
+        if (rc != 0 || vf == NULL)
             continue;
-        if (vf == NULL)
-            continue;
-        vfs[n] = vf;
-        es[n] = e;
-        n++;
-    }
-    spin_unlock_irqrestore(&g_fd_lock, flags);
-
-    for (i = 0; i < n; i++)
-    {
-        vfs_close(vfs[i]);
-        kfree(es[i]);
+        vfs_close(vf);
+        kfree(e);
     }
 }
 

@@ -212,11 +212,12 @@ int term_handshake(void)
     g_oy = 0;
     /* 关掉从父进程继承的无关 fd（只留标准输入输出与私有对）：
      * 否则每个 term 都攥着历史窗口的管道，既耗尽 FD_MAX，
-     * 又让对端永远收不到 EOF（僵尸窗口判不死）。 */
+     * 又让对端永远收不到 EOF（僵尸窗口判不死）。
+     * 上限须覆盖内核 FD_MAX（256）。 */
     {
         int fd;
 
-        for (fd = 3; fd < 64; fd++)
+        for (fd = 3; fd < 256; fd++)
         {
             if (fd != g_cmdfd && fd != g_evtfd)
                 close(fd);
