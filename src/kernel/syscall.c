@@ -10,6 +10,7 @@
 #include <kernel/sched.h>
 #include <kernel/fs/vfs.h>
 #include <kernel/gfx/console.h>
+#include <kernel/gpu/bochs.h>
 #include <kernel/user.h>
 #include <kernel/cpu.h>
 #include <kernel/string.h>
@@ -345,7 +346,7 @@ static void do_sys_fbmap(exception_frame_t *frame)
     frame->rax = USER_FB_BASE + off;
 }
 
-/* fbctl：屏幕归属仲裁 */
+/* fbctl：屏幕归属仲裁 + 垂直回扫等待 */
 static void do_sys_fbctl(exception_frame_t *frame)
 {
     uint64_t op = frame->rdi;
@@ -354,6 +355,8 @@ static void do_sys_fbctl(exception_frame_t *frame)
         fb_console_detach();
     else if (op == FB_RELEASE)
         fb_console_attach();
+    else if (op == FB_WAIT_VBLANK)
+        bochs_wait_vblank(); /* 有界等待，内部超时即返 */
     else
     {
         frame->rax = (uint64_t)-EINVAL;

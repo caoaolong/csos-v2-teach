@@ -71,7 +71,8 @@ int main()
         composite_pending(); /* 脏窗拼上屏（光标隐藏下一次完成） */
         if (g_dirty)
         {
-            present_frame(); /* 一轮最多上屏一次：撕裂只在这里 */
+            fbctl(FB_WAIT_VBLANK); /* 消隐期开头再搬运：撕裂只在这里 */
+            present_frame();       /* 一轮最多上屏一次 */
             composite_ack(); /* 已上屏脏区发 FRAME_DONE，供客户端背压 */
         }
         if (!busy)

@@ -22,12 +22,54 @@
 #define BOCHS_EN_ENABLED 0x01
 #define BOCHS_EN_LFB 0x40
 
+/* VGA 状态口：bit3=1 表示正处垂直回扫（消隐期），此时搬运不撕裂 */
+#define BOCHS_VGA_STATUS 0x3DA
+#define BOCHS_VGA_VRETRACE (1u << 3)
+
+void bochs_wait_vblank(void)
+{
+    unsigned long spins;
+
+    /* 先等出回扫（若正好落在消隐期，跳过本轮，避免等一整帧） */
+    spins = 0;
+    while ((inb(BOCHS_VGA_STATUS) & BOCHS_VGA_VRETRACE) != 0)
+    {
+        if (++spins > 1000000ul)
+            return; /* 状态位不动（非标准实现）：直接返回，不卡死 */
+    }
+    /* 再等进入下一次回扫：present 紧随其后，正好落在消隐期开头 */
+    spins = 0;
+    while ((inb(BOCHS_VGA_STATUS) & BOCHS_VGA_VRETRACE) == 0)
+    {
+        if (++spins > 1000000ul)
+            return;
+    }
+}
+
 /* 候选分辨率（由高到低）：按显存 BAR0 实际大小取第一个装得下的 */
 static const uint16_t g_modes[][2] = {
     {1920, 1080},
     {1600, 900},
     {1280, 1024},
     {1024, 768},
+};
+
+/* 精确匹配 Bochs VGA（对比 uhci 的 class 通配：显卡按厂商+设备认领） */
+static int bochs_pci_probe(const pci_dev_t *d)
+{
+    /* 注册表已按 vendor/device 精确过滤；这里只验 BAR0 可用 */
+    if (!d->bars[0].present || d->bars[0].is_io || d->bars[0].addr == 0)
+        return -1;
+    return 0;
+}
+
+static const pci_driver_t bochs_driver = {
+    "bochs",
+    0x1234,
+    0x1111,
+    0xFF,
+    0xFF,
+    bochs_pci_probe,
 };
 
 static uint16_t dispi_read(uint16_t idx)
@@ -56,11 +98,15 @@ void bochs_modeset(struct boot_info *boot)
 
     if (boot == NULL)
         return;
+    /* 走 PCI 驱动注册表认领（替代原来的手写扫描循环）；
+     * 调用位点不变：仍必须在 init_vmm 映射显存之前完成。 */
+    if (pci_register_driver(&bochs_driver) == 0)
+        pci_bind_drivers();
     for (i = 0; i < pci_count(); i++)
     {
         const pci_dev_t *d = pci_get(i);
 
-        if (d->vendor == 0x1234 && d->device == 0x1111)
+        if (d != NULL && d->bound == &bochs_driver)
         {
             vga = d;
             break;
@@ -71,6 +117,8 @@ void bochs_modeset(struct boot_info *boot)
         log_success("BOCHS", "no std vga, keep GOP\n");
         return;
     }
+    log_success("BOCHS", "bound %04x:%04x (drv %s)\n", vga->vendor,
+                vga->device, vga->bound != NULL ? vga->bound->name : "-");
     if (!vga->bars[0].present || vga->bars[0].is_io)
     {
         log_success("BOCHS", "no LFB bar, keep GOP\n");

@@ -29,7 +29,7 @@
 #define SYS_PIPE 15    /* rdi=int[2] out -> 0(填入读/写fd)/-1 */
 #define SYS_MKFIFO 16  /* rdi=path -> 0/-errno */
 #define SYS_FBMAP 17   /* -> 显存用户态基址/-1（幂等） */
-#define SYS_FBCTL 18   /* rdi=op(0=交还console,1=compositor接管) -> 0/-EINVAL */
+#define SYS_FBCTL 18   /* rdi=op(0=交还console,1=compositor接管,2=等垂直回扫) -> 0/-EINVAL */
 #define SYS_CHDIR 19    /* rdi=path -> 0/-errno */
 #define SYS_GETCWD 20   /* rdi=buf, rsi=size -> 0/-errno */
 #define SYS_GETDENTS 21 /* rdi=path, rsi=buf(out, csos_dirent_t[n]), rdx=cap(个数) -> 条数/-errno */
@@ -37,6 +37,7 @@
 /* fbctl 操作码 */
 #define FB_RELEASE 0 /* 屏幕交还 console（按文字模型重画） */
 #define FB_ACQUIRE 1 /* compositor 接管屏幕（console 只走串口） */
+#define FB_WAIT_VBLANK 2 /* 等待进入垂直回扫（消撕裂）；超时则直接返回 */
 
 /* 标准文件描述符编号 */
 #define STDIN_FILENO 0  /* 键盘输入 */
