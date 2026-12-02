@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "tfont.h"
 #include <stdio.h>
 #include <errno.h>
 #include <unistd.h>
@@ -55,6 +56,7 @@ int main()
         exit(1);
     }
 
+    tfont_init(); /* Step 0：探测矢量字体，缺文件回退点阵 */
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
     if (ipc_handshake() != 0) /* 打开即返（皆非阻塞），等首个 CREATE 才算连接 */

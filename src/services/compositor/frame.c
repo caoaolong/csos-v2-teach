@@ -173,7 +173,7 @@ static void paint_caption_body(struct win *w)
         if (tx + COMP_FONT_W * g_scale > text_right)
             break;
         comp_glyph_clip(tx, w->frame.y + 1 + 6 * g_scale, w->title[i],
-                        w->focused ? COMP_FG_RGB : 0x00D0D0D0u, color,
+                        w->focused ? COMP_FG_RGB : 0x00D0D0D0u,
                         &clip);
     }
 

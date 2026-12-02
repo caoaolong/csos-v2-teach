@@ -129,9 +129,9 @@ uint32_t clamp_u32(int v, uint32_t max);
 void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     uint32_t color, const comp_rect_t *clip);
 void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
-                     uint32_t bg, const comp_rect_t *clip);
+                     const comp_rect_t *clip);
 void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
-void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg);
+void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg);
 /* 块搬移（屏坐标）：拖动窗口时整体搬运客户区像素，重叠安全 */
 void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
                uint32_t dx, uint32_t dy);

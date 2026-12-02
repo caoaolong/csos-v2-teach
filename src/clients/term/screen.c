@@ -114,17 +114,22 @@ int draw_cell(uint32_t cx, uint32_t cy)
 {
     if (cx >= g_cols || cy + 1 >= g_rows)
         return 0;
+    /* 透明字形：先铺格底再写字，否则旧像素残留 */
+    if (send_fill(cell_x(cx), cell_y(cy), g_cw, g_ch, TERM_BG) != 0)
+        return -1;
     return send_text(cell_x(cx), cell_y(cy), g_attr[cy][cx],
                      &g_screen[cy][cx], 1);
 }
 
-/* 同色连段合并为一次 TEXT：全默认色时与原来一样一行一次 */
+/* 同色连段合并为一次 TEXT：先整行铺底（透明字形语义要求） */
 int draw_row(uint32_t cy)
 {
     uint32_t x = 0;
 
     if (cy + 1 >= g_rows)
         return 0;
+    if (send_fill(cell_x(0), cell_y(cy), g_cols * g_cw, g_ch, TERM_BG) != 0)
+        return -1;
     while (x < g_cols)
     {
         uint32_t c = g_attr[cy][x];

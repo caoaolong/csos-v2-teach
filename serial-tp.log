@@ -1,0 +1,104 @@
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001H[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;042;160t[2J[001;001HBdsDxe: loading Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
+BdsDxe: starting Boot0002 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
+[32m[SUCCESS][0m EFIBOOT: GOP mode 10 (stored)
+[32m[SUCCESS][0m EFIBOOT: GOP mode 10 (current)
+[[32mSUCCESS[0m] CFG: pmm=bitmap disk=ata-pio root=hd2p0 init=/sbin/init debug=serial timeout=3 mounts=2 resolution=1280x720
+[[32mSUCCESS[0m] CFG: mount hd2p0 / fat32
+[[32mSUCCESS[0m] CFG: mount hd3p0 /data ext4
+[[32mSUCCESS[0m] SYSCALL: int 0x80 gate ready (vector=128)
+[[32mSUCCESS[0m] PCI: 6 device(s), 0 bound
+[[32mSUCCESS[0m] PCI: 00:00.0 8086:1237 440FX Host bridge | class 060000 Host bridge | irq 255 pin 0 cmd 0x7 drv -
+[[32mSUCCESS[0m] PCI: 00:01.0 8086:7000 PIIX3 ISA bridge | class 060100 ISA bridge | irq 255 pin 0 cmd 0x7 drv -
+[[32mSUCCESS[0m] PCI: 00:01.1 8086:7010 PIIX3 IDE | class 010180 IDE controller | irq 255 pin 0 cmd 0x7 drv - io4:[c020+10]
+[[32mSUCCESS[0m] PCI: 00:01.3 8086:7113 PIIX3 ACPI bridge | class 068000 ACPI bridge | irq 10 pin 1 cmd 0x7 drv -
+[[32mSUCCESS[0m] PCI: 00:02.0 1234:1111 Bochs VGA | class 030000 VGA compatible controller | irq 255 pin 0 cmd 0x7 drv - mem0:[80000000+1000000] mem2:[81010000+1000]
+[[32mSUCCESS[0m] PCI: 00:03.0 8086:7020 PIIX3 USB UHCI | class 0c0300 USB controller | irq 10 pin 4 cmd 0x7 drv - io4:[c000+20]
+[[32mSUCCESS[0m] BOCHS: bound 1234:1111 (drv bochs)
+[[32mSUCCESS[0m] BOCHS: dispi id=0xb0c5 lfb=0x80000000 vram=0x1000000
+[[32mSUCCESS[0m] BOCHS: 1280x720x32 lfb=0x80000000
+[[32mSUCCESS[0m] PMM: allocator=bitmap managed pages=130804 free pages=129119 kernel=0x100000-0x281000
+[[32mSUCCESS[0m] VMM: framebuffer 0x80000000 size=0x384000 (1280x720)
+[[32mSUCCESS[0m] VMM: CR3=0x1000 identity 0x0-0x1fef4000 kernel virt=0xffffffff80000000 phys=0x117000-0x281000
+[[32mSUCCESS[0m] HEAP: ready pages=4 hdr=32
+[[32mSUCCESS[0m] CONSOLE: READY 160x8
+[[32mSUCCESS[0m] ACPI: RSDP=0x1fe4f014 rev=2
+[[32mSUCCESS[0m] ACPI: MADT lapic=0xfee00000 flags=0x1 cpus=1 ioapics=1 overrides=5
+[[32mSUCCESS[0m] ACPI: cpu[0] acpi_id=0 apic_id=0 flags=0x1
+[[32mSUCCESS[0m] ACPI: ioapic[0] id=0 addr=0xfec00000 gsi_base=0
+[[32mSUCCESS[0m] ACPI: override[0] bus=0 irq=0 gsi=2 flags=0x0
+[[32mSUCCESS[0m] ACPI: override[1] bus=0 irq=5 gsi=5 flags=0xd
+[[32mSUCCESS[0m] ACPI: override[2] bus=0 irq=9 gsi=9 flags=0xd
+[[32mSUCCESS[0m] ACPI: override[3] bus=0 irq=10 gsi=10 flags=0xd
+[[32mSUCCESS[0m] ACPI: override[4] bus=0 irq=11 gsi=11 flags=0xd
+[[32mSUCCESS[0m] LAPIC: base=0xfee00000 id=0 version=0x14
+[[32mSUCCESS[0m] IOAPIC: id=0 addr=0xfec00000 gsi_base=0 max_redir=23
+[[32mSUCCESS[0m] IOAPIC: route ISA IRQ1 -> GSI 1 pin 1 vec 33 dest 0
+[[32mSUCCESS[0m] KBD: ready IRQ1 vector=33 cfg=0x75
+[[32mSUCCESS[0m] IOAPIC: route ISA IRQ12 -> GSI 12 pin 12 vec 44 dest 0
+[[32mSUCCESS[0m] MOUSE: ready IRQ12 vector=44
+[[32mSUCCESS[0m] LAPIC: timer periodic vector=32 init_count=625631 (qemu hardcoded)
+[[32mSUCCESS[0m] LAPIC: timer periodic vector=32 init_count=625631 hz=100
+[[32mSUCCESS[0m] SCHED: per-CPU runqueue ready
+[[32mSUCCESS[0m] SMP: BSP apic_id=0 cpus=1
+[[32mSUCCESS[0m] SMP: brought up 0 AP(s)
+[[32mSUCCESS[0m] ATA-PIO: drive=0 primary master sectors=1032192 model='QEMU HARDDISK'
+[[32mSUCCESS[0m] ATA-PIO: drive=2 secondary master sectors=524288 model='QEMU HARDDISK'
+[[32mSUCCESS[0m] ATA-PIO: drive=3 secondary slave sectors=524288 model='QEMU HARDDISK'
+[[32mSUCCESS[0m] ATA-PIO: ready boot=0 mode=PIO LBA28/48
+[[32mSUCCESS[0m] VFS: init facade+strategy ready
+[[32mSUCCESS[0m] VFS: register driver='devfs'
+[[32mSUCCESS[0m] ATA-DEV: register hd0 sectors=1032192
+[[32mSUCCESS[0m] ATA-DEV: register hd2 sectors=524288
+[[32mSUCCESS[0m] ATA-DEV: register hd3 sectors=524288
+[[32mSUCCESS[0m] PART: hd0 sectors=1032192 parts=1
+[[32mSUCCESS[0m] PART:   hd0p0 start=63 sectors=1032129 type=0x6
+[[32mSUCCESS[0m] PART: hd2 sectors=524288 parts=1
+[[32mSUCCESS[0m] PART:   hd2p0 start=2048 sectors=262144 type=0xc
+[[32mSUCCESS[0m] PART: drive=3 GPT valid entries=128 parts=1
+[[32mSUCCESS[0m] PART: hd3 sectors=524288 parts=1
+[[32mSUCCESS[0m] PART:   hd3p0 start=2048 sectors=262144 GPT 0FC63DAF-8483-4772-8E79-3D69D8477DE4
+[[32mSUCCESS[0m] VFS: register driver='ramfs'
+[[32mSUCCESS[0m] VFS: register driver='fat32'
+[[32mSUCCESS[0m] VFS: register driver='ext4'
+[[32mSUCCESS[0m] VFS: register driver='pipefs'
+[[32mSUCCESS[0m] VFS: mount devfs -> /dev driver='devfs'
+[[32mSUCCESS[0m] VFS: mount pipefs -> /pipe driver='pipefs'
+[[32mSUCCESS[0m] FAT32: mount hd2p0 base=0 spc=1 fats=2 fat_secs=2017 root=2 clusters=258078 bps=512
+[[32mSUCCESS[0m] VFS: mount hd2p0 -> / driver='fat32'
+[[32mSUCCESS[0m] MOUNT: hd2p0 -> / driver='fat32'
+[[32mSUCCESS[0m] EXT4: hd3p0 bs=4096 groups=1 inodes/group=8192 inode_size=128 64bit=0 blocks=32768 label='DATA2'
+[[32mSUCCESS[0m] VFS: mount hd3p0 -> /data driver='ext4'
+[[32mSUCCESS[0m] MOUNT: hd3p0 -> /data driver='ext4'
+[[32mSUCCESS[0m] FD: stdio 0=/dev/kbd0 1,2=/dev/console ready
+[[32mSUCCESS[0m] USER: loading init '/sbin/init'
+[[32mSUCCESS[0m] USB: bootstrap start
+[[32mSUCCESS[0m] USER: LOAD vaddr=0x40002000 filesz=0x1371 memsz=0x15a4 flags=7
+[[32mSUCCESS[0m] USER: init '/sbin/init' mapped entry=0x40002000 size=26368
+[[32mSUCCESS[0m] USER: enter rip=0x40002000 rsp=0x40001fe0 rsp0=0x309000
+[[32mSUCCESS[0m] INIT: compositor started, pid=3
+[[32mSUCCESS[0m] USER: exec '/sbin/compositor'
+[[32mSUCCESS[0m] USER: LOAD vaddr=0x40002000 filesz=0x156c8 memsz=0xeb664 flags=7
+[[32mSUCCESS[0m] COMP: double buffer 3600KB
+[[32mSUCCESS[0m] FONT: /fonts/mono.ttf 371352 bytes staged
+[[32mSUCCESS[0m] FONT: upem=2048 glyphs=1780 adv=1200 A: gid=1 pts=12
+[[32mSUCCESS[0m] FONT: metrics asc=1900 desc=-480 em_h=15 base=12
+[[32mSUCCESS[0m] FONT: vector rendering on
+[[32mSUCCESS[0m] COMP: input ready 1280x720, waiting client
+[[32mSUCCESS[0m] COMP: waiting for client...
+[[32mSUCCESS[0m] USB: UHCI run io=0xc000
+[[32mSUCCESS[0m] USB: driver bound: uhci
+[[32mSUCCESS[0m] USB: device on port 1 (full-speed)
+[[32mSUCCESS[0m] USB: keyboard vid=0627 pid=0001 mps=8
+[[32mSUCCESS[0m] USB: iface=0 ep=0x81 mps=8 interval=10ms
+[[32mSUCCESS[0m] USB: interrupt endpoint armed, polling...
+[[32mSUCCESS[0m] COMP: desktop select @48,52
+[[32mSUCCESS[0m] COMP: desktop open fm
+[[32mSUCCESS[0m] COMP: spawn wait pid=4
+[[32mSUCCESS[0m] USER: task 'init' exit(0)
+[[32mSUCCESS[0m] COMP: spawn fm requested
+[[32mSUCCESS[0m] USER: exec '/bin/fm'
+[[32mSUCCESS[0m] USER: LOAD vaddr=0x40002000 filesz=0x5e80 memsz=0xcc44 flags=7
+fm: connecting compositor
+fm: assigned window 1
+[[32mSUCCESS[0m] COMP: window 1 'files' 960x519 scale 1 (phys 0mm)
+fm: win 960x519 scale 1 grid 120x32

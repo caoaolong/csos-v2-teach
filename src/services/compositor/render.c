@@ -3,6 +3,7 @@
 #include "frame.h"
 #include "widget.h"
 #include "font.h"
+#include "tfont.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -172,15 +173,68 @@ void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 
 /* 在指定裁剪区画一个字形（按 g_scale 放大；按钮/窗框组件共用） */
 void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
-                     uint32_t bg, const comp_rect_t *clip)
+                     const comp_rect_t *clip)
 {
-    const uint8_t *g = comp_font_glyph(ch);
+    const uint8_t *a;
+    const uint8_t *g;
     uint32_t r;
     uint32_t c;
     uint32_t sx;
     uint32_t sy;
 
     g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
+
+    /* 透明字形：无墨点不碰目标像素（调用方负责先铺底，
+     * 见 term draw_row/draw_cell 的 FILL；fm 行/面板自带底），
+     * 有墨才读目标按 alpha 混 fg。bg 参数已删：不透明格子是历史包袱。 */
+    a = g_tfont_ok ? tfont_glyph_alpha(ch, g_scale) : NULL;
+    if (a != NULL)
+    {
+        uint32_t cw = COMP_FONT_W * g_scale;
+        uint32_t chh = COMP_FONT_H * g_scale;
+
+        for (r = 0; r < chh; r++)
+        {
+            uint32_t py = y + r;
+
+            if (py < clip->y || py >= clip->y + clip->h || py >= g_height)
+                continue;
+            for (c = 0; c < cw; c++)
+            {
+                uint32_t px = x + c;
+                uint32_t av;
+                uint32_t dst;
+
+                if (px < clip->x || px >= clip->x + clip->w ||
+                    px >= g_width)
+                    continue;
+                av = a[(unsigned long)r * cw + c];
+                if (av == 0)
+                    continue;
+                dst = g_px[(unsigned long)py * g_stride + px];
+                if (av == 255)
+                    g_px[(unsigned long)py * g_stride + px] = fg;
+                else
+                {
+                    uint32_t fr = (fg >> 16) & 0xFFu;
+                    uint32_t fg_ = (fg >> 8) & 0xFFu;
+                    uint32_t fb = fg & 0xFFu;
+                    uint32_t br = (dst >> 16) & 0xFFu;
+                    uint32_t bg_ = (dst >> 8) & 0xFFu;
+                    uint32_t bb = dst & 0xFFu;
+                    uint32_t na = 255 - av;
+
+                    g_px[(unsigned long)py * g_stride + px] =
+                        (((fr * av + br * na + 127) / 255) << 16) |
+                        (((fg_ * av + bg_ * na + 127) / 255) << 8) |
+                        ((fb * av + bb * na + 127) / 255);
+                }
+            }
+        }
+        return;
+    }
+
+    g = comp_font_glyph(ch);
 
     for (r = 0; r < COMP_FONT_H; r++)
     {
@@ -194,8 +248,8 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                 continue;
             for (c = 0; c < COMP_FONT_W; c++)
             {
-                uint32_t color =
-                    (bits & (0x80u >> c)) ? fg : bg;
+                if ((bits & (0x80u >> c)) == 0)
+                    continue; /* 无墨不碰目标：调用方先铺底 */
 
                 for (sx = 0; sx < g_scale; sx++)
                 {
@@ -204,7 +258,7 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                     if (px < clip->x || px >= clip->x + clip->w ||
                         px >= g_width)
                         continue;
-                    g_px[(unsigned long)py * g_stride + px] = color;
+                    g_px[(unsigned long)py * g_stride + px] = fg;
                 }
             }
         }
@@ -412,12 +466,13 @@ void paint_grow_gap(struct win *w, const comp_rect_t *oldf)
     paint_strips_skip(strips, ns, w);
 }
 
-/* 在窗口内画一个字形（按 g_scale 放大，裁剪到当前服务窗口） */
-void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg, uint32_t bg)
+/* 在窗口内画一个字形（按 g_scale 放大，裁剪到当前服务窗口）。
+ * 透明：无墨不碰目标，调用方先保证底色。 */
+void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg)
 {
     if (g_curw == NULL)
         return;
-    comp_glyph_clip(x, y, ch, fg, bg, &g_curw->win);
+    comp_glyph_clip(x, y, ch, fg, &g_curw->win);
 }
 
 /* 交集（屏坐标，64 位算端点防客户端超大值回绕）：空返回 0 */
@@ -792,12 +847,11 @@ static void paint_mypc_icon(void)
                    &scr);
     comp_fill_clip(ix + 16 * s, iy + 39 * s, 28 * s, 3 * s, 0x00909090u,
                    &scr);
-    /* 标签居中 */
+    /* 标签居中：透明字形，直接落在壁纸/高亮底上，无实心背板 */
     lx = ix + (64 * s - 4 * 8 * s) / 2;
     for (i = 0; i < 4; i++)
         comp_glyph_clip(lx + (uint32_t)i * 8 * s, iy + 46 * s, label[i],
-                        g_desk_sel ? COMP_FG_RGB : 0x00FFFFFFu,
-                        g_desk_sel ? 0x000078D7u : COMP_BG_RGB, &scr);
+                        g_desk_sel ? COMP_FG_RGB : 0x00FFFFFFu, &scr);
 }
 
 /* 只重画图标区：选中态切换用，不碰桌面其余部分 */
@@ -889,9 +943,9 @@ static void buf_fill_rect(uint32_t *buf, uint32_t stride, uint32_t bw,
 
 static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
                       uint32_t bh, uint32_t x, uint32_t y, char ch,
-                      uint32_t fg, uint32_t bg)
+                      uint32_t fg)
 {
-    const uint8_t *g = comp_font_glyph(ch);
+    const uint8_t *a;
     uint32_t r;
     uint32_t c;
     uint32_t sx;
@@ -899,27 +953,78 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
 
     if (buf == NULL)
         return;
-    for (r = 0; r < COMP_FONT_H; r++)
+    /* 透明字形：无墨不碰缓冲（调用方先 FILL 铺底），
+     * 有墨读缓冲按 alpha 混 fg。 */
+    a = g_tfont_ok ? tfont_glyph_alpha(ch, g_scale) : NULL;
+    if (a != NULL)
     {
-        uint8_t bits = g[r];
+        uint32_t cw = COMP_FONT_W * g_scale;
+        uint32_t chh = COMP_FONT_H * g_scale;
 
-        for (sy = 0; sy < g_scale; sy++)
+        for (r = 0; r < chh; r++)
         {
-            uint32_t py = y + r * g_scale + sy;
+            uint32_t py = y + r;
 
             if (py >= bh)
                 continue;
-            for (c = 0; c < COMP_FONT_W; c++)
+            for (c = 0; c < cw; c++)
             {
-                uint32_t color = (bits & (0x80u >> c)) ? fg : bg;
+                uint32_t px = x + c;
+                uint32_t av;
+                uint32_t dst;
 
-                for (sx = 0; sx < g_scale; sx++)
+                if (px >= bw)
+                    continue;
+                av = a[(unsigned long)r * cw + c];
+                if (av == 0)
+                    continue;
+                dst = buf[(unsigned long)py * stride + px];
+                if (av == 255)
+                    buf[(unsigned long)py * stride + px] = fg;
+                else
                 {
-                    uint32_t px = x + c * g_scale + sx;
+                    uint32_t fr = (fg >> 16) & 0xFFu;
+                    uint32_t fg_ = (fg >> 8) & 0xFFu;
+                    uint32_t fb = fg & 0xFFu;
+                    uint32_t br = (dst >> 16) & 0xFFu;
+                    uint32_t bg_ = (dst >> 8) & 0xFFu;
+                    uint32_t bb = dst & 0xFFu;
+                    uint32_t na = 255 - av;
 
-                    if (px >= bw)
-                        continue;
-                    buf[(unsigned long)py * stride + px] = color;
+                    buf[(unsigned long)py * stride + px] =
+                        (((fr * av + br * na + 127) / 255) << 16) |
+                        (((fg_ * av + bg_ * na + 127) / 255) << 8) |
+                        ((fb * av + bb * na + 127) / 255);
+                }
+            }
+        }
+        return;
+    }
+    {
+        const uint8_t *g = comp_font_glyph(ch);
+
+        for (r = 0; r < COMP_FONT_H; r++)
+        {
+            uint8_t bits = g[r];
+
+            for (sy = 0; sy < g_scale; sy++)
+            {
+                uint32_t py = y + r * g_scale + sy;
+
+                if (py >= bh)
+                    continue;
+                for (c = 0; c < COMP_FONT_W; c++)
+                {
+                    if ((bits & (0x80u >> c)) == 0)
+                        continue; /* 无墨不碰缓冲：调用方先 FILL 铺底 */
+                    for (sx = 0; sx < g_scale; sx++)
+                    {
+                        uint32_t px = x + c * g_scale + sx;
+
+                        if (px >= bw)
+                            continue;
+                        buf[(unsigned long)py * stride + px] = fg;
+                    }
                 }
             }
         }
@@ -1031,7 +1136,7 @@ void exec_text(const uint8_t *p, unsigned long len)
     {
         buf_glyph(w->buf, w->bw, w->bw, w->bh,
                   x + (uint32_t)(i * COMP_FONT_W * g_scale), y,
-                  (char)p[14 + i], color, COMP_BG_RGB);
+                  (char)p[14 + i], color);
     }
     /* 整串按包围盒一次累脏（连续字形，逐字累结果相同） */
     x0 = x < w->bw ? x : w->bw;

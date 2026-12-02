@@ -564,6 +564,9 @@ int vfs_opendir(const char *path, vfs_dir_t **out)
     kernel_memset(d, 0, (uint32_t)sizeof(*d));
     d->mnt = m;
     d->drv = m->drv;
+    /* 记下规范化路径，供 readdir 末尾合并直系挂载点 */
+    kernel_strncpy(d->base_path, norm, sizeof(d->base_path));
+    d->mount_scan = -1; /* 底层优先，读尽再吐挂载项 */
 
     rc = m->drv->opendir(m, rel, d);
     if (rc != VFS_OK)
@@ -578,9 +581,77 @@ int vfs_opendir(const char *path, vfs_dir_t **out)
 
 int vfs_readdir(vfs_dir_t *d, vfs_dirent_t *out)
 {
+    int rc;
+    uint64_t flags;
+    int i;
+
     if (!d || !out)
         return VFS_ERR_INVAL;
-    return d->drv->readdir(d, out);
+    if (d->mount_scan < 0)
+    {
+        rc = d->drv->readdir(d, out);
+        if (rc == VFS_OK)
+            return VFS_OK;
+        d->mount_scan = 0; /* 底层读尽：转吐挂载项 */
+    }
+    /* 吐出 base_path 的直系挂载子项（如列 "/" 时补 "dev"）。
+     * 挂载即遮蔽：底层同名项若存在会重复一列，属刻意简化
+     * （当前各根下无同名挂载点；真撞名进的也是挂载方）。 */
+    flags = spin_lock_irqsave(&g_vfs_lock);
+    while (d->mount_scan < VFS_MAX_MOUNTS)
+    {
+        const char *mp;
+        const char *base = d->base_path;
+        uint32_t bl;
+        uint32_t ml;
+        const char *tail;
+
+        i = d->mount_scan++;
+        if (!g_mounts[i].used)
+            continue;
+        mp = g_mounts[i].mountpoint;
+        bl = kernel_strlen(base);
+        ml = kernel_strlen(mp);
+        if (ml <= bl)
+            continue;
+        if (bl == 1)
+        {
+            if (mp[0] != '/')
+                continue;
+            tail = mp + 1; /* 父是根：取首段 */
+        }
+        else
+        {
+            uint32_t k;
+
+            for (k = 0; k < bl; k++)
+            {
+                if (mp[k] != base[k])
+                    break;
+            }
+            if (k != bl || mp[bl] != '/')
+                continue; /* 非直系 */
+            tail = mp + bl + 1;
+        }
+        {
+            uint32_t k = 0;
+
+            while (tail[k] != '\0' && tail[k] != '/')
+                k++;
+            if (tail[k] != '\0' || k == 0)
+                continue; /* 非直系（更深）或空名 */
+            if (k >= (uint32_t)VFS_NAME_MAX)
+                k = (uint32_t)VFS_NAME_MAX - 1;
+            kernel_memcpy(out->name, tail, k);
+            out->name[k] = '\0';
+            out->is_dir = 1;
+            out->size = 0;
+            spin_unlock_irqrestore(&g_vfs_lock, flags);
+            return VFS_OK;
+        }
+    }
+    spin_unlock_irqrestore(&g_vfs_lock, flags);
+    return VFS_ERR_NOENT;
 }
 
 int vfs_closedir(vfs_dir_t *d)

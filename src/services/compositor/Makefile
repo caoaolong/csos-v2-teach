@@ -15,6 +15,13 @@ COMP_OBJS   = $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(COMP_SRCS_S)) \
               $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(COMP_SRCS_C))
 COMP_DEPS   = $(COMP_OBJS:.o=.d)
 
+# tfont.o（矢量字体）单列 -mno-mmx -mno-sse：内核中断入口只保存 GPR，
+# 任何 SSE 指令在用户态执行即 #UD halt——从源头禁止编译器生成。
+# -Os 控制体积：字体文件缓冲与解析器代码都不进一页栈。
+$(BUILD_DIR)/services/compositor/tfont.o: $(SRC_DIR)/services/compositor/tfont.c
+	mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -mno-mmx -mno-sse -Os -I$(COMP_DIR) -c -o $@ $<
+
 $(BUILD_DIR)/services/compositor/%.o: $(SRC_DIR)/services/compositor/%.S
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -I$(COMP_DIR) -c -o $@ $<

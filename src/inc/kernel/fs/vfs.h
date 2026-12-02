@@ -90,6 +90,10 @@ struct vfs_dir
     const fs_driver_t *drv;
     void *priv;
     void *pos;
+    /* 挂载点合并：底层驱动读尽后，继续吐出 base_path 的直系挂载子项。
+     * mount_scan<0=底层未读完；否则为下一个待查的挂载槽位。 */
+    char base_path[VFS_PATH_MAX];
+    int mount_scan;
 };
 
 /* 挂载点 */
