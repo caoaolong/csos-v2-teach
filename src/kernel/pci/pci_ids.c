@@ -67,10 +67,13 @@ static const pci_device_name_t g_devices[] = {
     {0x1AF4, 0x1004, "Virtio SCSI"},
     {0x1AF4, 0x1005, "Virtio RNG"},
     {0x1AF4, 0x1009, "Virtio 9P"},
+    /* Virtio 过渡 ID：GPU 功能号 16 */
+    {0x1AF4, 0x1010, "Virtio GPU (legacy)"},
     /* Virtio 现代 ID（1040 基址 + 功能号） */
     {0x1AF4, 0x1041, "Virtio network (modern)"},
     {0x1AF4, 0x1042, "Virtio block (modern)"},
     {0x1AF4, 0x1043, "Virtio console (modern)"},
+    {0x1AF4, 0x1050, "Virtio GPU"},
 };
 
 typedef struct
@@ -93,6 +96,7 @@ static const pci_class_name_t g_classes[] = {
     /* 显示 */
     {0x03, 0x00, "VGA compatible controller"},
     {0x03, 0x01, "3D controller"},
+    {0x03, 0x80, "Display controller (other)"},
     {0x03, 0xFF, "Display controller"},
     /* 多媒体 */
     {0x04, 0x01, "Multimedia audio controller"},

@@ -73,6 +73,7 @@ int main()
         {
             fbctl(FB_WAIT_VBLANK); /* 消隐期开头再搬运：撕裂只在这里 */
             present_frame();       /* 一轮最多上屏一次 */
+            fbctl(FB_FLUSH); /* virtio-gpu 推给宿主；直写显存设备为空操作 */
             composite_ack(); /* 已上屏脏区发 FRAME_DONE，供客户端背压 */
         }
         if (!busy)

@@ -2,16 +2,38 @@
 #include "string.h"
 #include "stdio.h"
 
-static long emit(int fd, const char *s, unsigned long n, long *total)
+#define PRINT_CHUNK 512
+
+static char g_chunk[PRINT_CHUNK];
+static unsigned long g_chunk_n;
+
+static int chunk_flush()
 {
     long w;
 
-    if (n == 0)
+    if (g_chunk_n == 0)
         return 0;
-    w = write(fd, s, n);
-    if (w > 0)
-        *total += w;
-    return w;
+    w = write(STDOUT_FILENO, g_chunk, g_chunk_n);
+    g_chunk_n = 0;
+    return w < 0 ? -1 : 0;
+}
+
+static int chunk_putc(char c)
+{
+    if (g_chunk_n == PRINT_CHUNK && chunk_flush() != 0)
+        return -1;
+    g_chunk[g_chunk_n++] = c;
+    return 0;
+}
+
+static int chunk_puts(const char *s, unsigned long n)
+{
+    unsigned long i;
+
+    for (i = 0; i < n; i++)
+        if (chunk_putc(s[i]) != 0)
+            return -1;
+    return 0;
 }
 
 static int fmt_uint(char *buf, unsigned long long v, int base, int upper)
@@ -38,7 +60,6 @@ static int fmt_uint(char *buf, unsigned long long v, int base, int upper)
 int vprintf(const char *fmt, va_list ap)
 {
     long total = 0;
-    long w;
     char tmp[32];
     int n;
 
@@ -48,9 +69,9 @@ int vprintf(const char *fmt, va_list ap)
     {
         if (*fmt != '%')
         {
-            w = emit(STDOUT_FILENO, fmt, 1, &total);
-            if (w < 0)
-                return -1;
+            if (chunk_putc(*fmt) != 0)
+                goto fail;
+            total++;
             continue;
         }
         fmt++;
@@ -67,13 +88,17 @@ int vprintf(const char *fmt, va_list ap)
             case '\0':
                 goto done;
             case '%':
-                w = emit(STDOUT_FILENO, "%", 1, &total);
+                if (chunk_putc('%') != 0)
+                    goto fail;
+                total++;
                 break;
             case 'c':
             {
                 char ch = (char)va_arg(ap, int);
 
-                w = emit(STDOUT_FILENO, &ch, 1, &total);
+                if (chunk_putc(ch) != 0)
+                    goto fail;
+                total++;
                 break;
             }
             case 's':
@@ -82,7 +107,9 @@ int vprintf(const char *fmt, va_list ap)
 
                 if (s == NULL)
                     s = "(null)";
-                w = emit(STDOUT_FILENO, s, strlen(s), &total);
+                if (chunk_puts(s, strlen(s)) != 0)
+                    goto fail;
+                total += (long)strlen(s);
                 break;
             }
             case 'd':
@@ -98,13 +125,15 @@ int vprintf(const char *fmt, va_list ap)
                     v = va_arg(ap, int);
                 if (v < 0)
                 {
-                    w = emit(STDOUT_FILENO, "-", 1, &total);
-                    if (w < 0)
-                        return -1;
+                    if (chunk_putc('-') != 0)
+                        goto fail;
+                    total++;
                     v = -v;
                 }
                 n = fmt_uint(tmp, (unsigned long long)v, 10, 0);
-                w = emit(STDOUT_FILENO, tmp, (unsigned long)n, &total);
+                if (chunk_puts(tmp, (unsigned long)n) != 0)
+                    goto fail;
+                total += n;
                 break;
             }
             case 'u':
@@ -136,28 +165,34 @@ int vprintf(const char *fmt, va_list ap)
                     v = va_arg(ap, unsigned int);
                 if (*fmt == 'p')
                 {
-                    w = emit(STDOUT_FILENO, "0x", 2, &total);
-                    if (w < 0)
-                        return -1;
+                    if (chunk_puts("0x", 2) != 0)
+                        goto fail;
+                    total += 2;
                 }
                 n = fmt_uint(tmp, v, base, upper);
-                w = emit(STDOUT_FILENO, tmp, (unsigned long)n, &total);
+                if (chunk_puts(tmp, (unsigned long)n) != 0)
+                    goto fail;
+                total += n;
                 break;
             }
             default:
                 /* 未知转换：原样输出 % 与该字符 */
-                w = emit(STDOUT_FILENO, "%", 1, &total);
-                if (w < 0)
-                    return -1;
-                w = emit(STDOUT_FILENO, fmt, 1, &total);
+                if (chunk_putc('%') != 0)
+                    goto fail;
+                if (chunk_putc(*fmt) != 0)
+                    goto fail;
+                total += 2;
                 break;
             }
-            if (w < 0)
-                return -1;
         }
     }
 done:
+    if (chunk_flush() != 0)
+        return -1;
     return (int)total;
+fail:
+    chunk_flush();
+    return -1;
 }
 
 int printf(const char *fmt, ...)
@@ -171,23 +206,35 @@ int printf(const char *fmt, ...)
     return r;
 }
 
+/* 前缀先进缓冲，vprintf 续接消息并在结尾一次冲刷：
+ * 整行（含颜色、模块名）单 write 原子上串口 */
 static int log_vstatus(int ok, const char *mod, const char *fmt, va_list ap)
 {
     int n = 0;
 
-    printf("[");
-    printf(ok ? "\x1b[32mSUCCESS\x1b[0m" : "\x1b[31mFAILURE\x1b[0m");
-    printf("] ");
+    if (chunk_puts("[", 1) != 0)
+        return -1;
+    {
+        const char *tag = ok ? "\x1b[32mSUCCESS\x1b[0m"
+                             : "\x1b[31mFAILURE\x1b[0m";
+
+        if (chunk_puts(tag, strlen(tag)) != 0)
+            return -1;
+    }
+    if (chunk_puts("] ", 2) != 0)
+        return -1;
     if (mod == NULL)
         mod = "?";
     while (mod[n] != '\0' && n < 31)
     {
         char c = mod[n];
 
-        printf("%c", (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c);
+        if (chunk_putc((c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c) != 0)
+            return -1;
         n++;
     }
-    printf(": ");
+    if (chunk_puts(": ", 2) != 0)
+        return -1;
     return vprintf(fmt, ap);
 }
 

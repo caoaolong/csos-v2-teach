@@ -3,6 +3,7 @@
 #include <kernel/gfx/font.h>
 #include <kernel/gfx/logo.h>
 #include <kernel/gfx/layout.h>
+#include <kernel/gpu/display.h>
 #include <kernel/memory/heap.h>
 #include <kernel/spinlock.h>
 #include <kernel/timer.h>
@@ -443,6 +444,7 @@ void fb_console_init_boot(boot_info_t *boot)
     s_cursor_phase = 0;
     con_cursor_restart_locked();
     spin_unlock_irqrestore(&s_lock, flags);
+    display_flush(); /* 启动画面 + 文本区整屏重画：推首帧 */
 }
 
 void fb_console_write(const void *buf, uint64_t len)
@@ -466,12 +468,15 @@ void fb_console_write(const void *buf, uint64_t len)
         con_putchar_locked((char)p[i]);
     con_cursor_restart_locked();
     spin_unlock_irqrestore(&s_lock, flags);
+    /* virtio-gpu 这类“宿主拷贝”设备：文字内容变化后推一帧 */
+    display_flush();
 }
 
 void fb_console_tick()
 {
     uint64_t flags;
     uint64_t now;
+    int painted = 0;
 
     flags = spin_lock_irqsave(&s_lock);
     if (!s_ready || s_detached)
@@ -490,8 +495,11 @@ void fb_console_tick()
         s_cursor_phase = !s_cursor_phase;
         con_cursor_paint_locked(s_cursor_phase);
         s_cursor_next_ms = now + CON_CURSOR_BLINK_MS;
+        painted = 1;
     }
     spin_unlock_irqrestore(&s_lock, flags);
+    if (painted)
+        display_flush(); /* 光标闪一帧推一帧 */
 }
 
 static void con_reset_full_locked(uint32_t bg)
@@ -521,6 +529,7 @@ void fb_console_clear_full()
     con_reset_full_locked(s_bg);
     con_cursor_restart_locked();
     spin_unlock_irqrestore(&s_lock, flags);
+    display_flush();
 }
 
 /* 按文字模型重画文本区 */
@@ -563,6 +572,7 @@ void fb_console_attach()
     con_repaint_locked();
     con_cursor_restart_locked();
     spin_unlock_irqrestore(&s_lock, flags);
+    display_flush();
 }
 
 static void con_border_locked(uint32_t color)
@@ -675,6 +685,7 @@ void fb_console_panic_page(const char *title, const char *msg)
     if (row < s_rows)
         con_draw_centered_locked(row, "SYSTEM HALTED - RESET TO RESTART");
     spin_unlock_irqrestore(&s_lock, flags);
+    display_flush(); /* panic 页必须真的上屏 */
 }
 
 void fb_console_puts(const char *s)
@@ -695,6 +706,7 @@ void fb_console_puts(const char *s)
         con_putchar_locked(*s++);
     con_cursor_restart_locked();
     spin_unlock_irqrestore(&s_lock, flags);
+    display_flush();
 }
 
 void fb_console_size(uint32_t *cols, uint32_t *rows)

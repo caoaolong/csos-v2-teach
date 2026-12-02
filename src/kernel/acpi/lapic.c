@@ -78,6 +78,13 @@ uint32_t lapic_id()
     return lapic_read(LAPIC_ID) >> 24;
 }
 
+/* LAPIC 是否已映射：未初始化阶段只可能 BSP 在跑，
+ * vmm 等早于 init_lapic 的路径据此选默认槽位而不触发 halt */
+int lapic_ready()
+{
+    return g_lapic != NULL;
+}
+
 static void lapic_wait_icr()
 {
     while (lapic_read(LAPIC_ICR_LOW) & ICR_DELIVERY_STATUS)

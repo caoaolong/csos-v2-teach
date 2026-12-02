@@ -346,7 +346,7 @@ static void do_sys_fbmap(exception_frame_t *frame)
     frame->rax = USER_FB_BASE + off;
 }
 
-/* fbctl：屏幕归属仲裁 + 垂直回扫等待 */
+/* fbctl：屏幕归属仲裁 + 显示后端动作 */
 static void do_sys_fbctl(exception_frame_t *frame)
 {
     uint64_t op = frame->rdi;
@@ -356,7 +356,9 @@ static void do_sys_fbctl(exception_frame_t *frame)
     else if (op == FB_RELEASE)
         fb_console_attach();
     else if (op == FB_WAIT_VBLANK)
-        bochs_wait_vblank(); /* 有界等待，内部超时即返 */
+        display_wait_vblank(); /* 内部有界等待，无回扫信号即返回 */
+    else if (op == FB_FLUSH)
+        display_flush(); /* virtio-gpu 在这里 TRANSFER + FLUSH */
     else
     {
         frame->rax = (uint64_t)-EINVAL;

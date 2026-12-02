@@ -20,6 +20,9 @@ void lapic_eoi();
 /* 当前 CPU 的 Local APIC ID（物理模式 destination） */
 uint32_t lapic_id();
 
+/* LAPIC MMIO 是否已映射（早于 init_lapic 的路径据此避让 halt） */
+int lapic_ready();
+
 static inline int is_bsp()
 {
     return lapic_id() == g_bsp_apic_id;

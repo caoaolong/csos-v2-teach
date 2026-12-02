@@ -376,6 +376,42 @@ void sched_block()
     spin_unlock_irqrestore(&g_sched_lock, flags);
 }
 
+/* 事件唤醒：等待方可能驻留睡眠链（wait 的限期驻留/定时睡眠），
+ * 也可能处于 BLOCKED（键盘等阻塞读者）。睡链上的先摘链再就绪；
+ * 既不在睡链也不阻塞（已就绪/在运行）则无事可做。 */
+void sched_wake_task(task_t *t)
+{
+    uint64_t flags;
+
+    if (t == NULL || t->is_idle)
+        return;
+
+    flags = spin_lock_irqsave(&g_sched_lock);
+    if (t->state == TASK_SLEEPING)
+    {
+        task_t **pp = &g_sleep_head;
+
+        while (*pp != NULL && *pp != t)
+            pp = &(*pp)->sleep_next;
+        if (*pp == t)
+        {
+            *pp = t->sleep_next;
+            t->sleep_next = NULL;
+        }
+        t->state = TASK_READY;
+        if (!t->on_cpu)
+            ready_enqueue((unsigned)t->cpu, t);
+    }
+    else if (t->state == TASK_BLOCKED)
+    {
+        t->state = TASK_READY;
+        /* 仍在运行只改状态，下次调度再入队 */
+        if (!t->on_cpu)
+            ready_enqueue((unsigned)t->cpu, t);
+    }
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+}
+
 void sched_unblock(task_t *t)
 {
     uint64_t flags;
@@ -571,7 +607,7 @@ void task_exit_current(int code)
         log_failure("USER", "task '%s' pid=%d exit(%d)\n",
                     cur->name != NULL ? cur->name : "?", cur->pid, code);
     if (wake != NULL)
-        sched_unblock(wake);
+        sched_wake_task(wake);
     /* 僵尸不再入队，由父 wait 回收 */
     for (;;)
         yield();
@@ -625,7 +661,13 @@ int sched_wait_reap(int *pid_out, int *code_out)
             return -1;
         }
         cur->wait_child = 1;
-        cur->state = TASK_BLOCKED;
+        /* 带限期驻留睡眠链：子退出的事件唤醒之外，timer 至迟 1 tick
+         * 兜底重试。纯 BLOCKED 驻留只依赖一次事件唤醒，唤醒一旦
+         * 丢失（极窄的调度窗口竞态）父任务永远回不到就绪队列，
+         * 表现为 wait 卡死（点任务栏拉起 term 后 compositor 失联）。 */
+        cur->wake_jiffies = jiffies + 1;
+        cur->state = TASK_SLEEPING;
+        sleep_enqueue(cur);
         spin_unlock_irqrestore(&g_sched_lock, flags);
         return 0;
     }

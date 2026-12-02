@@ -76,6 +76,9 @@ void sched_block();
 
 void sched_unblock(task_t *t);
 
+/* 事件唤醒：兼容睡链驻留（wait 限期驻留）与 BLOCKED 两种等待形态 */
+void sched_wake_task(task_t *t);
+
 /* fork 子任务：复制父 trap 帧（子 rax=0），未入队，pgdir/fd 由调用方补齐 */
 task_t *task_alloc_fork(exception_frame_t *frame);
 

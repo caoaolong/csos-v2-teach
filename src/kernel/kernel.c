@@ -15,6 +15,7 @@
 #include <kernel/acpi.h>
 #include <kernel/pci.h>
 #include <kernel/gpu/bochs.h>
+#include <kernel/gpu/virtio_gpu.h>
 #include <kernel/apic.h>
 #include <kernel/apic/ioapic.h>
 #include <kernel/kbd.h>
@@ -58,7 +59,13 @@ void kernel_main(boot_info_t *boot_info)
     init_pci(); /* 纯枚举，只用端口 IO + 串口，可先于 PMM */
     bochs_modeset(boot_info); /* 抢在映射显存前改写 boot_info；失败即保持 GOP */
     init_pmm(boot_info);
+    /* -vga none + virtio-gpu：EfiBoot 拿不到线性显存（GOP 是 BltOnly），
+     * 这里认领设备并自建后备缓冲改写 boot_info，仍在 init_vmm 之前。 */
+    virtio_gpu_reserve(boot_info);
     init_vmm(boot_info);
+    /* MMIO 映射、virtio 握手、控制队列、2D 资源与 scanout（只动 map_page，
+     * 不再改 boot_info）。 */
+    virtio_gpu_start();
     init_heap();
 
     /* 初始化启动画面与文本区 */

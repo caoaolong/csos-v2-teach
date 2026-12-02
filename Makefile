@@ -108,6 +108,15 @@ vbox: master
 	csos-image all --qemu qemu --out $(VBOX_OUT) --vm "$(VM_NAME)" --force
 
 # 启动qemu模拟环境
+# GPU=bochs（默认）：-vga std，VBE 直写显存
+# GPU=virtio：-vga none + virtio-gpu-pci（modern-only，内核自建后备缓冲）
+GPU ?= bochs
+ifeq ($(GPU),virtio)
+VGA_ARGS = -vga none -device virtio-gpu-pci
+else
+VGA_ARGS = -vga std
+endif
+
 qemu: master
 	qemu-system-x86_64 \
 		-s -S -m 512M \
@@ -117,7 +126,7 @@ qemu: master
 		-drive format=raw,file=qemu/DMBR.img,if=ide,index=2,media=disk \
 		-drive format=raw,file=qemu/DGPT.img,if=ide,index=3,media=disk \
 		-net none \
-		-vga std \
+		$(VGA_ARGS) \
 		-device piix3-usb-uhci,id=uhci \
 		-device usb-kbd,bus=uhci.0 \
 		-serial stdio \

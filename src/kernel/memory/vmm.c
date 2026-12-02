@@ -1,5 +1,6 @@
 #include <kernel/kernel_layout.h>
 #include <kernel/memory/vmm.h>
+#include <kernel/apic.h>
 #include <kernel/serial.h>
 #include <kernel/string.h>
 
@@ -7,8 +8,8 @@
 
 static uint64_t *kernel_pml4;
 
-/* 当前地址空间根，随任务切换 */
-static uint64_t *g_active_pml4 = NULL;
+#define VMM_CPU_SLOTS 256
+static uint64_t *g_active_pml4[VMM_CPU_SLOTS];
 
 uint64_t *vmm_master_pml4(void);
 uint64_t *vmm_active_pml4(void);
@@ -219,20 +220,32 @@ uint64_t *vmm_master_pml4(void)
     return kernel_pml4;
 }
 
+static unsigned vmm_cpu_slot()
+{
+    if (!lapic_ready())
+        return 0; /* init_lapic 之前只有 BSP 在跑，统一走 0 号槽 */
+    return (unsigned)(lapic_id() & 0xFFu);
+}
+
 uint64_t *vmm_active_pml4(void)
 {
-    return g_active_pml4 != NULL ? g_active_pml4 : kernel_pml4;
+    uint64_t *root = g_active_pml4[vmm_cpu_slot()];
+
+    return root != NULL ? root : kernel_pml4;
 }
 
 void vmm_switch_active(uint64_t *root)
 {
+    unsigned cpu;
+
     if (root == NULL)
         root = kernel_pml4;
-    if (root == g_active_pml4)
+    cpu = vmm_cpu_slot();
+    if (root == g_active_pml4[cpu])
         return;
     /* 内核映射相同，切页表安全 */
     load_cr3((uint64_t)(uintptr_t)root);
-    g_active_pml4 = root;
+    g_active_pml4[cpu] = root;
 }
 
 /* 拆除用户区间映射并归还物理页 */
@@ -328,7 +341,7 @@ void init_vmm(boot_info_t *boot)
 
     load_cr3((uint64_t)(uintptr_t)kernel_pml4);
     flush_tlb_all();
-    g_active_pml4 = kernel_pml4;
+    g_active_pml4[0] = kernel_pml4; /* 此刻只有 BSP：置 0 号槽 */
 
     log_success("VMM", "CR3=0x%llx identity 0x0-0x%llx kernel virt=0x%llx phys=0x%llx-0x%llx\n",
                 read_cr3(), phys_end,
@@ -527,4 +540,3 @@ void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end)
     }
     free_page((uint64_t)(uintptr_t)pml4);
 }
-

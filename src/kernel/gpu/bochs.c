@@ -1,4 +1,5 @@
 #include <kernel/gpu/bochs.h>
+#include <kernel/gpu/display.h>
 #include <kernel/kernel.h>
 #include <kernel/serial.h>
 #include <kernel/pci.h>
@@ -191,4 +192,6 @@ void bochs_modeset(struct boot_info *boot)
     boot->framebuffer_phys_h_mm = 0;
     log_success("BOCHS", "%ux%ux32 lfb=0x%llx\n", w, h,
                 (unsigned long long)lfb);
+    /* 注册显示后端：MMIO 直写无需 flush，只需在 present 前等回扫 */
+    display_set_ops(bochs_wait_vblank, NULL);
 }
