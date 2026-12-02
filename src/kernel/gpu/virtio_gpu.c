@@ -4,9 +4,12 @@
 #include <kernel/kernel.h>
 #include <kernel/memory/pmm.h>
 #include <kernel/memory/vmm.h>
+#include <kernel/gfx/console.h>
 #include <kernel/pci.h>
 #include <kernel/serial.h>
 #include <kernel/string.h>
+#include <kernel/cpu.h>
+#include <abi.h>
 
 /* ===================== virtio-pci（modern）=====================
  * QEMU 9.x 的 virtio-gpu-pci 默认是 modern-only（设备号 0x1050），
@@ -146,6 +149,13 @@ typedef struct vg_resource_flush
     uint32_t resource_id;
     uint32_t padding;
 } __attribute__((packed)) vg_resource_flush_t;
+
+typedef struct vg_resource_unref
+{
+    vg_ctrl_hdr_t hdr;
+    uint32_t resource_id;
+    uint32_t padding;
+} __attribute__((packed)) vg_resource_unref_t;
 
 /* ===================== 分离式 virtqueue ===================== */
 
@@ -583,6 +593,17 @@ static int vg_set_scanout(uint32_t scanout, uint32_t id, uint32_t w, uint32_t h)
     return vg_exec(sizeof(vg_set_scanout_t), VIRTIO_GPU_CMD_SET_SCANOUT);
 }
 
+static int vg_unref(uint32_t id)
+{
+    vg_resource_unref_t *u = (vg_resource_unref_t *)(uintptr_t)g_cmd_pa;
+
+    vg_cmd_hdr(VIRTIO_GPU_CMD_RESOURCE_UNREF);
+    u->resource_id = id;
+    u->padding = 0;
+    return vg_exec(sizeof(vg_resource_unref_t),
+                   VIRTIO_GPU_CMD_RESOURCE_UNREF);
+}
+
 static void vg_transfer(uint32_t id, uint32_t x, uint32_t y, uint32_t w,
                         uint32_t h)
 {
@@ -841,4 +862,95 @@ void virtio_gpu_flush(void)
         return;
     vg_transfer(g_resource_id, 0, 0, g_width, g_height);
     vg_flush_res(g_resource_id, 0, 0, g_width, g_height);
+}
+
+/* 运行时切换分辨率：建新资源 → 挂新后备 → 切 scanout → 刷一帧 →
+ * 更新 vmm/console 描述 → 释放旧资源。任一步失败回滚旧 scanout，
+ * 屏幕最多闪一下黑帧，不断流。关中断执行：timer 的 flush 读
+ * g_resource_id/宽高，半更新状态会被它撞见。 */
+int virtio_gpu_set_mode(uint32_t w, uint32_t h)
+{
+    uint64_t bytes;
+    uint64_t pages;
+    uint64_t pa;
+    uint64_t irq;
+    uint32_t nid;
+    uint32_t oid;
+    uint32_t ow;
+    uint32_t oh;
+    int rc = 0;
+
+    if (!g_ready)
+        return -ENODEV;
+    if (w < 640 || w > 4096 || h < 480 || h > 4096)
+        return -EINVAL;
+    if (w == g_width && h == g_height)
+        return 0;
+    bytes = (uint64_t)w * h * 4ULL;
+    pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    pa = alloc_pages(pages);
+    if (pa == 0 || pa == PMM_INVALID_ADDR)
+        return -ENOMEM;
+    kernel_memset((void *)(uintptr_t)pa, 0, (uint32_t)bytes);
+
+    irq = irq_save();
+    nid = g_resource_id + 1;
+    if (nid == 0)
+        nid = 2; /* 0 留空，防回绕撞旧 id */
+    ow = g_width;
+    oh = g_height;
+    if (vg_create_2d(nid, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM, w, h) != 0)
+    {
+        rc = -EIO;
+        goto out_free;
+    }
+    if (vg_attach_backing(nid, pa, (uint32_t)(w * (uint64_t)h * 4ULL)) != 0)
+    {
+        vg_unref(nid);
+        rc = -EIO;
+        goto out_free;
+    }
+    if (vg_set_scanout(g_scanout_id, nid, w, h) != 0)
+    {
+        vg_unref(nid);
+        rc = -EIO;
+        goto out_free;
+    }
+    /* 切成功：换全局 → 推黑帧占位（compositor 轮询到新尺寸即重画）→
+     * 更新描述 → 释旧资源 */
+    oid = g_resource_id;
+    g_resource_id = nid;
+    g_width = w;
+    g_height = h;
+    virtio_gpu_flush();
+    if (vmm_framebuffer_resize(pa, w, h) != 0)
+    {
+        /* 描述更新失败是致命不一致：尽量恢复旧 scanout（旧尺寸） */
+        vg_set_scanout(g_scanout_id, oid, ow, oh);
+        g_resource_id = oid;
+        g_width = ow;
+        g_height = oh;
+        vg_unref(nid);
+        rc = -EIO;
+        goto out_free;
+    }
+    fb_console_resize(pa, w, w, h);
+    {
+        uint64_t old_pa = g_fb_pa;
+        uint64_t old_pages = g_fb_pages;
+
+        g_fb_pa = pa;
+        g_fb_pages = pages;
+        vg_unref(oid);
+        free_pages(old_pa, old_pages);
+    }
+    log_success("VIRTIO", "mode %ux%u backing=0x%llx\n", w, h,
+                (unsigned long long)pa);
+    irq_restore(irq);
+    return 0;
+
+out_free:
+    free_pages(pa, pages);
+    irq_restore(irq);
+    return rc;
 }

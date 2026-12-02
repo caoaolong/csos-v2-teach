@@ -12,6 +12,10 @@ void fb_console_tick();
 
 void fb_console_clear_full();
 
+/* 运行时改分辨率：刷新几何；已接管才清屏重排 */
+void fb_console_resize(uint64_t base, uint32_t stride_px,
+                       uint32_t w, uint32_t h);
+
 void fb_console_panic_page(const char *title, const char *msg);
 
 void fb_console_puts(const char *s);

@@ -5,6 +5,9 @@
 #include <kernel/pci.h>
 #include <kernel/config.h>
 #include <kernel/memory/pmm.h>
+#include <kernel/memory/vmm.h>
+#include <kernel/gfx/console.h>
+#include <abi.h>
 
 /* Bochs VBE dispi 端口与寄存器（QEMU -vga std 实现该接口） */
 #define BOCHS_INDEX 0x1CE
@@ -26,6 +29,11 @@
 /* VGA 状态口：bit3=1 表示正处垂直回扫（消隐期），此时搬运不撕裂 */
 #define BOCHS_VGA_STATUS 0x3DA
 #define BOCHS_VGA_VRETRACE (1u << 3)
+
+/* 运行时 modeset 缓存：boot_info 是 UEFI 一次性内存，modeset 时填好 */
+static uint64_t g_lfb;
+static uint64_t g_vram;
+static int g_bochs_ready;
 
 void bochs_wait_vblank(void)
 {
@@ -194,4 +202,65 @@ void bochs_modeset(struct boot_info *boot)
                 (unsigned long long)lfb);
     /* 注册显示后端：MMIO 直写无需 flush，只需在 present 前等回扫 */
     display_set_ops(bochs_wait_vblank, NULL);
+    /* 缓存运行时 modeset 所需参数：boot_info 是 UEFI 一次性内存，
+     * 返回后即不可再碰 */
+    g_lfb = lfb;
+    g_vram = vram;
+    g_bochs_ready = 1;
+}
+
+/* 运行时切换分辨率：与开机同一套 DISPI 流程（关显示→改模式→验参）。
+ * 显存描述与 console 几何随后刷新；compositor 侧重读 /dev/fb0 即跟上。
+ * 失败尽力恢复原模式。 */
+int bochs_set_mode(uint32_t w, uint32_t h)
+{
+    uint64_t need;
+    uint16_t ow;
+    uint16_t oh;
+
+    if (!g_bochs_ready)
+        return -ENODEV;
+    if (w < 640 || w > 4096 || h < 480 || h > 4096)
+        return -EINVAL;
+    need = (uint64_t)w * (uint64_t)h * 4ULL;
+    if (need > g_vram)
+        return -ENOMEM;
+    ow = dispi_read(BOCHS_XRES);
+    oh = dispi_read(BOCHS_YRES);
+    if (ow == (uint16_t)w && oh == (uint16_t)h)
+        return 0; /* 已是目标模式 */
+    dispi_write(BOCHS_ENABLE, 0);
+    dispi_write(BOCHS_XRES, (uint16_t)w);
+    dispi_write(BOCHS_YRES, (uint16_t)h);
+    dispi_write(BOCHS_BPP, 32);
+    dispi_write(BOCHS_VIRT_W, (uint16_t)w);
+    dispi_write(BOCHS_VIRT_H, (uint16_t)h);
+    dispi_write(BOCHS_X_OFF, 0);
+    dispi_write(BOCHS_Y_OFF, 0);
+    dispi_write(BOCHS_ENABLE, BOCHS_EN_ENABLED | BOCHS_EN_LFB);
+    if (dispi_read(BOCHS_XRES) != (uint16_t)w ||
+        dispi_read(BOCHS_YRES) != (uint16_t)h ||
+        !(dispi_read(BOCHS_ENABLE) & BOCHS_EN_ENABLED))
+    {
+        /* 恢复原模式再报错，避免停在黑屏 */
+        dispi_write(BOCHS_ENABLE, 0);
+        dispi_write(BOCHS_XRES, ow);
+        dispi_write(BOCHS_YRES, oh);
+        dispi_write(BOCHS_BPP, 32);
+        dispi_write(BOCHS_VIRT_W, ow);
+        dispi_write(BOCHS_VIRT_H, oh);
+        dispi_write(BOCHS_ENABLE, BOCHS_EN_ENABLED | BOCHS_EN_LFB);
+        log_failure("BOCHS", "set %ux%u failed, restored %ux%u\n",
+                    w, h, ow, oh);
+        return -EIO;
+    }
+    if (vmm_framebuffer_resize(g_lfb, w, h) != 0)
+    {
+        log_failure("BOCHS", "mode %ux%u set but fb remap failed\n", w, h);
+        return -EIO;
+    }
+    fb_console_resize(g_lfb, w, w, h);
+    log_success("BOCHS", "mode %ux%ux32 lfb=0x%llx\n", w, h,
+                (unsigned long long)g_lfb);
+    return 0;
 }

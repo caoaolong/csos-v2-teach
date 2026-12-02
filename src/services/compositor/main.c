@@ -66,6 +66,7 @@ int main()
     {
         int busy = 0;
 
+        busy |= display_poll_reinit(); /* modeset 后重建（平时一次读即返） */
         busy |= poll_mouse(mfd);
         busy |= poll_keyboard(kfd);
         busy |= ipc_poll_rendezvous();

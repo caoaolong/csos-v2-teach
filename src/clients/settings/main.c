@@ -10,6 +10,78 @@
 static int g_frame_inflight;
 static int g_expose_pending;
 static uint32_t g_focused;
+static int g_ax; /* 跟踪的光标屏坐标（CURSOR 校准 + REL 累加） */
+static int g_ay;
+static uint64_t g_last_click_ms;
+
+/* 点击路由：应用钮 → 应用；候选行 → 选中。返回 0 正常，-1 需重连 */
+static int click_at(int cx, int cy)
+{
+    uint32_t ux = (uint32_t)(cx < 0 ? 0 : cx);
+    uint32_t uy = (uint32_t)(cy < 0 ? 0 : cy);
+    int dirty = 0;
+
+    if (ux >= g_ww || uy >= g_wh)
+        return 0;
+    if (ui_apply_at((int)ux, (int)uy))
+    {
+        if (ui_do_apply() == 0)
+            dirty = 1;
+    }
+    else
+    {
+        long row = ui_row_at((int)uy);
+
+        if (row >= 1 && row <= (long)SET_NMODES)
+        {
+            g_sel = row - 1;
+            dirty = 1;
+            g_status[0] = '\0'; /* 切候选清掉旧状态 */
+        }
+    }
+    if (dirty)
+    {
+        if (full_redraw() != 0)
+            return -1;
+        g_frame_inflight = 1;
+    }
+    return 0;
+}
+
+static int on_key_press(uint16_t code)
+{
+    int dirty = 0;
+
+    switch (code)
+    {
+    case INPUT_KEY_UP:
+        g_sel = g_sel > 0 ? g_sel - 1 : 0;
+        dirty = 1;
+        break;
+    case INPUT_KEY_DOWN:
+        g_sel = g_sel < (long)SET_NMODES - 1 ? g_sel + 1
+                                              : (long)SET_NMODES - 1;
+        dirty = 1;
+        break;
+    case INPUT_KEY_ENTER:
+        if (ui_do_apply() == 0)
+            dirty = 1;
+        break;
+    default:
+        return 0;
+    }
+    if (dirty)
+    {
+        unsigned long i = 0;
+
+        if (code != INPUT_KEY_ENTER)
+            g_status[i] = '\0';
+        if (full_redraw() != 0)
+            return -1;
+        g_frame_inflight = 1;
+    }
+    return 0;
+}
 
 int main()
 {
@@ -89,7 +161,21 @@ int main()
                 continue;
             }
             if (h->type == COMP_MSG_CURSOR)
-                continue; /* 空窗口：光标位置暂无用 */
+            {
+                /* 服务端绝对光标（屏坐标）：REL 累加的校准基点 */
+                if (h->len >= 8)
+                {
+                    g_ax = (int)((uint32_t)payload[0] |
+                                 ((uint32_t)payload[1] << 8) |
+                                 ((uint32_t)payload[2] << 16) |
+                                 ((uint32_t)payload[3] << 24));
+                    g_ay = (int)((uint32_t)payload[4] |
+                                 ((uint32_t)payload[5] << 8) |
+                                 ((uint32_t)payload[6] << 16) |
+                                 ((uint32_t)payload[7] << 24));
+                }
+                continue;
+            }
             if (h->type == COMP_MSG_CLOSE)
             {
                 comp_send(g_cmdfd, COMP_MSG_DESTROY, NULL, 0);
@@ -107,7 +193,41 @@ int main()
                 }
                 continue;
             }
-            /* 输入事件：空窗口暂不消费，只排空 */
+            if (h->type != COMP_MSG_EVTS)
+                continue;
+            {
+                long nev = (long)(h->len / sizeof(input_event_t));
+                input_event_t *evs = (input_event_t *)payload;
+                long k;
+
+                for (k = 0; k < nev; k++)
+                {
+                    if (evs[k].type == INPUT_EV_REL)
+                    {
+                        if (evs[k].code == INPUT_REL_X)
+                            g_ax += evs[k].value;
+                        else if (evs[k].code == INPUT_REL_Y)
+                            g_ay += evs[k].value;
+                    }
+                    else if (evs[k].type == INPUT_EV_KEY)
+                    {
+                        if (evs[k].code == INPUT_BTN_LEFT)
+                        {
+                            if (evs[k].value == INPUT_KEY_PRESS)
+                            {
+                                if (click_at(g_ax - (int)g_wx,
+                                             g_ay - (int)g_wy) != 0)
+                                    goto reconnect;
+                            }
+                        }
+                        else if (evs[k].value == INPUT_KEY_PRESS)
+                        {
+                            if (on_key_press(evs[k].code) != 0)
+                                goto reconnect;
+                        }
+                    }
+                }
+            }
         }
         sleep(5);
         continue;

@@ -532,6 +532,25 @@ void fb_console_clear_full()
     display_flush();
 }
 
+/* 运行时改分辨率：刷新几何；已接管（attach）才清屏重排，
+ * detach 时只存几何（compositor 拥有像素）。 */
+void fb_console_resize(uint64_t base, uint32_t stride_px,
+                       uint32_t w, uint32_t h)
+{
+    uint64_t flags;
+
+    if (base == 0 || w == 0 || h == 0)
+        return;
+    flags = spin_lock_irqsave(&s_lock);
+    s_fb = (uint32_t *)(uintptr_t)base;
+    s_stride = stride_px;
+    s_width = w;
+    s_height = h;
+    if (s_ready && !s_detached)
+        con_reset_full_locked(s_bg);
+    spin_unlock_irqrestore(&s_lock, flags);
+}
+
 /* 按文字模型重画文本区 */
 static void con_repaint_locked()
 {

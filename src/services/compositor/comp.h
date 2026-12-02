@@ -133,6 +133,8 @@ uint32_t clamp_u32(int v, uint32_t max);
 /* 裁剪绘制原语：按钮/窗框组件共用（坐标为屏坐标） */
 void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     uint32_t color, const comp_rect_t *clip);
+/* 文字统一透明语义：无墨不碰目标（调用方先铺底），有墨按 alpha 混 fg。
+ * 矢量优先（tfont 生效时），点阵仅为降级兜底——新 UI 禁止绕开此二函数。 */
 void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                      const comp_rect_t *clip);
 void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
@@ -142,6 +144,9 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
                uint32_t dx, uint32_t dy);
 /* 脏了就整帧搬运上屏；主循环收尾调用，一轮最多一次 */
 void present_frame(void);
+/* 运行时分辨率变更跟进：重读 /dev/fb0，变化则重建合成管线并重发 GEOM。
+ * 返回 1=已重建，0=无变化，-1=失败（保持旧档） */
+int display_poll_reinit(void);
 uint32_t taskbar_h(void);
 uint32_t title_h(void);
 int in_taskbtn(uint32_t x, uint32_t y);

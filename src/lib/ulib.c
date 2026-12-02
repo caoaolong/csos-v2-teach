@@ -228,6 +228,19 @@ long listparts(void *buf, unsigned long cap)
     return r;
 }
 
+/* 运行时切换分辨率：成功 0，失败 -1 并填 errno */
+long modeset(unsigned long w, unsigned long h)
+{
+    long r = syscall2(SYS_MODESET, (long)w, (long)h);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
 /* 整块显存映射进本任务：返回像素起点虚地址，失败返回 (void *)-1 */
 void *fbmap(void)
 {

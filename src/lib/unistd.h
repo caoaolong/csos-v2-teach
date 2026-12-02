@@ -60,4 +60,8 @@ long getdents(const char *path, void *buf, unsigned long cap);
 /* 列分区：buf 为调用方提供的 csos_part_t[cap]，返回分区数，失败 -1 并填 errno */
 long listparts(void *buf, unsigned long cap);
 
+/* 运行时切换分辨率：成功 0，失败 -1 并填 errno
+ *（EINVAL=非法尺寸/超显存，ENODEV=非目标显示后端，EIO=硬件拒绝） */
+long modeset(unsigned long w, unsigned long h);
+
 #endif /* CSOS_LIBC_UNISTD_H */

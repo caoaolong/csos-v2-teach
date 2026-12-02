@@ -34,6 +34,7 @@
 #define SYS_GETCWD 20   /* rdi=buf, rsi=size -> 0/-errno */
 #define SYS_GETDENTS 21 /* rdi=path, rsi=buf(out, csos_dirent_t[n]), rdx=cap(个数) -> 条数/-errno */
 #define SYS_PARTS 22    /* rdi=buf(out, csos_part_t[n]), rsi=cap(个数) -> 分区数/-errno */
+#define SYS_MODESET 23  /* rdi=w, rsi=h -> 0/-errno（运行时切换分辨率） */
 
 /* fbctl 操作码 */
 #define FB_RELEASE 0 /* 屏幕交还 console（按文字模型重画） */
@@ -72,5 +73,7 @@
 #define ENOTDIR 20 /* 不是目录（chdir/getdents 目标非法） */
 #define EISDIR 21 /* 是目录（cat 等按文件读目录时） */
 #define ERANGE 34 /* 结果超出缓冲（getcwd 缓冲太小） */
+#define EIO 5     /* IO 错误（modeset 验证失败等硬件拒绝） */
+#define ENODEV 19 /* 无此设备（modeset 时非目标显示后端） */
 
 #endif /* CSOS_ABI_H */

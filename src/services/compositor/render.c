@@ -6,6 +6,8 @@
 #include "tfont.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <fbinfo.h>
+#include <unistd.h>
 
 #define COMP_TITLE_H 28 /* 未缩放标题栏高，实际乘 g_scale */
 #define TASKBAR_H 28         /* 未缩放任务栏高，实际乘 g_scale */
@@ -113,6 +115,92 @@ void present_frame(void)
     n = (unsigned long)g_stride * g_height;
     for (i = 0; i < n; i++)
         g_front[i] = g_px[i];
+}
+
+/* 运行时分辨率变更跟进：重读 /dev/fb0，几何变化则重建合成管线。
+ * 返回 1=已重建（调用方照常走合成上屏），0=无变化，-1=失败（保持旧档）。 */
+int display_poll_reinit(void)
+{
+    long fd;
+    long n;
+    fb_info_t info;
+    uint32_t ocx;
+    uint32_t ocy;
+    uint32_t *px;
+    struct win *w;
+
+    fd = open("/dev/fb0", O_RDONLY);
+    if (fd < 0)
+        return 0; /* fb0 常在；偶发失败下轮重试 */
+    n = read(fd, &info, sizeof(info));
+    close((int)fd);
+    if (n != (long)sizeof(info) || info.width == 0 || info.height == 0)
+        return 0;
+    if (info.width == g_width && info.height == g_height &&
+        info.pitch / 4 == g_stride)
+        return 0;
+    ocx = g_cx;
+    ocy = g_cy;
+    if (g_doublebuf && g_back != NULL)
+    {
+        free(g_back);
+        g_back = NULL;
+        g_doublebuf = 0;
+    }
+    px = (uint32_t *)fbmap(); /* 幂等：按当前 vmm 描述重映射 */
+    if (px == NULL || px == (void *)-1)
+        return -1;
+    render_init(px, info.pitch / 4, info.width, info.height,
+                info.phys_w_mm);
+    g_cx = clamp_u32((int)ocx, g_max_x); /* render_init 居中，恢复原位 */
+    g_cy = clamp_u32((int)ocy, g_max_y);
+    cursor_invalidate(); /* 后缓冲已换，保存区作废 */
+    log_success("COMP", "display reinit %ux%u stride %u\n",
+                g_width, g_height, g_stride);
+    /* 先定框（纯结构），再整绘：顺序错了框和像素会对不上 */
+    for (w = win_first(); w != NULL; w = win_next(w))
+    {
+        uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
+                                            : g_height;
+
+        if (w->maximized)
+        {
+            w->frame.x = 0;
+            w->frame.y = 0;
+            w->frame.w = g_width;
+            w->frame.h = dh;
+        }
+        else
+        {
+            uint32_t nx = w->frame.x;
+            uint32_t ny = w->frame.y;
+
+            if (nx + w->frame.w > g_width)
+                nx = g_width > w->frame.w ? g_width - w->frame.w : 0;
+            if (ny + w->frame.h > dh)
+                ny = dh > w->frame.h ? dh - w->frame.h : 0;
+            w->frame.x = nx;
+            w->frame.y = ny;
+        }
+        /* scale 可能已变：客户区重算（标题栏/任务栏高度联动） */
+        win_sync_client(w);
+    }
+    repaint_all(); /* 桌面 + 全部窗框（最终位置）+ 任务栏 */
+    for (w = win_first(); w != NULL; w = win_next(w))
+    {
+        /* 缓冲跟随（OOM 则保留旧缓冲，合成按边界裁剪）+ 全窗标脏，
+         * 下轮合成拼上；GEOM 下发新 scale，客户端一次重画 */
+        win_sync_buffer(w);
+        w->dirty.x = 0;
+        w->dirty.y = 0;
+        w->dirty.w = w->win.w;
+        w->dirty.h = w->win.h;
+        w->dirty_valid = 1;
+        w->dirty_seq++;
+        send_win_geom(w);
+    }
+    g_layout_gen++;
+    return 1;
 }
 
 /* 任务栏高（像素） */

@@ -13,6 +13,7 @@
 #include <kernel/fs/vfs.h>
 #include <kernel/gfx/console.h>
 #include <kernel/gpu/bochs.h>
+#include <kernel/gpu/virtio_gpu.h>
 #include <kernel/user.h>
 #include <kernel/cpu.h>
 #include <kernel/string.h>
@@ -356,6 +357,25 @@ static void do_sys_parts(exception_frame_t *frame)
         u[i].mountpoint[CSOS_PART_MP_MAX - 1] = '\0';
     }
     frame->rax = (uint64_t)i;
+}
+
+/* modeset：运行时切换分辨率（设置页用）。bochs 先行，virtio 后续。
+ * 成功 0；失败按 -E* 回传（EINVAL=非法尺寸/超显存，ENODEV=非目标后端）。 */
+static void do_sys_modeset(exception_frame_t *frame)
+{
+    uint64_t w = frame->rdi;
+    uint64_t h = frame->rsi;
+    int rc;
+
+    if (w == 0 || h == 0 || w > 4096 || h > 4096)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    rc = bochs_set_mode((uint32_t)w, (uint32_t)h);
+    if (rc == -ENODEV)
+        rc = virtio_gpu_set_mode((uint32_t)w, (uint32_t)h);
+    frame->rax = (uint64_t)(int64_t)rc;
 }
 
 /* fbmap：映射显存到用户地址空间 */
@@ -745,7 +765,7 @@ typedef void (*sys_fn_t)(exception_frame_t *frame);
 /* execve 在表后定义，先声明 */
 static void do_sys_execve(exception_frame_t *frame);
 
-static const sys_fn_t g_sys_table[SYS_PARTS + 1] = {
+static const sys_fn_t g_sys_table[SYS_MODESET + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -768,6 +788,7 @@ static const sys_fn_t g_sys_table[SYS_PARTS + 1] = {
     [SYS_GETCWD] = do_sys_getcwd,
     [SYS_GETDENTS] = do_sys_getdents,
     [SYS_PARTS] = do_sys_parts,
+    [SYS_MODESET] = do_sys_modeset,
 };
 
 /* exec 参数包上限 4KB */
@@ -865,7 +886,7 @@ void handler_syscall(exception_frame_t *frame)
     uint64_t num = frame->rax;
     sys_fn_t fn;
 
-    if (num > SYS_PARTS || g_sys_table[num] == NULL)
+    if (num > SYS_MODESET || g_sys_table[num] == NULL)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);

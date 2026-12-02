@@ -147,6 +147,35 @@ static int map_framebuffer(boot_info_t *boot)
     return 0;
 }
 
+/* 运行时改分辨率：重定显存描述并补映射（只增不减，幂等）。
+ * base 须与开机同一 LFB；pitch 按 w*4。compositor 重读 /dev/fb0 即跟上。 */
+int vmm_framebuffer_resize(uint64_t base, uint32_t w, uint32_t h)
+{
+    uint64_t size;
+    uint64_t pa;
+    uint64_t end;
+
+    if (base == 0 || w == 0 || h == 0)
+        return -1;
+    size = (uint64_t)w * (uint64_t)h * 4ULL;
+    end = (base + size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    for (pa = base & ~(PAGE_SIZE - 1); pa < end; pa += PAGE_SIZE)
+    {
+        if (map_page(pa, pa, PTE_PRESENT | PTE_WRITABLE | PTE_WRITE_THROUGH) != 0)
+        {
+            log_failure("VMM", "remap framebuffer failed at 0x%llx\n", pa);
+            return -1;
+        }
+    }
+    g_fb_base = base;
+    g_fb_size = size;
+    g_fb_width = w;
+    g_fb_height = h;
+    g_fb_pitch = w * 4u;
+    log_success("VMM", "framebuffer resized 0x%llx (%ux%u)\n", base, w, h);
+    return 0;
+}
+
 void vmm_framebuffer_info(uint64_t *base_out, uint64_t *size_out,
                           uint32_t *width_out, uint32_t *height_out,
                           uint32_t *pitch_out, uint32_t *phys_w_mm_out,
