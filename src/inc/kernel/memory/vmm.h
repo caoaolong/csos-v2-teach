@@ -54,6 +54,9 @@ void vmm_framebuffer_info(uint64_t *base_out, uint64_t *size_out,
                           uint32_t *pitch_out, uint32_t *phys_w_mm_out,
                           uint32_t *phys_h_mm_out);
 
+/* 显存后端改写 boot_info 后重缓存重映射；幂等 */
+int vmm_framebuffer_update(boot_info_t *boot);
+
 uint64_t read_cr2();
 uint64_t read_cr3();
 

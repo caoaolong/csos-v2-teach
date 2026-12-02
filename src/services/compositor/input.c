@@ -12,6 +12,8 @@ static input_event_t g_mevs[32];
 static input_event_t g_kevs[32];
 /* 上次指针下的可交互按钮签名：变化时触发一次重绘，做出悬停反馈 */
 static long g_hot_sig;
+/* 桌面图标上次单击时刻（ms）：同图标 500ms 内再点即双击打开 */
+static uint64_t g_desk_last_ms;
 /* 拖拽/缩放节流计数：SYN 批到达即挪光标，但窗口落位每 3 批才做一次。
  * 落位目标是绝对坐标（光标-抓取偏移），跳过中间步不丢位移，
  * 松手/松键时强制落位一次，保证精确停在光标处。 */
@@ -105,6 +107,29 @@ int poll_mouse(int mfd)
                         log_success("COMP", "spawn armed @%u,%u\n",
                                     g_cx, g_cy);
                     }
+                    else if (desktop_icon_at(g_cx, g_cy))
+                    {
+                        /* 桌面图标：单击选中，同图标 500ms 内再点即双击打开 */
+                        if (g_desk_sel &&
+                            mevs[i].time_ms - g_desk_last_ms < DESK_DBL_MS)
+                        {
+                            g_desk_sel = 0;
+                            repaint_desktop_icon();
+                            log_success("COMP", "desktop open fm\n");
+                            if (!g_spawn_pending)
+                                spawn_fm();
+                            else
+                                log_failure("COMP", "spawn ignored\n");
+                        }
+                        else
+                        {
+                            g_desk_sel = 1;
+                            repaint_desktop_icon();
+                            log_success("COMP", "desktop select @%u,%u\n",
+                                        g_cx, g_cy);
+                        }
+                        g_desk_last_ms = mevs[i].time_ms;
+                    }
                     else
                     {
                         int pos = winbtn_at(g_cx, g_cy);
@@ -119,6 +144,12 @@ int poll_mouse(int mfd)
                                             tw->seq);
                                 win_focus_raise(tw);
                             }
+                        }
+                        else if (g_desk_sel)
+                        {
+                            /* 点桌面空白：取消图标选中 */
+                            g_desk_sel = 0;
+                            repaint_desktop_icon();
                         }
                     }
                 }

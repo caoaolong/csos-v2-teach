@@ -168,6 +168,13 @@ void vmm_framebuffer_info(uint64_t *base_out, uint64_t *size_out,
         *phys_h_mm_out = g_fb_phys_h_mm;
 }
 
+/* boot_info 的显存描述被后端改写后重缓存重映射（virtio-gpu 的
+ * pmode 跟随在 init_vmm 之后才定下最终后备缓冲）。幂等。 */
+int vmm_framebuffer_update(boot_info_t *boot)
+{
+    return map_framebuffer(boot);
+}
+
 int map_page_in(uint64_t *pml4, uint64_t vaddr, uint64_t paddr, uint64_t flags)
 {
     uint64_t *pdpt;

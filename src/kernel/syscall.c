@@ -6,7 +6,9 @@
 #include <kernel/timer.h>
 #include <abi.h>
 #include <dirent.h>
+#include <parts.h>
 #include <kernel/fd.h>
+#include <kernel/part/part.h>
 #include <kernel/sched.h>
 #include <kernel/fs/vfs.h>
 #include <kernel/gfx/console.h>
@@ -293,6 +295,67 @@ static void do_sys_getdents(exception_frame_t *frame)
     }
     vfs_closedir(d);
     frame->rax = n;
+}
+
+/* parts：一口气列出分区表（教学实现，无偏移续读）。
+ * 每项含扇区数 + 挂载信息（未挂载则 fstype/mountpoint 为空串）。 */
+static void do_sys_parts(exception_frame_t *frame)
+{
+    uint64_t ubuf = frame->rdi;
+    uint64_t cap = frame->rsi;
+    csos_part_t *u = (csos_part_t *)(uintptr_t)ubuf;
+    int total;
+    int i;
+
+    if (cap == 0 || cap > 64)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (!user_mem_ok(ubuf, cap * sizeof(csos_part_t)))
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    total = part_count();
+    for (i = 0; i < total && (uint64_t)i < cap; i++)
+    {
+        char name[CSOS_PART_NAME_MAX];
+        uint64_t sectors = 0;
+        char mp[CSOS_PART_MP_MAX];
+        char fs[CSOS_PART_FS_MAX];
+        uint32_t k;
+
+        if (part_name(i, name, sizeof(name)) != VFS_OK)
+            break;
+        part_sectors(i, &sectors);
+        mp[0] = '\0';
+        fs[0] = '\0';
+        vfs_mount_lookup(name, mp, sizeof(mp), fs, sizeof(fs));
+        for (k = 0; k < CSOS_PART_NAME_MAX; k++)
+        {
+            u[i].name[k] = name[k];
+            if (name[k] == '\0')
+                break;
+        }
+        u[i].name[CSOS_PART_NAME_MAX - 1] = '\0';
+        u[i].sectors = sectors;
+        for (k = 0; k < CSOS_PART_FS_MAX; k++)
+        {
+            u[i].fstype[k] = fs[k];
+            if (fs[k] == '\0')
+                break;
+        }
+        u[i].fstype[CSOS_PART_FS_MAX - 1] = '\0';
+        for (k = 0; k < CSOS_PART_MP_MAX; k++)
+        {
+            u[i].mountpoint[k] = mp[k];
+            if (mp[k] == '\0')
+                break;
+        }
+        u[i].mountpoint[CSOS_PART_MP_MAX - 1] = '\0';
+    }
+    frame->rax = (uint64_t)i;
 }
 
 /* fbmap：映射显存到用户地址空间 */
@@ -682,7 +745,7 @@ typedef void (*sys_fn_t)(exception_frame_t *frame);
 /* execve 在表后定义，先声明 */
 static void do_sys_execve(exception_frame_t *frame);
 
-static const sys_fn_t g_sys_table[SYS_GETDENTS + 1] = {
+static const sys_fn_t g_sys_table[SYS_PARTS + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -704,6 +767,7 @@ static const sys_fn_t g_sys_table[SYS_GETDENTS + 1] = {
     [SYS_CHDIR] = do_sys_chdir,
     [SYS_GETCWD] = do_sys_getcwd,
     [SYS_GETDENTS] = do_sys_getdents,
+    [SYS_PARTS] = do_sys_parts,
 };
 
 /* exec 参数包上限 4KB */
@@ -801,7 +865,7 @@ void handler_syscall(exception_frame_t *frame)
     uint64_t num = frame->rax;
     sys_fn_t fn;
 
-    if (num > SYS_GETDENTS || g_sys_table[num] == NULL)
+    if (num > SYS_PARTS || g_sys_table[num] == NULL)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);

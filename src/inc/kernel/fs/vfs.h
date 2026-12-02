@@ -126,4 +126,8 @@ int vfs_closedir(vfs_dir_t *d);
 int vfs_chdir(const char *path);
 int vfs_getcwd(char *buf, uint32_t size);
 
+/* 按设备名查挂载点：命中回 0 并填 mountpoint/fstype；未挂载回错误码 */
+int vfs_mount_lookup(const char *dev, char *mp_out, uint32_t mp_size,
+                     char *fs_out, uint32_t fs_size);
+
 #endif /* CSOS_FS_VFS_H */

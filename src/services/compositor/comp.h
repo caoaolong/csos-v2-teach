@@ -77,6 +77,13 @@ extern struct win *g_resizewin; /* 正在缩放的窗口（单指针），NULL=�
 extern int g_resize_mode;       /* 缩放模式（FRAME_HIT_* 边框/角码） */
 extern struct win *g_curw; /* 当前服务窗口（exec_* 用它定位客户区） */
 
+/* 桌面图标（render.c）：单击选中 / 双击打开的落点与重画 */
+extern int g_desk_sel;
+#define DESK_DBL_MS 500 /* 双击间隔上限（ms） */
+void desktop_icon_rect(comp_rect_t *r);
+int desktop_icon_at(uint32_t x, uint32_t y);
+void repaint_desktop_icon(void);
+
 struct win *win_new(void); /* 堆分配并挂入 z 序/创建链表；失败返回 NULL */
 struct win *win_first(void); /* 创建顺序遍历起点（ipc 轮询用） */
 struct win *win_next(struct win *w);
@@ -169,6 +176,8 @@ int send_win_geom(struct win *w);
 int send_win_geom_move(struct win *w); /* 移动落位：几何+焦点，不带 EXPOSE */
 void composite_ack(void); /* 已上屏脏区发 FRAME_DONE（丢弃容忍） */
 void spawn_term(void);
+void spawn_fm(void);
+void spawn_prog(const char *path, const char *name);
 void do_close(struct win *w);
 int ipc_handshake(void);
 int ipc_poll_rendezvous(void);

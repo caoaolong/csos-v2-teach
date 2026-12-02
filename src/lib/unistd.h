@@ -57,4 +57,7 @@ long getcwd(char *buf, unsigned long size);
 /* 列目录：buf 为调用方提供的 csos_dirent_t[cap]，返回条数，失败 -1 并填 errno */
 long getdents(const char *path, void *buf, unsigned long cap);
 
+/* 列分区：buf 为调用方提供的 csos_part_t[cap]，返回分区数，失败 -1 并填 errno */
+long listparts(void *buf, unsigned long cap);
+
 #endif /* CSOS_LIBC_UNISTD_H */

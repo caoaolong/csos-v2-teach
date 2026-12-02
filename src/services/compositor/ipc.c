@@ -344,11 +344,23 @@ void drain_evt_pipe_slot(unsigned id)
 /* 点任务栏启动钮：双 fork 拉起 term；孙进程由 init 接管并回收 */
 void spawn_term(void)
 {
+    spawn_prog("/bin/term", "term");
+}
+
+/* 双击桌面“此电脑”图标：拉起文件管理器 */
+void spawn_fm(void)
+{
+    spawn_prog("/bin/fm", "fm");
+}
+
+/* 双 fork 拉起任意用户程序：中间进程退出断开父子关系，孙进程由 init 接管 */
+void spawn_prog(const char *path, const char *name)
+{
     long pid = fork();
 
     if (pid < 0)
     {
-        log_failure("COMP", "fork term failed\n");
+        log_failure("COMP", "fork %s failed\n", name);
         return;
     }
     if (pid == 0)
@@ -357,7 +369,7 @@ void spawn_term(void)
         int fd;
 
         /* 先关掉从 compositor 继承的全部 fd（只留标准输入输出）：
-         * 否则每个 term 都攥着所有历史窗口的私有管道，
+         * 否则每个子程序都攥着所有历史窗口的私有管道，
          * 不仅耗尽 FD_MAX，还让对端永远收不到 EOF。
          * 上限须覆盖内核 FD_MAX（256），不能只扫到 64。 */
         for (fd = 3; fd < 256; fd++)
@@ -367,10 +379,10 @@ void spawn_term(void)
             exit(1);
         if (pid2 == 0)
         {
-            char *const argv[] = {"term", NULL};
+            char *const argv[] = {(char *)name, NULL};
 
-            execve("/bin/term", argv, NULL);
-            log_failure("COMP", "execve term failed\n");
+            execve(path, argv, NULL);
+            log_failure("COMP", "execve %s failed\n", path);
             exit(1);
         }
         exit(0); /* 中间进程退出，断开与 compositor 的父子关系 */
@@ -384,7 +396,7 @@ void spawn_term(void)
     }
     g_spawn_pending = 1;
     g_spawn_ttl = 400; /* 约 2s 内等 CREATE，超时则允许再点 */
-    log_success("COMP", "spawn term requested\n");
+    log_success("COMP", "spawn %s requested\n", name);
 }
 
 /* 用户点关闭钮：下发 CLOSE（尽力），撕掉窗口并重排，其余窗重画 */

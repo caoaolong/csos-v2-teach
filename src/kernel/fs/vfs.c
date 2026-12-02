@@ -270,6 +270,30 @@ int vfs_mount(const char *fs_name, const char *mountpoint, const char *dev)
     return VFS_OK;
 }
 
+int vfs_mount_lookup(const char *dev, char *mp_out, uint32_t mp_size,
+                     char *fs_out, uint32_t fs_size)
+{
+    uint64_t flags;
+    int i;
+
+    if (!g_vfs_ready || !dev || !mp_out || mp_size == 0 || !fs_out || fs_size == 0)
+        return VFS_ERR_INVAL;
+    flags = spin_lock_irqsave(&g_vfs_lock);
+    for (i = 0; i < VFS_MAX_MOUNTS; i++)
+    {
+        if (g_mounts[i].used && kernel_strcmp(g_mounts[i].dev, dev) == 0 &&
+            g_mounts[i].drv != NULL)
+        {
+            kernel_strncpy(mp_out, g_mounts[i].mountpoint, mp_size);
+            kernel_strncpy(fs_out, g_mounts[i].drv->name, fs_size);
+            spin_unlock_irqrestore(&g_vfs_lock, flags);
+            return VFS_OK;
+        }
+    }
+    spin_unlock_irqrestore(&g_vfs_lock, flags);
+    return VFS_ERR_NOENT;
+}
+
 int vfs_unmount(const char *mountpoint)
 {
     char norm[VFS_PATH_MAX];

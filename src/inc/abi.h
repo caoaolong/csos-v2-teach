@@ -33,6 +33,7 @@
 #define SYS_CHDIR 19    /* rdi=path -> 0/-errno */
 #define SYS_GETCWD 20   /* rdi=buf, rsi=size -> 0/-errno */
 #define SYS_GETDENTS 21 /* rdi=path, rsi=buf(out, csos_dirent_t[n]), rdx=cap(个数) -> 条数/-errno */
+#define SYS_PARTS 22    /* rdi=buf(out, csos_part_t[n]), rsi=cap(个数) -> 分区数/-errno */
 
 /* fbctl 操作码 */
 #define FB_RELEASE 0 /* 屏幕交还 console（按文字模型重画） */

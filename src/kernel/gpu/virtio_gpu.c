@@ -204,6 +204,8 @@ static uint64_t g_resp_pa;
 static uint32_t g_width;
 static uint32_t g_height;
 static uint64_t g_fb_pa; /* 线性后备缓冲（也是 boot_info 的 framebuffer_base） */
+static uint64_t g_fb_pages;
+static struct boot_info *g_boot; /* reserve 记下，start 里可按宿主 pmode 修正 */
 static int g_reserved;
 static int g_ready;
 static int g_dead;  /* 命令超时过：不再提交，避免每帧刷错误日志 */
@@ -514,7 +516,7 @@ static vg_ctrl_hdr_t *vg_cmd_hdr(uint32_t type)
     return h;
 }
 
-static int vg_get_display_info(void)
+static int vg_get_display_info(uint32_t *pmode_w, uint32_t *pmode_h)
 {
     vg_display_info_t *info;
     int i;
@@ -525,10 +527,18 @@ static int vg_get_display_info(void)
     info = (vg_display_info_t *)(uintptr_t)g_resp_pa;
     for (i = 0; i < VIRTIO_GPU_MAX_SCANOUTS; i++)
     {
-        if (info->pmodes[i].enabled)
-            log_success("VIRTIO", "scanout %d: %ux%u+%u+%u\n", i,
-                        info->pmodes[i].width, info->pmodes[i].height,
-                        info->pmodes[i].x, info->pmodes[i].y);
+        if (!info->pmodes[i].enabled)
+            continue;
+        log_success("VIRTIO", "scanout %d: %ux%u+%u+%u\n", i,
+                    info->pmodes[i].width, info->pmodes[i].height,
+                    info->pmodes[i].x, info->pmodes[i].y);
+        /* 首个可用 scanout 即宿主窗口尺寸，带回给调用方 */
+        if (pmode_w != NULL && pmode_h != NULL &&
+            *pmode_w == 0 && info->pmodes[i].width != 0)
+        {
+            *pmode_w = info->pmodes[i].width;
+            *pmode_h = info->pmodes[i].height;
+        }
     }
     return 0;
 }
@@ -606,7 +616,9 @@ static void vg_flush_res(uint32_t id, uint32_t x, uint32_t y, uint32_t w,
 
 /* ===================== 对外接口 ===================== */
 
-/* 候选分辨率：配置优先，其后按面积降档（分配失败时逐档退） */
+/* 候选分辨率：配置优先，其后按面积降档（分配失败时逐档退）。
+ * csos.cfg 未写 resolution=（auto）时，start 阶段会再用宿主 pmode
+ * （QEMU 当前窗口尺寸）修正本函数选的档，见 vg_follow_host_pmode。 */
 static const uint16_t g_fallback_modes[][2] = {
     {1280, 720},
     {1024, 768},
@@ -668,9 +680,11 @@ int virtio_gpu_reserve(struct boot_info *boot)
             continue;
         kernel_memset((void *)(uintptr_t)pa, 0, (uint32_t)bytes);
         g_fb_pa = pa;
+        g_fb_pages = pages;
         g_width = w;
         g_height = h;
         g_reserved = 1;
+        g_boot = boot;
         boot->framebuffer_base = pa;
         boot->framebuffer_width = w;
         boot->framebuffer_height = h;
@@ -683,6 +697,56 @@ int virtio_gpu_reserve(struct boot_info *boot)
 
     log_failure("VIRTIO", "no room for scanout backing\n");
     return -1;
+}
+
+/* auto 分辨率（csos.cfg 未写 resolution=）时跟随宿主窗口：
+ * GET_DISPLAY_INFO 的 pmode 就是 QEMU 当前窗口尺寸。后备缓冲与
+ * scanout 按它重定尺寸，窗口与画面 1:1，避免固定 1280x720 被缩放。
+ * 显式 resolution= 尊重配置不跟随；重分配失败保持原档。 */
+static void vg_follow_host_pmode(void)
+{
+    uint32_t pw = 0;
+    uint32_t ph = 0;
+    uint64_t bytes;
+    uint64_t pages;
+    uint64_t pa;
+
+    if (g_boot_config.disp_w != 0 && g_boot_config.disp_h != 0)
+        return; /* 显式配置优先 */
+    if (vg_get_display_info(&pw, &ph) != 0 || pw == 0)
+        return;
+    if (pw == g_width && ph == g_height)
+        return;
+    if (pw < 640 || ph < 480 || pw > 4096 || ph > 4096)
+        return; /* 异常 pmode：保持现有档 */
+
+    bytes = (uint64_t)pw * ph * 4ULL;
+    pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    pa = alloc_pages(pages);
+    if (pa == 0 || pa == PMM_INVALID_ADDR)
+    {
+        log_failure("VIRTIO", "pmode %ux%u alloc failed, keep %ux%u\n",
+                    pw, ph, g_width, g_height);
+        return;
+    }
+    kernel_memset((void *)(uintptr_t)pa, 0, (uint32_t)bytes);
+    free_pages(g_fb_pa, g_fb_pages);
+    g_fb_pa = pa;
+    g_fb_pages = pages;
+    g_width = pw;
+    g_height = ph;
+    if (g_boot != NULL)
+    {
+        g_boot->framebuffer_base = pa;
+        g_boot->framebuffer_width = pw;
+        g_boot->framebuffer_height = ph;
+        g_boot->framebuffer_pixels_per_scanline = pw;
+        /* init_vmm 已按旧档缓存显存描述：重缓存重映射，
+         * 否则 fb0/fbmap 仍指向已释放的旧缓冲 */
+        vmm_framebuffer_update(g_boot);
+    }
+    log_success("VIRTIO", "follow host pmode %ux%u backing=0x%llx\n", pw, ph,
+                (unsigned long long)pa);
 }
 
 void virtio_gpu_start(void)
@@ -743,7 +807,8 @@ void virtio_gpu_start(void)
     /* 从这里起可以提交命令 */
     g_ready = 1;
 
-    (void)vg_get_display_info();
+    /* auto 分辨率时先看宿主窗口（pmode），再按最终尺寸建资源挂 scanout */
+    vg_follow_host_pmode();
     if (vg_create_2d(g_resource_id, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM, g_width,
                      g_height) != 0)
     {

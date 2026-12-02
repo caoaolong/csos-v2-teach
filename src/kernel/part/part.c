@@ -597,3 +597,21 @@ int part_name(int idx, char *buf, uint32_t size)
     }
     return VFS_ERR_NOENT;
 }
+
+int part_sectors(int idx, uint64_t *out)
+{
+    int d;
+
+    if (!g_ready || !out || idx < 0)
+        return VFS_ERR_INVAL;
+    for (d = 0; d < PART_MAX_DRIVES; d++)
+    {
+        if (idx < g_disks[d].count)
+        {
+            *out = g_disks[d].parts[idx].sectors;
+            return VFS_OK;
+        }
+        idx -= g_disks[d].count;
+    }
+    return VFS_ERR_NOENT;
+}

@@ -215,6 +215,19 @@ long getdents(const char *path, void *buf, unsigned long cap)
     return r;
 }
 
+/* 列分区：buf 为调用方提供的 csos_part_t[cap]，返回分区数，失败 -1 并填 errno */
+long listparts(void *buf, unsigned long cap)
+{
+    long r = syscall2(SYS_PARTS, (long)buf, (long)cap);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
+}
+
 /* 整块显存映射进本任务：返回像素起点虚地址，失败返回 (void *)-1 */
 void *fbmap(void)
 {

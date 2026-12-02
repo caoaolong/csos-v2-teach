@@ -732,6 +732,85 @@ void repaint_taskbar(void)
     cursor_paint(g_cx, g_cy, 0);
 }
 
+/* ---- 桌面图标（此电脑） ----
+ * 画在桌面背景层，随 paint_desktop_rect 按需重画（窗口移开露出的部分
+ * 自动补图标，无需单独脏区）。标签只能用 ASCII（点阵字体无 CJK），
+ * 暂用 "MyPC"，等矢量中文字库再换“此电脑”。 */
+#define DESK_ICON_X 16
+#define DESK_ICON_Y 16
+#define DESK_ICON_W 64 /* 未缩放基准，实际 ×g_scale */
+#define DESK_ICON_H 72
+
+int g_desk_sel; /* 此电脑图标选中态（单击选中，双击打开） */
+
+void desktop_icon_rect(comp_rect_t *r)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+
+    r->x = DESK_ICON_X;
+    r->y = DESK_ICON_Y;
+    r->w = DESK_ICON_W * s;
+    r->h = DESK_ICON_H * s;
+}
+
+int desktop_icon_at(uint32_t x, uint32_t y)
+{
+    comp_rect_t r;
+
+    desktop_icon_rect(&r);
+    if (r.w == 0 || r.h == 0)
+        return 0;
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+/* 显示器小图标 + 标签；无裁剪参数，调用方已判与重画区相交。
+ * 注意：comp_fill/comp_glyph 按当前客户端窗口裁剪（g_curw），
+ * 桌面绘制必须用 comp_fill_clip/comp_glyph_clip + 全屏裁剪。 */
+static void paint_mypc_icon(void)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t ix = DESK_ICON_X;
+    uint32_t iy = DESK_ICON_Y;
+    uint32_t lx;
+    const char *label = "MyPC";
+    int i;
+    comp_rect_t scr;
+
+    scr.x = 0;
+    scr.y = 0;
+    scr.w = g_width;
+    scr.h = g_height;
+    /* 选中：先铺整格高亮底，图标画在上层 */
+    if (g_desk_sel)
+        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, &scr);
+    /* 显示器外框 + 屏幕 */
+    comp_fill_clip(ix + 8 * s, iy + 4 * s, 44 * s, 30 * s, 0x00909090u, &scr);
+    comp_fill_clip(ix + 10 * s, iy + 6 * s, 40 * s, 26 * s, 0x001E3A5Fu,
+                   &scr);
+    /* 底座 */
+    comp_fill_clip(ix + 24 * s, iy + 34 * s, 12 * s, 5 * s, 0x00909090u,
+                   &scr);
+    comp_fill_clip(ix + 16 * s, iy + 39 * s, 28 * s, 3 * s, 0x00909090u,
+                   &scr);
+    /* 标签居中 */
+    lx = ix + (64 * s - 4 * 8 * s) / 2;
+    for (i = 0; i < 4; i++)
+        comp_glyph_clip(lx + (uint32_t)i * 8 * s, iy + 46 * s, label[i],
+                        g_desk_sel ? COMP_FG_RGB : 0x00FFFFFFu,
+                        g_desk_sel ? 0x000078D7u : COMP_BG_RGB, &scr);
+}
+
+/* 只重画图标区：选中态切换用，不碰桌面其余部分 */
+void repaint_desktop_icon(void)
+{
+    comp_rect_t r;
+
+    desktop_icon_rect(&r);
+    cursor_paint(g_cx, g_cy, 1);
+    paint_desktop_rect(r.x, r.y, r.w, r.h);
+    cursor_paint(g_cx, g_cy, 0);
+}
+
 /* 重画桌面区（壁纸条纹 + 任务栏底）：不碰光标，调用方先藏光标 */
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
@@ -751,6 +830,15 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     comp_fill_clip(x, y, w, h, COMP_BG_RGB, &scr);
     for (j = (y + 7) / 8 * 8; j < y + h && j < g_height; j += 8)
         comp_fill_clip(x, j, w, 1, DESK_STRIPE, &scr);
+    /* 桌面图标：与重画区相交才画（任务栏条重画不会误触） */
+    {
+        comp_rect_t ir;
+
+        desktop_icon_rect(&ir);
+        if (x < ir.x + ir.w && ir.x < x + w && y < ir.y + ir.h &&
+            ir.y < y + h)
+            paint_mypc_icon();
+    }
     /* 任务栏（屏底）；矮屏跳过 */
     bh = taskbar_h();
     if (g_height <= bh || y >= g_height)

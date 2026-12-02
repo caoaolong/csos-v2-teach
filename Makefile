@@ -18,6 +18,7 @@ include $(SRC_DIR)/lib/Makefile
 include $(SRC_DIR)/init/Makefile
 include $(SRC_DIR)/services/compositor/Makefile
 include $(SRC_DIR)/clients/term/Makefile
+include $(SRC_DIR)/clients/fm/Makefile
 include $(SRC_DIR)/cmd/Makefile
 
 CSFS       = csfs
@@ -26,6 +27,7 @@ INIT_PART  = 1
 INIT_DST   = /sbin/init
 COMP_DST   = /sbin/compositor
 TERM_DST   = /bin/term
+FM_DST     = /bin/fm
 LS_DST     = /bin/ls
 CAT_DST    = /bin/cat
 
@@ -40,12 +42,13 @@ KERNEL_OBJS   = $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_S)) \
                 $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_C))
 KERNEL_DEPS   = $(KERNEL_OBJS:.o=.d)
 
-all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(LS_ELF) $(CAT_ELF)
+all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(LS_ELF) $(CAT_ELF)
 
 -include $(KERNEL_DEPS)
 -include $(INIT_DEPS)
 -include $(COMP_DEPS)
 -include $(TERM_DEPS)
+-include $(FM_DEPS)
 -include $(LIB_DEPS)
 -include $(CMD_DEPS)
 
@@ -68,7 +71,7 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(LS_ELF) $(CAT_ELF) install-init install-compositor install-term install-ls install-cat
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(LS_ELF) $(CAT_ELF) install-init install-compositor install-term install-fm install-ls install-cat
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -76,6 +79,7 @@ master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(LS_ELF) $(CAT_ELF) insta
 	cp -f $(INIT_ELF) qemu/hda-contents/init.elf
 	cp -f $(COMP_ELF) qemu/hda-contents/compositor.elf
 	cp -f $(TERM_ELF) qemu/hda-contents/term.elf
+	cp -f $(FM_ELF) qemu/hda-contents/fm.elf
 	cp -f $(LS_ELF) qemu/hda-contents/ls.elf
 	cp -f $(CAT_ELF) qemu/hda-contents/cat.elf
 
@@ -90,6 +94,10 @@ install-compositor: $(COMP_ELF)
 # 将 term.elf 写入根盘，供 init 拉起 /bin/term
 install-term: $(TERM_ELF)
 	$(CSFS) $(INIT_IMG) cp $(TERM_ELF) $(TERM_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+# 将 fm.elf 写入根盘，供桌面图标双击拉起 /bin/fm
+install-fm: $(FM_ELF)
+	$(CSFS) $(INIT_IMG) cp $(FM_ELF) $(FM_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
 # 将 ls.elf 写入根盘，供 shell 外跑 /bin/ls
 install-ls: $(LS_ELF)
@@ -110,11 +118,17 @@ vbox: master
 # 启动qemu模拟环境
 # GPU=bochs（默认）：-vga std，VBE 直写显存
 # GPU=virtio：-vga none + virtio-gpu-pci（modern-only，内核自建后备缓冲）
+# FULLSCREEN=1：窗口全屏启动。配合 GPU=virtio + csos.cfg 不写
+# resolution=（auto 跟随宿主窗口），开机即得显示器原生分辨率 1:1
 GPU ?= bochs
+FULLSCREEN ?= 0
 ifeq ($(GPU),virtio)
 VGA_ARGS = -vga none -device virtio-gpu-pci
 else
 VGA_ARGS = -vga std
+endif
+ifeq ($(FULLSCREEN),1)
+VGA_ARGS += -full-screen
 endif
 
 qemu: master
