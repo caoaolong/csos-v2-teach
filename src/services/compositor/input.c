@@ -107,6 +107,13 @@ int poll_mouse(int mfd)
                         log_success("COMP", "spawn armed @%u,%u\n",
                                     g_cx, g_cy);
                     }
+                    else if (in_settings_btn(g_cx, g_cy))
+                    {
+                        g_settings_armed = 1;
+                        repaint_taskbar(); /* 立刻画出按下态 */
+                        log_success("COMP", "settings armed @%u,%u\n",
+                                    g_cx, g_cy);
+                    }
                     else if (desktop_icon_at(g_cx, g_cy))
                     {
                         /* 桌面图标：单击选中，同图标 500ms 内再点即双击打开 */
@@ -196,6 +203,15 @@ int poll_mouse(int mfd)
                         else
                             log_failure("COMP", "spawn ignored\n");
                     }
+                    else if (g_settings_armed)
+                    {
+                        g_settings_armed = 0;
+                        repaint_taskbar(); /* 取消按下态 */
+                        if (in_settings_btn(g_cx, g_cy) && !g_spawn_pending)
+                            spawn_settings();
+                        else
+                            log_failure("COMP", "settings ignored\n");
+                    }
                     else if (g_dragwin != NULL)
                     {
                         /* 松手即最终落位（节流可能欠了两步），再清状态 */
@@ -255,6 +271,11 @@ int poll_mouse(int mfd)
             if (g_spawn_armed && !in_taskbtn(g_cx, g_cy))
             {
                 g_spawn_armed = 0; /* 移出启动钮，取消待拉起 */
+                repaint_taskbar();
+            }
+            if (g_settings_armed && !in_settings_btn(g_cx, g_cy))
+            {
+                g_settings_armed = 0; /* 移出设置钮，取消待拉起 */
                 repaint_taskbar();
             }
             if (g_dragwin != NULL || g_resizewin != NULL)

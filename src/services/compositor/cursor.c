@@ -191,6 +191,8 @@ static int cursor_pick(void)
     }
     if (in_taskbtn(g_cx, g_cy))
         return CURSOR_SHAPE_HAND;
+    if (in_settings_btn(g_cx, g_cy))
+        return CURSOR_SHAPE_HAND;
     if (winbtn_at(g_cx, g_cy) >= 0)
         return CURSOR_SHAPE_HAND;
     return CURSOR_SHAPE_ARROW;

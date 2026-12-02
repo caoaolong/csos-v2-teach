@@ -659,6 +659,63 @@ int in_taskbtn(uint32_t x, uint32_t y)
     return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
+/* 任务栏最右侧设置钮（方形，边长同启动钮高） */
+void settings_btn_rect(comp_rect_t *r)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t bh = taskbar_h();
+    uint32_t bw;
+    uint32_t bh2;
+
+    r->x = 0;
+    r->y = 0;
+    r->w = 0;
+    r->h = 0;
+    if (g_height <= bh)
+        return;
+    bw = (uint32_t)(4 * COMP_FONT_W + 12) * s;
+    bh2 = bh > 8 * s ? bh - 8 * s : bh;
+    (void)bw;
+    r->w = bh2;
+    r->h = bh2;
+    r->x = g_width - 4 * s - r->w;
+    r->y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
+}
+
+int in_settings_btn(uint32_t x, uint32_t y)
+{
+    comp_rect_t b;
+
+    settings_btn_rect(&b);
+    if (b.w == 0)
+        return 0;
+    return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+}
+
+/* 小齿轮图标（FILL 矩形拼：外环 + 四齿 + 轴心），透明底 */
+static void paint_gear(uint32_t x, uint32_t y, uint32_t fg)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    comp_rect_t scr;
+
+    scr.x = 0;
+    scr.y = 0;
+    scr.w = g_width;
+    scr.h = g_height;
+    /* 外环 12x12，线宽 2 */
+    comp_fill_clip(x, y + 2 * s, 12 * s, 2 * s, fg, &scr);
+    comp_fill_clip(x, y + 8 * s, 12 * s, 2 * s, fg, &scr);
+    comp_fill_clip(x, y + 2 * s, 2 * s, 8 * s, fg, &scr);
+    comp_fill_clip(x + 10 * s, y + 2 * s, 2 * s, 8 * s, fg, &scr);
+    /* 四齿 */
+    comp_fill_clip(x + 5 * s, y, 2 * s, 2 * s, fg, &scr);
+    comp_fill_clip(x + 5 * s, y + 10 * s, 2 * s, 2 * s, fg, &scr);
+    comp_fill_clip(x, y + 5 * s, 2 * s, 2 * s, fg, &scr);
+    comp_fill_clip(x + 10 * s, y + 5 * s, 2 * s, 2 * s, fg, &scr);
+    /* 轴心 */
+    comp_fill_clip(x + 5 * s, y + 5 * s, 2 * s, 2 * s, fg, &scr);
+}
+
 /* 第 n 个窗口标签区：跟在启动钮后面；窗口多了自动收窄，均分剩余宽度 */
 void winbtn_rect(int n, comp_rect_t *r)
 {
@@ -771,6 +828,39 @@ void paint_taskbar(void)
         }
         btn_set_state(&b, btn_hit(&b, g_cx, g_cy), 0, 0);
         btn_paint(&b);
+    }
+    /* 最右侧设置钮：按下态跟随 g_settings_armed */
+    {
+        uint32_t s = g_scale < 1 ? 1 : g_scale;
+        uint32_t face = TASKBTN_FACE;
+        comp_rect_t scr;
+        uint32_t gx;
+        uint32_t gy;
+
+        settings_btn_rect(&r);
+        if (r.w != 0)
+        {
+            int hover = g_cx >= r.x && g_cx < r.x + r.w &&
+                        g_cy >= r.y && g_cy < r.y + r.h;
+
+            if (g_settings_armed)
+                face = 0x00282830u;
+            else if (hover)
+                face = 0x00484850u;
+            scr.x = 0;
+            scr.y = 0;
+            scr.w = g_width;
+            scr.h = g_height;
+            comp_fill_clip(r.x, r.y, r.w, r.h, face, &scr);
+            gx = r.x + (r.w > 12 * s ? (r.w - 12 * s) / 2 : 0);
+            gy = r.y + (r.h > 12 * s ? (r.h - 12 * s) / 2 : 0);
+            if (g_settings_armed)
+            {
+                gx += s;
+                gy += s;
+            }
+            paint_gear(gx, gy, COMP_FG_RGB);
+        }
     }
 }
 

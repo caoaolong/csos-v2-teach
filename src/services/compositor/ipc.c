@@ -353,6 +353,12 @@ void spawn_fm(void)
     spawn_prog("/bin/fm", "fm");
 }
 
+/* 点任务栏最右侧设置钮：拉起设置窗口 */
+void spawn_settings(void)
+{
+    spawn_prog("/bin/settings", "settings");
+}
+
 /* 双 fork 拉起任意用户程序：中间进程退出断开父子关系，孙进程由 init 接管 */
 void spawn_prog(const char *path, const char *name)
 {

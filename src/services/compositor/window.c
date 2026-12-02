@@ -22,6 +22,7 @@ int g_btnid = -1;             /* 已 arm 的按钮 id（CAP_*） */
 struct win *g_resizewin = NULL; /* 正在缩放的窗口（单指针） */
 int g_resize_mode = -1;         /* 缩放模式（FRAME_HIT_* 边框/角码） */
 int g_spawn_armed;   /* 在任务栏启动钮上按下，松开即拉起 */
+int g_settings_armed; /* 在任务栏设置钮上按下，松开即拉起 */
 int g_spawn_pending; /* 已 fork 等对端 CREATE；防连点起两个 */
 int g_spawn_ttl;     /* pending 超时计数 */
 int g_drag_ox;       /* 抓取点相对窗左上角偏移 */

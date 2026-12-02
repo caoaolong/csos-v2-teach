@@ -84,6 +84,11 @@ void desktop_icon_rect(comp_rect_t *r);
 int desktop_icon_at(uint32_t x, uint32_t y);
 void repaint_desktop_icon(void);
 
+/* 任务栏最右侧设置钮 */
+extern int g_settings_armed; /* 在设置钮上按下，松开即拉起 */
+void settings_btn_rect(comp_rect_t *r);
+int in_settings_btn(uint32_t x, uint32_t y);
+
 struct win *win_new(void); /* 堆分配并挂入 z 序/创建链表；失败返回 NULL */
 struct win *win_first(void); /* 创建顺序遍历起点（ipc 轮询用） */
 struct win *win_next(struct win *w);
@@ -177,6 +182,7 @@ int send_win_geom_move(struct win *w); /* 移动落位：几何+焦点，不带 
 void composite_ack(void); /* 已上屏脏区发 FRAME_DONE（丢弃容忍） */
 void spawn_term(void);
 void spawn_fm(void);
+void spawn_settings(void);
 void spawn_prog(const char *path, const char *name);
 void do_close(struct win *w);
 int ipc_handshake(void);

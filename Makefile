@@ -17,6 +17,7 @@ include $(SRC_DIR)/init/Makefile
 include $(SRC_DIR)/services/compositor/Makefile
 include $(SRC_DIR)/clients/term/Makefile
 include $(SRC_DIR)/clients/fm/Makefile
+include $(SRC_DIR)/clients/settings/Makefile
 include $(SRC_DIR)/cmd/Makefile
 
 CSFS       = csfs
@@ -26,6 +27,7 @@ INIT_DST   = /sbin/init
 COMP_DST   = /sbin/compositor
 TERM_DST   = /bin/term
 FM_DST     = /bin/fm
+SETTINGS_DST = /bin/settings
 FONT_SRC   = qemu/hda-contents/fonts/mono.ttf
 FONT_DST   = /fonts/mono.ttf
 LS_DST     = /bin/ls
@@ -42,13 +44,14 @@ KERNEL_OBJS   = $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_S)) \
                 $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_C))
 KERNEL_DEPS   = $(KERNEL_OBJS:.o=.d)
 
-all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(LS_ELF) $(CAT_ELF)
+all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF)
 
 -include $(KERNEL_DEPS)
 -include $(INIT_DEPS)
 -include $(COMP_DEPS)
 -include $(TERM_DEPS)
 -include $(FM_DEPS)
+-include $(SETTINGS_DEPS)
 -include $(LIB_DEPS)
 -include $(CMD_DEPS)
 
@@ -69,7 +72,7 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(LS_ELF) $(CAT_ELF) install-init install-compositor install-term install-fm install-font install-ls install-cat
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) install-init install-compositor install-term install-fm install-settings install-font install-ls install-cat
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -78,6 +81,7 @@ master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(LS_ELF) $(CAT_
 	cp -f $(COMP_ELF) qemu/hda-contents/compositor.elf
 	cp -f $(TERM_ELF) qemu/hda-contents/term.elf
 	cp -f $(FM_ELF) qemu/hda-contents/fm.elf
+	cp -f $(SETTINGS_ELF) qemu/hda-contents/settings.elf
 	cp -f $(LS_ELF) qemu/hda-contents/ls.elf
 	cp -f $(CAT_ELF) qemu/hda-contents/cat.elf
 
@@ -92,6 +96,10 @@ install-term: $(TERM_ELF)
 
 install-fm: $(FM_ELF)
 	$(CSFS) $(INIT_IMG) cp $(FM_ELF) $(FM_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+# 将 settings.elf 写入根盘，供任务栏设置钮拉起 /bin/settings
+install-settings: $(SETTINGS_ELF)
+	$(CSFS) $(INIT_IMG) cp $(SETTINGS_ELF) $(SETTINGS_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
 install-font:
 ifneq ($(wildcard $(FONT_SRC)),)
