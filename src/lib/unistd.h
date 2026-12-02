@@ -3,7 +3,6 @@
 
 #include <abi.h>
 
-/* 用户态系统调用封装（POSIX 风格标准头） */
 
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);
@@ -39,7 +38,6 @@ void *sbrk(long incr);
 /* 匿名管道：fds[0]=读端，fds[1]=写端；成功 0，失败 -1 */
 long pipe(int fds[2]);
 
-/* 整块显存映射进本任务：返回像素起点虚地址，失败返回 (void *)-1（幂等） */
 void *fbmap(void);
 
 /* 屏幕归属仲裁：FB_ACQUIRE=compositor 接管，FB_RELEASE=交还 console */
@@ -60,8 +58,6 @@ long getdents(const char *path, void *buf, unsigned long cap);
 /* 列分区：buf 为调用方提供的 csos_part_t[cap]，返回分区数，失败 -1 并填 errno */
 long listparts(void *buf, unsigned long cap);
 
-/* 运行时切换分辨率：成功 0，失败 -1 并填 errno
- *（EINVAL=非法尺寸/超显存，ENODEV=非目标显示后端，EIO=硬件拒绝） */
 long modeset(unsigned long w, unsigned long h);
 
-#endif /* CSOS_LIBC_UNISTD_H */
+#endif

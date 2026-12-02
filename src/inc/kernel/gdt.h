@@ -9,7 +9,7 @@
 
 #define SEG_ATTR_G (1 << 15)
 #define SEG_ATTR_D (1 << 14)
-#define SEG_ATTR_L (1 << 13) /* Long Mode：代码段 L=1 且 D=0 */
+#define SEG_ATTR_L (1 << 13)
 #define SEG_ATTR_P (1 << 7)
 
 #define SEG_ATTR_DPL0 (0 << 5)
@@ -47,4 +47,4 @@ void set_gdt_entry(int selector, uint32_t base, uint32_t limit, uint16_t attr);
 /* AP：装载与 BSP 相同的内核 GDT 并刷新段寄存器 */
 void gdt_reload();
 
-#endif /* CSOS_GDT_H */
+#endif

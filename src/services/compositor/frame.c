@@ -1,10 +1,7 @@
 #include "comp.h"
 #include "frame.h"
 
-/* 窗框组件：标题栏 + 右上角三按钮（最小化/最大化/关闭）。
- * 按钮的视觉与命中都交给 widget.c，这里只负责“摆在哪、代表什么动作”。 */
 
-/* 标题栏按钮边长：标题栏高减去上下各 4*scale 的边距 */
 static uint32_t cap_side(void)
 {
     uint32_t th = title_h();
@@ -30,11 +27,10 @@ void frame_caption_rect(struct win *w, int id, comp_rect_t *r)
     r->h = 0;
     if (w == NULL || side == 0)
         return;
-    /* 三钮 + 间距 + 右/上边距必须放得下，否则整组隐藏 */
     need = 3 * side + 2 * gap + m + COMP_BORDER;
     if (w->frame.w < need || w->frame.h < side + 2 * m + 2 * COMP_BORDER)
         return;
-    x = w->frame.x + w->frame.w - COMP_BORDER - m - side; /* 关闭钮在最右 */
+    x = w->frame.x + w->frame.w - COMP_BORDER - m - side;
     if (id == CAP_MAX)
         x -= side + gap;
     else if (id == CAP_MIN)
@@ -105,7 +101,6 @@ int frame_hit(struct win *w, uint32_t x, uint32_t y)
         return FRAME_HIT_CAPTION;
     if (!w->maximized)
     {
-        /* 边角优先于边，边优先于标题栏/客户区 */
         grab = 6 * g_scale;
         if (grab < 4)
             grab = 4;
@@ -129,14 +124,12 @@ int frame_hit(struct win *w, uint32_t x, uint32_t y)
         }
         if (fh > 2 * grab && y >= fy + fh - grab)
             return FRAME_HIT_BORDER_B;
-        /* 顶边归标题栏：拖拽移动 */
     }
     if (y < fy + COMP_BORDER + title_h())
         return FRAME_HIT_TITLE;
     return FRAME_HIT_CLIENT;
 }
 
-/* 标题栏内容：顶边 + 底色 + 标题文本 + 三按钮（调用方已藏光标） */
 static void paint_caption_body(struct win *w)
 {
     uint32_t color = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
@@ -161,7 +154,6 @@ static void paint_caption_body(struct win *w)
         comp_fill_clip(w->frame.x + 1, w->frame.y + 1, w->frame.w - 2,
                        title_h(), color, &clip);
 
-    /* 标题文本：给右侧按钮组留位 */
     frame_caption_rect(w, CAP_MIN, &mb);
     text_right = mb.w != 0 ? mb.x - 4 * g_scale
                            : w->frame.x + w->frame.w - 4 * g_scale;
@@ -177,7 +169,6 @@ static void paint_caption_body(struct win *w)
                         &clip);
     }
 
-    /* 三枚标题栏按钮（widget 组件统一画） */
     for (i = 0; i < 3; i++)
     {
         frame_caption_button(w, ids[i], &b);
@@ -192,13 +183,12 @@ void frame_paint(struct win *w)
 
     if (w == NULL || w->minimized)
         return;
-    cursor_paint(g_cx, g_cy, 1); /* 边框重画前先藏光标 */
+    cursor_paint(g_cx, g_cy, 1);
     color = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
     clip.x = 0;
     clip.y = 0;
     clip.w = g_width;
     clip.h = g_height;
-    /* 左/右/下三边；顶边与标题栏由 paint_caption_body 一起画 */
     comp_fill_clip(w->frame.x, w->frame.y + w->frame.h - 1, w->frame.w, 1,
                    color, &clip);
     comp_fill_clip(w->frame.x, w->frame.y, 1, w->frame.h, color, &clip);
@@ -217,9 +207,6 @@ void frame_paint_caption(struct win *w)
     cursor_paint(g_cx, g_cy, 0);
 }
 
-/* 按签名只重画一个热区（标题栏或任务栏），不重铺桌面/客户区。
- * 标题栏签名里带的是窗口 seq（永不复用），通过 win_by_seq 回找；
- * 窗口已关则找不到，直接跳过。 */
 static void hot_paint(long sig)
 {
     if (sig >= 0x1000000L && sig < 0x2000000L)

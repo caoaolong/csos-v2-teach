@@ -1,9 +1,6 @@
 #include "fm.h"
 #include <stdio.h>
 
-/* 绘制：经典 Explorer 布局。
- * 行 0 工具栏（[<] [^] + 面包屑）；中部左侧栏 + 右内容列表；
- * 底行状态栏。面板/行/图标全走 cwidget 组件，本文件只做排布与路由数据。 */
 
 uint32_t g_wx;
 uint32_t g_wy;
@@ -24,7 +21,6 @@ uint32_t g_seg_x1[FM_MAX_SEGS];
 unsigned long g_seg_len[FM_MAX_SEGS];
 int g_side_rows = 0;
 
-/* ---- cwidget 宿主原语：FILL/TEXT 直通 compositor ---- */
 
 void cw_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
@@ -91,7 +87,6 @@ int send_text(uint32_t x, uint32_t y, uint32_t color,
     return (int)comp_send(g_cmdfd, COMP_MSG_TEXT, p, 14 + n);
 }
 
-/* 字节数转 "128M"/"512K"/"900"（静态小缓冲，调用方即用） */
 static unsigned long fmt_size(uint64_t v, char *out)
 {
     char rev[20];
@@ -124,7 +119,6 @@ static unsigned long fmt_size(uint64_t v, char *out)
     return n;
 }
 
-/* 侧栏列数：窗口太窄时收缩，极窄时隐藏 */
 static uint32_t side_cols(void)
 {
     if (g_cols < 24)
@@ -136,7 +130,6 @@ static uint32_t side_cols(void)
     return 24;
 }
 
-/* ---------------- 工具栏 ---------------- */
 
 static int draw_toolbar(void)
 {
@@ -153,20 +146,17 @@ static int draw_toolbar(void)
     p.round = CW_PANEL_SQUARE;
     cw_panel_paint(&p);
 
-    /* [<] 后退一级 */
     g_btn_w = 2 * g_cw;
     x = 4;
     g_btn_back_x0 = x;
     cw_fill(x, by, g_btn_w, bh, 0x00353540u);
     cw_text(x + (g_btn_w - g_cw) / 2, 0, FM_FG, "<", 1);
     x += g_btn_w + 2;
-    /* [^] 回此电脑 */
     g_btn_root_x0 = x;
     cw_fill(x, by, g_btn_w, bh, 0x00353540u);
     cw_text(x + (g_btn_w - g_cw) / 2, 0, FM_FG, "^", 1);
     x += g_btn_w + 2 + 4;
 
-    /* 面包屑：This PC > /data > sub ...（记录每段命中区） */
     g_nsegs = 0;
     if (g_nsegs < FM_MAX_SEGS)
     {
@@ -193,11 +183,9 @@ static int draw_toolbar(void)
             unsigned long end;
             unsigned long n = 0;
 
-            /* 一个分量：从 start（含 '/'）到下一 '/' 或串尾 */
             end = start + 1;
             while (end < plen && g_path[end] != '/')
                 end++;
-            /* 段文本：去掉开头斜杠，裸 "/" 保留斜杠 */
             if (start == 0 && plen == 1)
             {
                 seg[n++] = '/';
@@ -209,7 +197,6 @@ static int draw_toolbar(void)
                 while (k < end && n + 1 < sizeof(seg))
                     seg[n++] = g_path[k++];
             }
-            /* 分隔符 " > " */
             cw_text(x, 0, FM_DIM, " > ", 3);
             x += 3 * g_cw;
             g_seg_x0[g_nsegs] = x;
@@ -224,7 +211,6 @@ static int draw_toolbar(void)
     return 0;
 }
 
-/* ---------------- 侧栏 ---------------- */
 
 static int draw_sidebar(uint32_t y0, uint32_t hgt)
 {
@@ -245,7 +231,6 @@ static int draw_sidebar(uint32_t y0, uint32_t hgt)
         g_side_rows = 0;
         return 0;
     }
-    /* 行 0：This PC */
     {
         cw_row_t r;
 
@@ -260,7 +245,6 @@ static int draw_sidebar(uint32_t y0, uint32_t hgt)
         cw_row_paint(&r);
         g_side_rows = 1;
     }
-    /* 已挂载分区逐个一行 */
     for (i = 0; i < (uint32_t)g_nparts && g_side_rows < rows; i++)
     {
         cw_row_t r;
@@ -309,7 +293,6 @@ static int draw_sidebar(uint32_t y0, uint32_t hgt)
     return 0;
 }
 
-/* ---------------- 内容列表 ---------------- */
 
 static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
 {
@@ -325,7 +308,6 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
     if (vis <= 0)
         return 0;
 
-    /* 列头：Name / Size（暗色占位行） */
     {
         cw_row_t r;
         const char *hn = "Name";
@@ -340,7 +322,6 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
         cw_row_paint(&r);
         cw_fill(x0, y0 + g_ch - 1, w, 1, FM_SIDE_BORDER);
     }
-    /* 数据行 */
     for (k = 0, d = g_top; k + 1 < vis && d < fm_row_count(); k++, d++)
     {
         cw_row_t r;
@@ -390,7 +371,6 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
         }
         r.state = d == g_sel ? CW_ROW_SELECTED : CW_ROW_IDLE;
         cw_row_paint(&r);
-        /* 根视图加中列：fstype -> mountpoint */
         if (g_is_root && g_parts[d].mountpoint[0] != '\0')
         {
             char mid[CSOS_PART_FS_MAX + CSOS_PART_MP_MAX + 8];
@@ -416,7 +396,6 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
             cw_text(mx, y0 + (uint32_t)(k + 1) * g_ch, FM_DIM, mid, n);
         }
     }
-    /* 余下空行铺底色（滚动后不足一屏） */
     for (; k + 1 < vis; k++)
         cw_fill(x0, y0 + (uint32_t)(k + 1) * g_ch, w, g_ch, FM_BG);
     return 0;
@@ -465,7 +444,6 @@ int draw_status_row(void)
                 buf[n++] = *t++;
         }
     }
-    /* 右端：选中项名 */
     if (g_sel >= 0 && g_sel < fm_row_count() && g_cols > 24)
     {
         const char *s =

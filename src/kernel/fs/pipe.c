@@ -7,7 +7,6 @@
 
 #define PIPE_BUF_SIZE 4096
 
-/* 环形缓冲，引用计数管理生存期 */
 typedef struct pipe_shared
 {
     spinlock_t lock;
@@ -26,7 +25,6 @@ typedef struct pipe_end
     int is_write; /* 读写端标志 */
 } pipe_end_t;
 
-/* 匿名管道用静态假挂载点 */
 static vfs_mount_t g_pipe_mount;
 
 pipe_shared_t *pipe_shared_new(void)
@@ -60,7 +58,6 @@ void pipe_shared_release(pipe_shared_t *sh)
         kfree(sh);
 }
 
-/* 建端点并持有缓冲引用 */
 static pipe_end_t *pipe_end_new(pipe_shared_t *sh, int is_write)
 {
     pipe_end_t *e;
@@ -83,7 +80,6 @@ static pipe_end_t *pipe_end_new(pipe_shared_t *sh, int is_write)
     return e;
 }
 
-/* 拆端点并释放缓冲引用 */
 static void pipe_end_free(pipe_end_t *e)
 {
     pipe_shared_t *sh;
@@ -102,7 +98,6 @@ static void pipe_end_free(pipe_end_t *e)
     pipe_shared_release(sh);
 }
 
-/* 建端点句柄，挂载点计数配对 */
 vfs_file_t *pipe_make_file(pipe_shared_t *sh, int is_write,
                            vfs_mount_t *mnt, int flags)
 {
@@ -129,7 +124,6 @@ vfs_file_t *pipe_make_file(pipe_shared_t *sh, int is_write,
     return f;
 }
 
-/* 阻塞等对端打开 */
 void pipe_wait_peer(pipe_shared_t *sh, int is_write)
 {
     for (;;)
@@ -167,7 +161,6 @@ static int64_t pipe_read(vfs_file_t *f, void *buf, uint64_t len)
         int w = sh->writers;
 
         spin_unlock_irqrestore(&sh->lock, flags);
-        /* 写端全关返回结束，否则重试 */
         return w ? VFS_ERR_AGAIN : 0;
     }
     while (n < len && sh->count > 0)
@@ -197,12 +190,12 @@ static int64_t pipe_write(vfs_file_t *f, const void *buf, uint64_t len)
     if (!sh->readers)
     {
         spin_unlock_irqrestore(&sh->lock, flags);
-        return VFS_ERR_INVAL; /* 无读端 */
+        return VFS_ERR_INVAL;
     }
     if (sh->count == PIPE_BUF_SIZE)
     {
         spin_unlock_irqrestore(&sh->lock, flags);
-        return VFS_ERR_AGAIN; /* 阻塞调用方 yield 重试，非阻塞直接回 EAGAIN */
+        return VFS_ERR_AGAIN;
     }
     if ((f->flags & VFS_O_NONBLOCK) != 0 && len <= PIPE_BUF_SIZE &&
         len > PIPE_BUF_SIZE - sh->count)
@@ -236,7 +229,6 @@ const fs_driver_t pipe_driver = {
     .close = pipe_close,
     .read = pipe_read,
     .write = pipe_write,
-    /* 端点只经专用接口创建 */
 };
 
 int pipe_create(vfs_file_t **r_out, vfs_file_t **w_out)
@@ -261,7 +253,6 @@ int pipe_create(vfs_file_t **r_out, vfs_file_t **w_out)
     wf = pipe_make_file(sh, 1, &g_pipe_mount, VFS_O_WRONLY);
     if (wf == NULL)
     {
-        /* 回滚读端并配平计数 */
         pipe_close(rf);
         __sync_fetch_and_sub(&g_pipe_mount.open_count, 1);
         kfree(rf);

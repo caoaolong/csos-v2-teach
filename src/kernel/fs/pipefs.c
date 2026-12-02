@@ -47,13 +47,13 @@ static int pipefs_mkfifo(vfs_mount_t *m, const char *rel)
     for (p = rel; *p != '\0'; p++)
     {
         if (*p == '/')
-            return VFS_ERR_INVAL; /* 不接受子目录 */
+            return VFS_ERR_INVAL;
     }
 
     sh = pipe_shared_new();
     if (sh == NULL)
         return VFS_ERR_NOMEM;
-    pipe_shared_hold(sh); /* 节点持有引用 */
+    pipe_shared_hold(sh);
     n = (pipefs_node_t *)kmalloc(sizeof(*n));
     if (n == NULL)
     {
@@ -95,15 +95,13 @@ static int pipefs_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f
         return VFS_ERR_NOTDIR;
     accmode = flags & 0x03;
     if (accmode != VFS_O_RDONLY && accmode != VFS_O_WRONLY)
-        return VFS_ERR_INVAL; /* 暂不支持读写双开 */
-    /* 创建与截断标志对命名管道无意义 */
+        return VFS_ERR_INVAL;
 
     irq = spin_lock_irqsave(&sb->lock);
     n = pipefs_find_locked(sb, rel);
     spin_unlock_irqrestore(&sb->lock, irq);
     if (n == NULL)
         return VFS_ERR_NOENT;
-    /* 节点永生，直接建端点 */
     pf = pipe_make_file(n->sh, accmode == VFS_O_WRONLY, m, flags);
     if (pf == NULL)
         return VFS_ERR_NOMEM;
@@ -136,7 +134,7 @@ static int pipefs_stat(vfs_mount_t *m, const char *rel, uint64_t *size_out,
     if (n == NULL)
         return VFS_ERR_NOENT;
     if (size_out != NULL)
-        *size_out = 0; /* 管道大小为 0 */
+        *size_out = 0;
     if (is_dir_out != NULL)
         *is_dir_out = 0;
     return VFS_OK;
@@ -147,7 +145,7 @@ static int pipefs_opendir(vfs_mount_t *m, const char *rel, vfs_dir_t *d)
     if (m == NULL || rel == NULL || d == NULL)
         return VFS_ERR_INVAL;
     if (rel[0] != '\0')
-        return VFS_ERR_NOTDIR; /* 只有根是目录 */
+        return VFS_ERR_NOTDIR;
     d->priv = m->priv;
     d->pos = NULL;
     return VFS_OK;
@@ -167,7 +165,7 @@ static int pipefs_readdir(vfs_dir_t *d, vfs_dirent_t *out)
     if (next == NULL)
     {
         spin_unlock_irqrestore(&sb->lock, irq);
-        return VFS_ERR_NOENT; /* 遍历结束 */
+        return VFS_ERR_NOENT;
     }
     kernel_strncpy(out->name, next->name, sizeof(out->name));
     out->is_dir = 0;
@@ -208,7 +206,6 @@ static int pipefs_unmount(vfs_mount_t *m)
 
     if (sb == NULL)
         return VFS_OK;
-    /* 摘掉所有节点并释放引用 */
     n = sb->head;
     sb->head = NULL;
     for (; n != NULL; n = next)
@@ -232,7 +229,6 @@ const fs_driver_t pipefs_driver = {
     .opendir = pipefs_opendir,
     .readdir = pipefs_readdir,
     .closedir = pipefs_closedir,
-    /* 读写关闭走管道驱动 */
 };
 
 void init_pipefs()

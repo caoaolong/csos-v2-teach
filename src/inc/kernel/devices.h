@@ -3,4 +3,4 @@
 
 void init_devices();
 
-#endif /* CSOS_DEVICES_H */
+#endif

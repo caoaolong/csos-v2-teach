@@ -4,7 +4,6 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* 物理页分配器策略接口。 */
 
 typedef struct pmm_allocator_ops
 {
@@ -28,10 +27,9 @@ typedef struct pmm_allocator_ops
     uint64_t (*free_pages)(void);
 } pmm_allocator_ops_t;
 
-/* 当前使用的分配器；未设置时默认为 bitmap */
 const pmm_allocator_ops_t *pmm_allocator_current(void);
 
 /* 切换分配器（测试或替换实现时使用，须在 init_pmm 之前调用） */
 void pmm_allocator_set(const pmm_allocator_ops_t *ops);
 
-#endif /* CSOS_MEMORY_PMM_ALLOCATOR_H */
+#endif

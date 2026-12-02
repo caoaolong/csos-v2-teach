@@ -2,42 +2,40 @@
 #include <stdio.h>
 #include <errno.h>
 
-/* 网格 backing 与窗口几何：内容永远左上起排，留白只出现在右/下 */
 
 uint32_t g_wx;
 uint32_t g_wy;
-uint32_t g_ww; /* 窗口像素宽 */
-uint32_t g_wh; /* 窗口像素高 */
+uint32_t g_ww;
+uint32_t g_wh;
 uint32_t g_cols;
-uint32_t g_rows; /* 含底行状态行 */
+uint32_t g_rows;
 uint32_t g_cx;
 uint32_t g_cy;
-uint32_t g_cw = COMP_FONT_W; /* 单元格像素宽 = 8*scale */
-uint32_t g_ch = COMP_FONT_H; /* 单元格像素高 = 16*scale */
-uint32_t g_ox;               /* 恒 0：左上对齐，不居中 */
+uint32_t g_cw = COMP_FONT_W;
+uint32_t g_ch = COMP_FONT_H;
+uint32_t g_ox;
 uint32_t g_oy;
 
 char g_screen[TERM_MAX_ROWS][TERM_MAX_COLS];
 
-int g_mx; /* 状态行用的鼠标位置 */
+int g_mx;
 int g_my;
 uint32_t g_mbuttons;
-uint32_t g_focused; /* compositor 告知的焦点状态 */
+uint32_t g_focused;
 
-/* 最小 ANSI（SGR 前景色）：输出经 term_putc 过状态机，颜色逐格存入 g_attr */
 static const uint32_t g_ansi_pal[8] = {
-    0x00000000u, /* 30 黑 */
-    0x00E05555u, /* 31 红 */
-    0x0055DD55u, /* 32 绿 */
-    0x00DDBB33u, /* 33 黄 */
-    0x006666EEu, /* 34 蓝 */
-    0x00CC66CCu, /* 35 品红 */
-    0x0055CCCCu, /* 36 青 */
-    0x00E8E8E8u, /* 37 白（=TERM_FG） */
+    0x00000000u,
+    0x00E05555u,
+    0x0055DD55u,
+    0x00DDBB33u,
+    0x006666EEu,
+    0x00CC66CCu,
+    0x0055CCCCu,
+    0x00E8E8E8u,
 };
 uint32_t g_attr[TERM_MAX_ROWS][TERM_MAX_COLS];
 uint32_t g_ansi_fg;
-int g_ansi_st; /* 0 普通 1 见ESC 2 CSI 参数中 */
+int g_ansi_st;
 int g_ansi_params[8];
 int g_ansi_n;
 
@@ -99,7 +97,6 @@ int send_text(uint32_t x, uint32_t y, uint32_t color,
     return (int)comp_send(g_cmdfd, COMP_MSG_TEXT, p, 14 + n);
 }
 
-/* 网格转窗口像素 */
 uint32_t cell_x(uint32_t cx)
 {
     return g_ox + cx * g_cw;
@@ -114,14 +111,12 @@ int draw_cell(uint32_t cx, uint32_t cy)
 {
     if (cx >= g_cols || cy + 1 >= g_rows)
         return 0;
-    /* 透明字形：先铺格底再写字，否则旧像素残留 */
     if (send_fill(cell_x(cx), cell_y(cy), g_cw, g_ch, TERM_BG) != 0)
         return -1;
     return send_text(cell_x(cx), cell_y(cy), g_attr[cy][cx],
                      &g_screen[cy][cx], 1);
 }
 
-/* 同色连段合并为一次 TEXT：先整行铺底（透明字形语义要求） */
 int draw_row(uint32_t cy)
 {
     uint32_t x = 0;
@@ -156,7 +151,6 @@ int draw_status(void)
 
     if (g_rows == 0)
         return 0;
-    /* 状态行：mouse <x>,<y> btns */
     buf[n++] = 'm';
     buf[n++] = 'o';
     buf[n++] = 'u';
@@ -253,9 +247,7 @@ int full_redraw(void)
     uint32_t rx;
     uint32_t bw;
 
-    g_cursor_on = 0; /* 整屏重写，光标条已失效 */
-    /* 只清网格之外的余白条带（右/下不满一格处）：文本区由逐行重画
-     * 完全覆盖，无需先整屏清黑（清黑是拖动闪烁的主因） */
+    g_cursor_on = 0;
     rx = cell_x(g_cols);
     bw = cell_y(g_rows);
     if (g_ww > 0 && rx < g_ww)
@@ -294,7 +286,6 @@ void scroll_up(void)
         g_attr[g_rows - 2][x] = TERM_FG;
 }
 
-/* SGR 应用：0 复位，30-37 置前景；1 加粗等多余属性暂忽略 */
 static void ansi_apply(void)
 {
     int i;
@@ -312,7 +303,6 @@ static void ansi_apply(void)
     }
 }
 
-/* ESC 序列消费：恒吞掉（不落屏不占光标），未知序列直接丢弃 */
 static int ansi_csi_final(char ch);
 
 static int ansi_feed(char ch)
@@ -358,7 +348,6 @@ static int ansi_feed(char ch)
     return 0;
 }
 
-/* CSI 收尾（SGR 之外）：2J 整屏清、H 定位、K 行清、A/B/C/D 移动 */
 static int ansi_csi_final(char ch)
 {
     unsigned char c = (unsigned char)ch;
@@ -369,7 +358,6 @@ static int ansi_csi_final(char ch)
 
     if (c == 'J' && g_ansi_n == 0 && g_ansi_params[0] == 2)
     {
-        /* 2J：整屏清 + home；行编辑状态当时必为空（仅外部程序能发出 ESC） */
         for (y = 0; y < TERM_MAX_ROWS; y++)
         {
             for (x = 0; x < TERM_MAX_COLS; x++)
@@ -403,7 +391,6 @@ static int ansi_csi_final(char ch)
     }
     if (c == 'K')
     {
-        /* EL：清自光标至行尾（含光标格） */
         if (g_cy + 1 >= g_rows)
             return 0;
         for (x = g_cx; x < g_cols; x++)
@@ -546,13 +533,11 @@ void term_reset(void)
     g_ansi_fg = TERM_FG;
 }
 
-/* 空闲节拍：有输入保持实心可见并重启周期，否则按节拍闪烁。返回 0 正常，-1 需重连 */
 int screen_tick(int has_input)
 {
     g_tick++;
     if (has_input)
     {
-        /* 有输入：保持实心可见，重启闪烁周期 */
         if (!g_cursor_on && cursor_show() != 0)
             return -1;
         g_last_toggle = g_tick;

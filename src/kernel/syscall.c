@@ -23,21 +23,14 @@
 
 #define MSR_EFER 0xC0000080
 
-#define EFER_SCE (1ULL << 0) /* 允许 SYSCALL/SYSRET */
+#define EFER_SCE (1ULL << 0)
 
 void init_syscall()
 {
-    /* 系统调用走 int 0x80（DPL3 中断门）：CPU 硬件经 TSS rsp0 原子切栈
-     * 并压好 ss/rsp/rflags/cs/rip，interrupt.S 统一补压 GPR。
-     * 旧方案（SYSCALL 指令 + 软件两步换栈到全局 syscall_kstack_top），
-     * 换栈窗口可被 IRQ 打断，内核上下文会被压进用户栈并被用户数据
-     * 覆写（曾致拖拽时内核 ret 到 0x2020202020202020 后 #GP 复位）。 */
     set_interrupt_gate(SYSCALL_TRAP_VECTOR,
                        (uint64_t)(uintptr_t)interrupt_handler_syscall,
                        KERNEL_CODE_SEG,
                        GATE_ATTR_P | GATE_ATTR_DPL3 | GATE_TYPE_SYSCALL);
-    /* 防御：清掉 EFER.SCE，残留的 syscall 指令会立刻 #UD 暴露，
-     * 不会跳进固件遗留的 LSTAR 野地址 */
     wrmsr(MSR_EFER, rdmsr(MSR_EFER) & ~EFER_SCE);
     log_success("SYSCALL", "int 0x80 gate ready (vector=%u)\n",
                 (unsigned)SYSCALL_TRAP_VECTOR);
@@ -50,15 +43,14 @@ static int user_mem_ok(uint64_t vaddr, uint64_t size)
     if (vaddr < PAGE_SIZE)
         return 0;
     if (vaddr + size < vaddr)
-        return 0; /* 地址回绕 */
+        return 0;
     if (vaddr + size > (uint64_t)0x0000800000000000ULL)
-        return 0; /* 须在低半部 */
+        return 0;
     if (vaddr + size > KERNEL_VIRT_BASE)
         return 0;
     return 1;
 }
 
-/* 用户路径拷入内核缓冲，要求 NUL 结尾 */
 static int copy_path_from_user(uint64_t upath, char *kpath, uint32_t cap);
 
 static void do_sys_write(exception_frame_t *frame)
@@ -83,12 +75,10 @@ static void do_sys_write(exception_frame_t *frame)
     f = fd_get((int)fd);
     if (f == NULL)
     {
-        frame->rax = (uint64_t)-1; /* EBADF */
+        frame->rax = (uint64_t)-1;
         return;
     }
 
-    /* vfs 层已做方向校验 */
-    /* 非阻塞时 AGAIN 直接返回 */
     for (;;)
     {
         n = vfs_write(f, (const void *)(uintptr_t)ubuf, len);
@@ -104,7 +94,6 @@ static void do_sys_write(exception_frame_t *frame)
     frame->rax = n < 0 ? (uint64_t)-1 : (uint64_t)n;
 }
 
-/* pipe：填入读端与写端 fd */
 static void do_sys_pipe(exception_frame_t *frame)
 {
     uint64_t uaddr = frame->rdi;
@@ -134,7 +123,7 @@ static void do_sys_pipe(exception_frame_t *frame)
     wfd = fd_install(wf);
     if (wfd < 0)
     {
-        fd_close(rfd); /* 级联关闭读端 */
+        fd_close(rfd);
         vfs_close(wf);
         frame->rax = (uint64_t)-1;
         return;
@@ -144,7 +133,6 @@ static void do_sys_pipe(exception_frame_t *frame)
     frame->rax = 0;
 }
 
-/* mkfifo：在 /pipe 下创建命名管道 */
 static void do_sys_mkfifo(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
@@ -171,7 +159,6 @@ static void do_sys_mkfifo(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
 }
 
-/* chdir：切换全局工作目录（单用户教学 OS，无 per-task cwd） */
 static void do_sys_chdir(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
@@ -198,7 +185,6 @@ static void do_sys_chdir(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
 }
 
-/* getcwd：拷出当前目录，要求 NUL（含）能装下 */
 static void do_sys_getcwd(exception_frame_t *frame)
 {
     uint64_t ubuf = frame->rdi;
@@ -237,7 +223,6 @@ static void do_sys_getcwd(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
 }
 
-/* getdents：一口气列出 path 下目录项（小目录教学实现，无偏移续读） */
 static void do_sys_getdents(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
@@ -283,7 +268,7 @@ static void do_sys_getdents(exception_frame_t *frame)
 
         rc = vfs_readdir(d, &e);
         if (rc != VFS_OK)
-            break; /* 末尾（NOENT）或驱动错误都收尾 */
+            break;
         for (i = 0; i < CSOS_NAME_MAX; i++)
         {
             u[n].name[i] = e.name[i];
@@ -298,8 +283,6 @@ static void do_sys_getdents(exception_frame_t *frame)
     frame->rax = n;
 }
 
-/* parts：一口气列出分区表（教学实现，无偏移续读）。
- * 每项含扇区数 + 挂载信息（未挂载则 fstype/mountpoint 为空串）。 */
 static void do_sys_parts(exception_frame_t *frame)
 {
     uint64_t ubuf = frame->rdi;
@@ -359,8 +342,6 @@ static void do_sys_parts(exception_frame_t *frame)
     frame->rax = (uint64_t)i;
 }
 
-/* modeset：运行时切换分辨率（设置页用）。bochs 先行，virtio 后续。
- * 成功 0；失败按 -E* 回传（EINVAL=非法尺寸/超显存，ENODEV=非目标后端）。 */
 static void do_sys_modeset(exception_frame_t *frame)
 {
     uint64_t w = frame->rdi;
@@ -378,7 +359,6 @@ static void do_sys_modeset(exception_frame_t *frame)
     frame->rax = (uint64_t)(int64_t)rc;
 }
 
-/* fbmap：映射显存到用户地址空间 */
 static void do_sys_fbmap(exception_frame_t *frame)
 {
     task_t *cur = sched_current();
@@ -398,7 +378,7 @@ static void do_sys_fbmap(exception_frame_t *frame)
     vmm_framebuffer_info(&base, &size, NULL, NULL, NULL, NULL, NULL);
     if (base == 0 || size == 0)
     {
-        frame->rax = (uint64_t)-1; /* 无显存 */
+        frame->rax = (uint64_t)-1;
         return;
     }
     pa_start = base & ~(PAGE_SIZE - 1);
@@ -406,13 +386,12 @@ static void do_sys_fbmap(exception_frame_t *frame)
     map_len = (off + size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     if (off + size < off || off + size > USER_FB_MAX_SIZE)
     {
-        frame->rax = (uint64_t)-1; /* 显存超出预留窗 */
+        frame->rax = (uint64_t)-1;
         return;
     }
     irqf = irq_save();
     for (va = USER_FB_BASE; va < USER_FB_BASE + map_len; va += PAGE_SIZE)
     {
-        /* MMIO 页只拆映射不释放 */
         if (map_page(va, pa_start + (va - USER_FB_BASE),
                      PTE_PRESENT | PTE_WRITABLE | PTE_USER |
                          PTE_WRITE_THROUGH | PTE_GLOBAL) != 0)
@@ -420,7 +399,7 @@ static void do_sys_fbmap(exception_frame_t *frame)
     }
     if (va != USER_FB_BASE + map_len)
     {
-        unmap_user_range(USER_FB_BASE, va); /* 回滚本轮已映射页 */
+        unmap_user_range(USER_FB_BASE, va);
         irq_restore(irqf);
         frame->rax = (uint64_t)-1;
         return;
@@ -429,7 +408,6 @@ static void do_sys_fbmap(exception_frame_t *frame)
     frame->rax = USER_FB_BASE + off;
 }
 
-/* fbctl：屏幕归属仲裁 + 显示后端动作 */
 static void do_sys_fbctl(exception_frame_t *frame)
 {
     uint64_t op = frame->rdi;
@@ -439,9 +417,9 @@ static void do_sys_fbctl(exception_frame_t *frame)
     else if (op == FB_RELEASE)
         fb_console_attach();
     else if (op == FB_WAIT_VBLANK)
-        display_wait_vblank(); /* 内部有界等待，无回扫信号即返回 */
+        display_wait_vblank();
     else if (op == FB_FLUSH)
-        display_flush(); /* virtio-gpu 在这里 TRANSFER + FLUSH */
+        display_flush();
     else
     {
         frame->rax = (uint64_t)-EINVAL;
@@ -464,7 +442,6 @@ static void do_sys_exit(exception_frame_t *frame)
     task_exit_current((int)frame->rdi);
 }
 
-/* fork：复制地址空间与 fd 表，父返回子 pid */
 static void do_sys_fork(exception_frame_t *frame)
 {
     task_t *cur = sched_current();
@@ -504,7 +481,6 @@ static void do_sys_fork(exception_frame_t *frame)
     frame->rax = (uint64_t)child->pid;
 }
 
-/* wait：等待子进程退出 */
 static void do_sys_wait(exception_frame_t *frame)
 {
     uint64_t ustatus = frame->rdi;
@@ -541,7 +517,6 @@ static void do_sys_wait(exception_frame_t *frame)
     }
 }
 
-/* 取当前或父进程 pid */
 static void do_sys_getpid(exception_frame_t *frame)
 {
     task_t *cur = sched_current();
@@ -586,11 +561,10 @@ static void do_sys_read(exception_frame_t *frame)
     f = fd_get((int)fd);
     if (f == NULL)
     {
-        frame->rax = (uint64_t)-1; /* EBADF */
+        frame->rax = (uint64_t)-1;
         return;
     }
 
-    /* 阻塞时 AGAIN 重试，非阻塞直接返回 */
     for (;;)
     {
         n = vfs_read(f, (void *)(uintptr_t)ubuf, len);
@@ -606,7 +580,6 @@ static void do_sys_read(exception_frame_t *frame)
     frame->rax = n < 0 ? (uint64_t)-1 : (uint64_t)n;
 }
 
-/* 用户路径拷入内核缓冲，要求 NUL 结尾 */
 static int copy_path_from_user(uint64_t upath, char *kpath, uint32_t cap)
 {
     uint32_t i;
@@ -620,9 +593,9 @@ static int copy_path_from_user(uint64_t upath, char *kpath, uint32_t cap)
             break;
     }
     if (i >= cap)
-        return -1; /* 缺 NUL 结尾 */
+        return -1;
     if (i == 0)
-        return -1; /* 空路径 */
+        return -1;
     return 0;
 }
 
@@ -634,7 +607,6 @@ static void do_sys_open(exception_frame_t *frame)
     int rc;
     uint64_t flags = frame->rsi;
 
-    /* mode 参数暂保留 */
     if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-1;
@@ -651,7 +623,7 @@ static void do_sys_open(exception_frame_t *frame)
     if (fd < 0)
     {
         vfs_close(vf);
-        frame->rax = (uint64_t)-1; /* 表满或无内存 */
+        frame->rax = (uint64_t)-1;
         return;
     }
     frame->rax = (uint64_t)fd;
@@ -660,7 +632,7 @@ static void do_sys_open(exception_frame_t *frame)
 static void do_sys_close(exception_frame_t *frame)
 {
     if (fd_close((int)frame->rdi) != VFS_OK)
-        frame->rax = (uint64_t)-1; /* EBADF */
+        frame->rax = (uint64_t)-1;
     else
         frame->rax = 0;
 }
@@ -669,7 +641,7 @@ static void do_sys_dup2(exception_frame_t *frame)
 {
     int r = fd_dup2((int)frame->rdi, (int)frame->rsi);
 
-    frame->rax = r < 0 ? (uint64_t)-1 : (uint64_t)r; /* EBADF */
+    frame->rax = r < 0 ? (uint64_t)-1 : (uint64_t)r;
 }
 
 static void do_sys_lseek(exception_frame_t *frame)
@@ -680,14 +652,13 @@ static void do_sys_lseek(exception_frame_t *frame)
     f = fd_get((int)frame->rdi);
     if (f == NULL)
     {
-        frame->rax = (uint64_t)-1; /* EBADF */
+        frame->rax = (uint64_t)-1;
         return;
     }
     n = vfs_seek(f, (int64_t)frame->rsi, (int)frame->rdx);
     frame->rax = n < 0 ? (uint64_t)-1 : (uint64_t)n;
 }
 
-/* brk：调整堆顶，失败返回 -1 */
 static void do_sys_brk(exception_frame_t *frame)
 {
     task_t *cur = sched_current();
@@ -745,7 +716,7 @@ static void do_sys_brk(exception_frame_t *frame)
         }
         if (va != new_top)
         {
-            unmap_user_range(old_top, va); /* 回滚本轮已映射页 */
+            unmap_user_range(old_top, va);
             irq_restore(irqf);
             frame->rax = (uint64_t)-1;
             return;
@@ -762,7 +733,6 @@ static void do_sys_brk(exception_frame_t *frame)
 
 typedef void (*sys_fn_t)(exception_frame_t *frame);
 
-/* execve 在表后定义，先声明 */
 static void do_sys_execve(exception_frame_t *frame);
 
 static const sys_fn_t g_sys_table[SYS_MODESET + 1] = {
@@ -791,10 +761,8 @@ static const sys_fn_t g_sys_table[SYS_MODESET + 1] = {
     [SYS_MODESET] = do_sys_modeset,
 };
 
-/* exec 参数包上限 4KB */
 #define EXEC_ARG_BUNDLE 4096U
 
-/* 用户参数拷入内核，返回个数 */
 static int copy_args_from_user(uint64_t uaddr, char *bundle, char *kptrs[])
 {
     int n = 0;
@@ -826,14 +794,13 @@ static int copy_args_from_user(uint64_t uaddr, char *bundle, char *kptrs[])
                 break;
         }
         if (i >= (uint32_t)VFS_PATH_MAX)
-            return -1; /* 单项超限 */
+            return -1;
         kptrs[n++] = bundle + off;
         off += i + 1;
     }
     return n;
 }
 
-/* execve 改写陷阱帧实现替换 */
 static void do_sys_execve(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
@@ -875,7 +842,6 @@ static void do_sys_execve(exception_frame_t *frame)
     kfree(kabundle);
     kfree(kenbundle);
 
-    /* 成功后按新地址进入新程序 */
     frame->rip = entry;
     frame->rsp = rsp;
     frame->rax = 0;
@@ -890,7 +856,7 @@ void handler_syscall(exception_frame_t *frame)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);
-        frame->rax = (uint64_t)-1; /* 无效系统调用号 */
+        frame->rax = (uint64_t)-1;
         return;
     }
 

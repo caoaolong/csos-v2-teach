@@ -6,7 +6,6 @@
 
 boot_config_t g_boot_config;
 
-/* 与启动配置大小上限一致 */
 #define CFG_MAX_SIZE 16384ULL
 #define CFG_IDENTITY_LIMIT (512ULL * 1024 * 1024)
 
@@ -15,7 +14,6 @@ static int cfg_is_ws(char c)
     return c == ' ' || c == '\t';
 }
 
-/* 拷贝 token，保证 NUL 结尾 */
 static void cfg_copy(char *dst, uint32_t dst_size, const char *s, uint32_t n)
 {
     uint32_t i;
@@ -51,7 +49,6 @@ static uint32_t cfg_tok_len(const char *s, const char *end)
     return n;
 }
 
-/* 解析 mount 行参数 */
 static void cfg_parse_mount(const char *s, const char *end)
 {
     const char *p = s;
@@ -62,7 +59,6 @@ static void cfg_parse_mount(const char *s, const char *end)
         return;
     m = &g_boot_config.mounts[g_boot_config.mount_count];
 
-    /* 设备名 */
     while (p < end && cfg_is_ws(*p))
         p++;
     n = cfg_tok_len(p, end);
@@ -71,7 +67,6 @@ static void cfg_parse_mount(const char *s, const char *end)
     cfg_copy(m->dev, sizeof(m->dev), p, n);
     p += n;
 
-    /* 挂载点 */
     while (p < end && cfg_is_ws(*p))
         p++;
     n = cfg_tok_len(p, end);
@@ -80,7 +75,6 @@ static void cfg_parse_mount(const char *s, const char *end)
     cfg_copy(m->mountpoint, sizeof(m->mountpoint), p, n);
     p += n;
 
-    /* 文件系统类型 */
     while (p < end && cfg_is_ws(*p))
         p++;
     n = cfg_tok_len(p, end);
@@ -89,7 +83,6 @@ static void cfg_parse_mount(const char *s, const char *end)
     cfg_copy(m->fstype, sizeof(m->fstype), p, n);
     p += n;
 
-    /* 行尾只允许空白 */
     while (p < end && cfg_is_ws(*p))
         p++;
     if (p != end)
@@ -98,7 +91,6 @@ static void cfg_parse_mount(const char *s, const char *end)
     g_boot_config.mount_count++;
 }
 
-/* 解析 key=value 行 */
 static void cfg_parse_kv(const char *s, const char *end)
 {
     const char *eq = s;
@@ -112,13 +104,11 @@ static void cfg_parse_kv(const char *s, const char *end)
     if (eq == end)
         return;
 
-    /* key 去尾空白 */
     ke = eq;
     while (ke > ks && cfg_is_ws(ke[-1]))
         ke--;
     kn = (uint32_t)(ke - ks);
 
-    /* value 去首尾空白 */
     vs = eq + 1;
     while (vs < end && cfg_is_ws(*vs))
         vs++;
@@ -143,7 +133,6 @@ static void cfg_parse_kv(const char *s, const char *end)
                  (uint32_t)(ve - vs));
     else if (kn == 10 && kernel_strncmp(ks, "resolution", 10) == 0)
     {
-        /* WxH：如 1280x720；任一非法则整项作废（保持自动） */
         uint32_t w = 0;
         uint32_t h = 0;
         const char *p = vs;
@@ -189,7 +178,6 @@ static void cfg_parse_kv(const char *s, const char *end)
         }
         g_boot_config.timeout = v;
     }
-    /* 未知 key 忽略 */
 }
 
 void parse_apply_boot_config(boot_info_t *boot)
@@ -218,7 +206,6 @@ void parse_apply_boot_config(boot_info_t *boot)
             if (ls != end && *ls != '\n')
                 continue;
 
-            /* 去掉行尾回车 */
             le = ls;
             if (le > line && le[-1] == '\r')
                 le--;
@@ -232,7 +219,6 @@ void parse_apply_boot_config(boot_info_t *boot)
                 continue;
             }
 
-            /* 行尾空白不参与解析 */
             while (le > p && cfg_is_ws(le[-1]))
                 le--;
 
@@ -247,11 +233,9 @@ void parse_apply_boot_config(boot_info_t *boot)
         g_boot_config.present = 1;
     }
 
-    /* 应用：未知后端回退默认 */
     pmm_allocator_set(NULL);
     ata_set(NULL);
 
-    /* 串口输出按 debug 配置决定 */
     if (kernel_strcmp(g_boot_config.debug, "serial") == 0)
         serial_init();
 }

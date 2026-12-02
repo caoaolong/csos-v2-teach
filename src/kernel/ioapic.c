@@ -16,7 +16,6 @@
 #define IOAPIC_REDTBL_LEVEL (1u << 15)
 #define IOAPIC_REDTBL_ACTIVE_LOW (1u << 13)
 
-/* MADT 中断覆写标志 */
 #define ACPI_MADT_POLARITY_MASK 0x3u
 #define ACPI_MADT_TRIGGER_MASK 0xCu
 
@@ -51,7 +50,6 @@ static void ioapic_write(ioapic_dev_t *dev, uint32_t reg, uint32_t value)
 static void ioapic_write_rte(ioapic_dev_t *dev, uint32_t pin, uint32_t low, uint32_t high)
 {
     uint32_t reg = IOAPIC_REDTBL_BASE + pin * 2u;
-    /* 先写高位再写低位 */
     ioapic_write(dev, reg + 1u, high);
     ioapic_write(dev, reg, low);
 }
@@ -79,7 +77,7 @@ static void isa_irq_to_gsi(uint8_t isa_irq, uint32_t *gsi_out, uint32_t *rte_fla
     const madt_info_t *madt = acpi_madt();
     uint32_t i;
     uint32_t gsi = (uint32_t)isa_irq;
-    uint32_t rte = 0; /* ISA 默认边沿触发高电平 */
+    uint32_t rte = 0;
 
     if (madt != NULL)
     {
@@ -93,23 +91,23 @@ static void isa_irq_to_gsi(uint8_t isa_irq, uint32_t *gsi_out, uint32_t *rte_fla
 
             switch (iso->flags & ACPI_MADT_POLARITY_MASK)
             {
-            case 0x1: /* 高电平有效 */
+            case 0x1:
                 break;
-            case 0x3: /* 低电平有效 */
+            case 0x3:
                 rte |= IOAPIC_REDTBL_ACTIVE_LOW;
                 break;
-            default: /* 默认高电平 */
+            default:
                 break;
             }
 
             switch (iso->flags & ACPI_MADT_TRIGGER_MASK)
             {
-            case 0x4: /* 边沿触发 */
+            case 0x4:
                 break;
-            case 0xC: /* 电平触发 */
+            case 0xC:
                 rte |= IOAPIC_REDTBL_LEVEL;
                 break;
-            default: /* 默认边沿触发 */
+            default:
                 break;
             }
             break;
@@ -139,7 +137,6 @@ void ioapic_route_isa_irq(uint8_t isa_irq, uint8_t vector, uint32_t dest_lapic_i
             __asm__ volatile("hlt");
     }
 
-    /* 固定投递，物理模式，不屏蔽 */
     low = (uint32_t)vector | flags;
     high = dest_lapic_id << 24;
 

@@ -45,7 +45,7 @@ static int64_t uptime_write(vdev_t *dev, vfs_file_t *f, const void *buf, uint64_
     (void)f;
     (void)buf;
     (void)len;
-    return VFS_ERR_NOTSUP; /* 只读时钟 */
+    return VFS_ERR_NOTSUP;
 }
 
 static const vdev_char_ops_t g_uptime_ops = {

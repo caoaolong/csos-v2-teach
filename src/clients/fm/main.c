@@ -4,8 +4,6 @@
 #include <string.h>
 #include <unistd.h>
 
-/* fm：文件管理器（“此电脑” -> 分区 -> 目录树浏览）。
- * 合成背压照 term 模式：整窗重画发出后置 in_flight，直到 FRAME_DONE 清零。 */
 
 static int g_frame_inflight;
 static int g_expose_pending;
@@ -19,8 +17,6 @@ long g_last_click_row = -1;
 
 #define FM_DBL_MS 500
 
-/* 客户区点击路由：工具栏（按钮/面包屑）→ 侧栏 → 内容列表。
- * 返回 -1 需重连，0 正常。 */
 static int click_at(int cx, int cy, uint64_t now_ms)
 {
     uint32_t ux = (uint32_t)cx;
@@ -29,7 +25,6 @@ static int click_at(int cx, int cy, uint64_t now_ms)
 
     if (ux >= g_ww || uy >= g_wh)
         return 0;
-    /* 工具栏 */
     if (uy < g_ch)
     {
         if (uy >= 2 && uy < g_ch - 2)
@@ -73,10 +68,8 @@ static int click_at(int cx, int cy, uint64_t now_ms)
         }
         return 0;
     }
-    /* 状态栏 */
     if (uy >= (g_rows - 1) * g_ch)
         return 0;
-    /* 侧栏：单击即跳转（Explorer 行为） */
     if (g_side_w != 0 && ux < g_side_w)
     {
         long row = (long)(uy / g_ch) - 1;
@@ -102,10 +95,9 @@ static int click_at(int cx, int cy, uint64_t now_ms)
         }
         return 0;
     }
-    /* 内容列表：单击选中，双击打开 */
     {
         long x0 = g_side_w != 0 ? (long)g_side_w : 0;
-        long row = (long)(uy / g_ch) - 2; /* 工具栏 + 列头 */
+        long row = (long)(uy / g_ch) - 2;
 
         if (row < 0)
             return 0;
@@ -193,7 +185,7 @@ int main()
             if (fr == 0)
                 break;
             if (fr < 0)
-                goto reconnect; /* compositor 挂了，重连 */
+                goto reconnect;
             if (h->type == COMP_MSG_FOCUS)
             {
                 if (h->len >= 4)
@@ -289,7 +281,6 @@ int main()
                 {
                     if (evs[k].type == INPUT_EV_REL)
                     {
-                        /* 自跟踪光标：CURSOR 校准 + REL 累加，命中才精确 */
                         if (evs[k].code == INPUT_REL_X)
                             g_ax += evs[k].value;
                         else if (evs[k].code == INPUT_REL_Y)

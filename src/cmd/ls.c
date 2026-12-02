@@ -4,7 +4,6 @@
 #include <string.h>
 #include <dirent.h>
 
-/* ls：列目录，一行一项，目录名缀 /；无参列 "." */
 
 #define LS_MAX 128
 

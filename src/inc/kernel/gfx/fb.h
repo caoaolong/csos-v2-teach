@@ -18,4 +18,4 @@ void fb_draw_logo_splash(boot_info_t *boot,
                          uint32_t img_w,
                          uint32_t img_h);
 
-#endif /* CSOS_GFX_FB_H */
+#endif

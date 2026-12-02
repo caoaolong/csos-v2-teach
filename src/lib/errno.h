@@ -3,4 +3,4 @@
 
 extern int errno;
 
-#endif /* CSOS_LIBC_ERRNO_H */
+#endif

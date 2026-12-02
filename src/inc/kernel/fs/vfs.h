@@ -4,7 +4,6 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* ---- 通用错误码（负数，与 ATA rc 风格兼容） ---- */
 #define VFS_OK 0
 #define VFS_ERR_INVAL -3
 #define VFS_ERR_NOMEM -4
@@ -18,9 +17,8 @@
 #define VFS_ERR_BUSY -12
 #define VFS_ERR_NOTEMPTY -13
 #define VFS_ERR_RANGE -14
-#define VFS_ERR_AGAIN -15 /* 非阻塞设备：暂时无数据，可重试 */
+#define VFS_ERR_AGAIN -15
 
-/* ---- open flags（兼容 POSIX 常用子集） ---- */
 #define VFS_O_RDONLY 0x00
 #define VFS_O_WRONLY 0x01
 #define VFS_O_RDWR 0x02
@@ -30,7 +28,6 @@
 #define VFS_O_NONBLOCK 0x800
 #define VFS_O_DIRECTORY 0x1000
 
-/* ---- seek whence ---- */
 #define VFS_SEEK_SET 0
 #define VFS_SEEK_CUR 1
 #define VFS_SEEK_END 2
@@ -51,7 +48,6 @@ typedef struct vfs_dirent
     uint64_t size;
 } vfs_dirent_t;
 
-/* Strategy 接口。 */
 typedef struct fs_driver
 {
     const char *name;
@@ -71,7 +67,6 @@ typedef struct fs_driver
     int (*closedir)(vfs_dir_t *d);
 } fs_driver_t;
 
-/* Facade 句柄 */
 struct vfs_file
 {
     vfs_mount_t *mnt;
@@ -83,7 +78,6 @@ struct vfs_file
     void *priv;    /* 各 FS 的 inode/簇号等，vfs.c 不解释 */
 };
 
-/* 目录句柄 */
 struct vfs_dir
 {
     vfs_mount_t *mnt;
@@ -96,7 +90,6 @@ struct vfs_dir
     int mount_scan;
 };
 
-/* 挂载点 */
 struct vfs_mount
 {
     int used;
@@ -122,7 +115,7 @@ int vfs_stat(const char *path, uint64_t *size_out, uint32_t *is_dir_out);
 
 int vfs_mkdir(const char *path);
 int vfs_rmdir(const char *path);
-int vfs_mkfifo(const char *path); /* 建命名管道；驱动无 mkfifo 时回 NOTSUP */
+int vfs_mkfifo(const char *path);
 int vfs_opendir(const char *path, vfs_dir_t **out);
 int vfs_readdir(vfs_dir_t *d, vfs_dirent_t *out);
 int vfs_closedir(vfs_dir_t *d);
@@ -134,4 +127,4 @@ int vfs_getcwd(char *buf, uint32_t size);
 int vfs_mount_lookup(const char *dev, char *mp_out, uint32_t mp_size,
                      char *fs_out, uint32_t fs_size);
 
-#endif /* CSOS_FS_VFS_H */
+#endif

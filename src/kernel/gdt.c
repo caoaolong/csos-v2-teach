@@ -32,7 +32,6 @@ static void load_gdt()
 
     __asm__ volatile("lgdt %0" : : "m"(gdtr) : "memory");
 
-    /* 远返回刷新 CS，再重载数据段寄存器 */
     __asm__ volatile(
         "pushq %[cs]\n\t"
         "leaq 1f(%%rip), %%rax\n\t"
@@ -50,7 +49,6 @@ static void load_gdt()
         : "rax", "memory");
 }
 
-/* TSS 描述符占两个 GDT 槽，共 16 字节 */
 static void set_tss_entry(int selector, uint64_t base, uint32_t limit)
 {
     gdt_entry_t *low = &gdt[selector >> 3];
@@ -89,27 +87,22 @@ void init_gdt()
         set_gdt_entry(i << 3, 0, 0, 0);
     }
 
-    /* 0x08：64 位代码段 */
     set_gdt_entry(KERNEL_CODE_SEG, 0, 0xFFFFFFFF,
                   SEG_ATTR_P | SEG_ATTR_DPL0 | SEG_NORMAL | SEG_TYPE_CODE | SEG_TYPE_RW |
                       SEG_ATTR_L | SEG_ATTR_G);
 
-    /* 0x10：数据段 */
     set_gdt_entry(KERNEL_DATA_SEG, 0, 0xFFFFFFFF,
                   SEG_ATTR_P | SEG_ATTR_DPL0 | SEG_NORMAL | SEG_TYPE_DATA | SEG_TYPE_RW |
                       SEG_ATTR_G);
 
-    /* 0x18：32 位兼容用户代码段 */
     set_gdt_entry(USER32_CS_SEG, 0, 0xFFFFFFFF,
                   SEG_ATTR_P | SEG_ATTR_DPL3 | SEG_NORMAL | SEG_TYPE_CODE | SEG_TYPE_RW |
                       SEG_ATTR_D | SEG_ATTR_G);
 
-    /* 0x20：用户数据段 */
     set_gdt_entry(USER_DATA_SEG, 0, 0xFFFFFFFF,
                   SEG_ATTR_P | SEG_ATTR_DPL3 | SEG_NORMAL | SEG_TYPE_DATA | SEG_TYPE_RW |
                       SEG_ATTR_G);
 
-    /* 0x28：64 位用户代码段 */
     set_gdt_entry(USER_CODE_SEG, 0, 0xFFFFFFFF,
                   SEG_ATTR_P | SEG_ATTR_DPL3 | SEG_NORMAL | SEG_TYPE_CODE | SEG_TYPE_RW |
                       SEG_ATTR_L | SEG_ATTR_G);

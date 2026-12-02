@@ -11,4 +11,4 @@ void pic_disable();
 void pic_mask(uint8_t irq);
 void pic_unmask(uint8_t irq);
 
-#endif /* CSOS_PIC_H */
+#endif

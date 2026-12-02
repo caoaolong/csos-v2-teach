@@ -28,4 +28,4 @@ void fb_console_size(uint32_t *cols, uint32_t *rows);
 void fb_console_detach();
 void fb_console_attach();
 
-#endif /* CSOS_GFX_CONSOLE_H */
+#endif

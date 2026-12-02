@@ -6,10 +6,8 @@
 
 #define PAGE_SIZE 4096ULL
 
-/* alloc_page 失败时的返回值（成功时可返回 0x0） */
 #define PMM_INVALID_ADDR ((uint64_t)-1)
 
-/* 与 EfiBoot BootInfo 布局 / 地址约定保持一致 */
 #define CSOS_BOOT_INFO_ADDR 0x40000ULL
 #define CSOS_BOOT_INFO_MAGIC 0xC505B007ULL
 
@@ -37,9 +35,6 @@ typedef enum
     MEMORY_TYPE_OS_RESERVED_MAX = 0xFFFFFFFF
 } efi_memory_type;
 
-/* 与 UEFI 内存描述符布局一致。 */
-/* Type 后有 4 字节对齐填充。 */
-/* 遍历须按 descriptor_size 步进。 */
 typedef struct memory_descriptor
 {
     uint32_t type;
@@ -92,4 +87,4 @@ void free_pages(uint64_t addr, uint64_t n);
 uint64_t pmm_total_pages();
 uint64_t pmm_free_pages();
 
-#endif /* CSOS_MEMORY_PMM_H */
+#endif

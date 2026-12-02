@@ -3,7 +3,6 @@
 
 #include <kernel/memory/pmm.h>
 
-/* 页表项标志（与 x86-64 PTE 一致） */
 #define PTE_PRESENT (1ULL << 0)
 #define PTE_WRITABLE (1ULL << 1)
 #define PTE_USER (1ULL << 2)
@@ -11,8 +10,8 @@
 #define PTE_CACHE_DISABLE (1ULL << 4)
 #define PTE_ACCESSED (1ULL << 5)
 #define PTE_DIRTY (1ULL << 6)
-#define PTE_HUGE (1ULL << 7) /* PD/PDPT 大页 */
-#define PTE_GLOBAL (1ULL << 8) /* 本 OS 约定：MMIO 借用页标记。 */
+#define PTE_HUGE (1ULL << 7)
+#define PTE_GLOBAL (1ULL << 8)
 #define PTE_NX (1ULL << 63)
 
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ULL
@@ -25,15 +24,10 @@ void init_vmm(boot_info_t *boot);
 /* unmap 只去掉映射，不释放物理页。 */
 int map_page(uint64_t vaddr, uint64_t paddr, uint64_t flags);
 
-/* 地址空间根管理：master 为内核常驻表，active 为映射操作目标。 */
-/* 调度切任务时同步 CR3 与 active。 */
 uint64_t *vmm_master_pml4(void);
 uint64_t *vmm_active_pml4(void);
 void vmm_switch_active(uint64_t *root);
 
-/* 新建用户地址空间。 */
-/* 要求区间落在单个 PDPT 槽内。 */
-/* 失败返回 NULL。 */
 uint64_t *vmm_new_user_pml4(uint64_t start, uint64_t end);
 
 /* 把源用户区已映射页拷贝到目标。 */
@@ -63,4 +57,4 @@ int vmm_framebuffer_update(boot_info_t *boot);
 uint64_t read_cr2();
 uint64_t read_cr3();
 
-#endif /* CSOS_MEMORY_VMM_H */
+#endif

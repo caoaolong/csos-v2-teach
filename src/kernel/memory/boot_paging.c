@@ -7,7 +7,6 @@
 #define BOOT_IDENTITY_BYTES (512ULL * 1024 * 1024)
 #define BOOT_PT_POOL_PAGES 16u
 
-/* 引导代码放专用段 */
 #define BOOT_SECTION __attribute__((section(".text.boot_paging")))
 #define BOOT_BSS __attribute__((section(".bss.boot_paging")))
 
@@ -130,7 +129,6 @@ static BOOT_SECTION int boot_map_identity_huge()
 
 static BOOT_SECTION int boot_map_kernel_image()
 {
-    /* 不调用内核辅助函数，避免未映射访问 */
     uint64_t phys = (uint64_t)(uintptr_t)__kernel_phys_start;
     uint64_t virt = (uint64_t)(uintptr_t)__kernel_virt_start;
     uint64_t end = (uint64_t)(uintptr_t)__kernel_phys_end;

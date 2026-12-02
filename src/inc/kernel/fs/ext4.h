@@ -5,4 +5,4 @@
 
 extern const fs_driver_t ext4_driver;
 
-#endif /* CSOS_FS_EXT4_H */
+#endif

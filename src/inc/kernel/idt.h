@@ -5,14 +5,13 @@
 
 #define IDT_SIZE 0x100
 
-#define GATE_TYPE_IDT (0xE << 8)  /* 中断门描述符（64 位 IDT type=0xE），进入即关 IF */
-#define GATE_TYPE_TRAP (0xF << 8) /* 陷阱门描述符（type=0xF），进入不关 IF */
+#define GATE_TYPE_IDT (0xE << 8)
+#define GATE_TYPE_TRAP (0xF << 8)
 #define GATE_TYPE_SYSCALL (0xF << 8)
-#define GATE_ATTR_P (1 << 15)    /* 是否存在 */
-#define GATE_ATTR_DPL0 (0 << 13) /* 特权级 0 */
-#define GATE_ATTR_DPL3 (3 << 13) /* 特权级 3 */
+#define GATE_ATTR_P (1 << 15)
+#define GATE_ATTR_DPL0 (0 << 13)
+#define GATE_ATTR_DPL3 (3 << 13)
 
-/* 与 interrupt.S 压栈顺序一致（低地址 → 高地址） */
 typedef struct exception_frame
 {
     /* 手动压栈 */
@@ -41,7 +40,6 @@ typedef struct exception_frame
     uint64_t ss;
 } exception_frame_t;
 
-/* Long Mode：每个 IDT 项 16 字节 */
 typedef struct idt_entry
 {
     uint16_t offset_low;  /* handler[15:0] */
@@ -121,4 +119,4 @@ extern void interrupt_handler_yield(void);
 extern void interrupt_handler_spurious(void);
 extern void interrupt_handler_syscall(void);
 
-#endif /* CSOS_IDT_H */
+#endif

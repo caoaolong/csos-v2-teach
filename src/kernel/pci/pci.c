@@ -7,9 +7,8 @@
 
 static pci_dev_t g_pci_devs[PCI_MAX_DEVICES];
 static int g_pci_count;
-static uint8_t g_bus_seen[32]; /* 256 总线访问位图，防桥环路 */
+static uint8_t g_bus_seen[32];
 
-/* 配置地址：enable(31) bus(23:16) slot(15:11) func(10:8) offset(7:2) */
 static uint32_t pci_addr(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off)
 {
     return 0x80000000u | ((uint32_t)bus << 16) | ((uint32_t)slot << 11) |
@@ -43,7 +42,6 @@ uint8_t pci_cfg_read8(uint8_t bus, uint8_t slot, uint8_t func, uint8_t off)
     return (uint8_t)(v >> ((off & 3) * 8));
 }
 
-/* 探测一条 BAR 的地址与大小（写全 1 回读掩码，完事立即恢复原值） */
 static void pci_probe_bar(pci_dev_t *d, int idx, uint8_t off)
 {
     uint32_t orig = pci_cfg_read32(d->bus, d->slot, d->func, off);
@@ -55,10 +53,9 @@ static void pci_probe_bar(pci_dev_t *d, int idx, uint8_t off)
     szmask = pci_cfg_read32(d->bus, d->slot, d->func, off);
     pci_cfg_write32(d->bus, d->slot, d->func, off, orig);
     if (szmask == 0)
-        return; /* 该槽未实现 */
+        return;
     if (szmask & 1)
     {
-        /* I/O 端口：bit1:0 保留 */
         b->is_io = 1;
         b->is64 = 0;
         b->addr = orig & ~0x3u;
@@ -68,7 +65,6 @@ static void pci_probe_bar(pci_dev_t *d, int idx, uint8_t off)
     }
     if (((szmask >> 1) & 3) == 2)
     {
-        /* 64 位 MMIO：连吃两槽，高 32 位同样掩码探测 */
         uint32_t hi_orig = pci_cfg_read32(d->bus, d->slot, d->func, off + 4);
         uint32_t hi_mask;
         uint64_t mask;
@@ -84,7 +80,6 @@ static void pci_probe_bar(pci_dev_t *d, int idx, uint8_t off)
         b->present = 1;
         return;
     }
-    /* 32 位 MMIO：bit3:0 为标志位 */
     b->is_io = 0;
     b->is64 = 0;
     b->addr = orig & ~0xFu;
@@ -92,7 +87,6 @@ static void pci_probe_bar(pci_dev_t *d, int idx, uint8_t off)
     b->present = 1;
 }
 
-/* 记录一个功能号：读头部 + 逐条探测 BAR */
 static void pci_add_func(uint8_t bus, uint8_t slot, uint8_t func)
 {
     pci_dev_t *d;
@@ -130,20 +124,18 @@ static void pci_add_func(uint8_t bus, uint8_t slot, uint8_t func)
             pci_probe_bar(d, i, off);
             if (d->bars[i].is64)
             {
-                i++; /* 64 位占两槽 */
+                i++;
                 off += 4;
             }
         }
     }
     else if (d->header == 1)
     {
-        /* PCI 桥只看前两条 BAR */
         for (i = 0; i < 2; i++)
             pci_probe_bar(d, i, (uint8_t)(0x10 + i * 4));
     }
 }
 
-/* 递归扫总线：普通设备记录，桥跟进次级总线 */
 static void pci_scan_bus(uint8_t bus)
 {
     uint8_t slot;
@@ -159,7 +151,7 @@ static void pci_scan_bus(uint8_t bus)
         int nf;
 
         if (pci_cfg_read16(bus, slot, 0, 0x00) == 0xFFFF)
-            continue; /* 无设备 */
+            continue;
         hdr = pci_cfg_read8(bus, slot, 0, 0x0E);
         multi = (hdr & 0x80) != 0;
         nf = multi ? 8 : 1;
@@ -173,7 +165,7 @@ static void pci_scan_bus(uint8_t bus)
                 uint8_t secondary =
                     pci_cfg_read8(bus, slot, (uint8_t)func, 0x19);
 
-                pci_scan_bus(secondary); /* 桥下总线 */
+                pci_scan_bus(secondary);
             }
         }
     }

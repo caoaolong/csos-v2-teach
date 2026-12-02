@@ -65,7 +65,6 @@ static uint64_t part_rd64(const uint8_t *p)
     return (uint64_t)part_rd32(p) | ((uint64_t)part_rd32(p + 4) << 32);
 }
 
-/* CRC32 校验用 */
 static uint32_t part_crc32_update(uint32_t crc, const uint8_t *p, uint32_t len)
 {
     uint32_t i;
@@ -96,7 +95,6 @@ static char part_hexchar(uint8_t v)
     return (char)(v < 10 ? '0' + v : 'A' + (v - 10));
 }
 
-/* 格式化 GUID 字符串 */
 static void part_guid_str(const uint8_t *g, char *out)
 {
     static const uint8_t pos[16] = {3, 2, 1, 0, 5, 4, 7, 6,
@@ -116,7 +114,6 @@ static void part_guid_str(const uint8_t *g, char *out)
     out[i] = '\0';
 }
 
-/* 十进制追加到缓冲 */
 static uint32_t part_put_dec(char *buf, uint32_t n, uint32_t v)
 {
     char rev[10];
@@ -210,7 +207,6 @@ static void part_add_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *type_gui
     pd->count++;
 }
 
-/* 扩展分区链扫描 */
 static void part_scan_ext(part_disk_t *pd, uint8_t drive, uint64_t ext_base,
                           vdev_t *parent)
 {
@@ -252,7 +248,6 @@ static int part_mbr_has_protective(const uint8_t *mbr)
     return 0;
 }
 
-/* 按字节偏移读磁盘，处理跨扇区 */
 static int part_read_range(vdev_t *parent, uint64_t byte_off, uint8_t *out, uint32_t len)
 {
     uint8_t sec[PART_SEC_SIZE];
@@ -343,7 +338,6 @@ static int part_scan_gpt(part_disk_t *pd, uint8_t drive, const uint8_t *mbr,
         return has_protective ? 1 : 0;
     }
 
-    /* 先校验整表再解析 */
     entries_crc_calc = 0xffffffffu;
     for (s = 0; s < entries_secs; s++)
     {

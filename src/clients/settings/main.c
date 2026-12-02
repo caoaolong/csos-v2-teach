@@ -4,17 +4,14 @@
 #include <string.h>
 #include <unistd.h>
 
-/* settings：空设置窗口主循环（内容后续迭代）。
- * 合成背压照 fm 模式：整窗重画后置 in_flight，直到 FRAME_DONE 清零。 */
 
 static int g_frame_inflight;
 static int g_expose_pending;
 static uint32_t g_focused;
-static int g_ax; /* 跟踪的光标屏坐标（CURSOR 校准 + REL 累加） */
+static int g_ax;
 static int g_ay;
 static uint64_t g_last_click_ms;
 
-/* 点击路由：应用钮 → 应用；候选行 → 选中。返回 0 正常，-1 需重连 */
 static int click_at(int cx, int cy)
 {
     uint32_t ux = (uint32_t)(cx < 0 ? 0 : cx);
@@ -36,7 +33,7 @@ static int click_at(int cx, int cy)
         {
             g_sel = row - 1;
             dirty = 1;
-            g_status[0] = '\0'; /* 切候选清掉旧状态 */
+            g_status[0] = '\0';
         }
     }
     if (dirty)
@@ -162,7 +159,6 @@ int main()
             }
             if (h->type == COMP_MSG_CURSOR)
             {
-                /* 服务端绝对光标（屏坐标）：REL 累加的校准基点 */
                 if (h->len >= 8)
                 {
                     g_ax = (int)((uint32_t)payload[0] |

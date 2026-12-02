@@ -55,4 +55,4 @@ typedef struct elf64_phdr
     uint64_t p_align;
 } __attribute__((packed)) elf64_phdr_t;
 
-#endif /* CSOS_ELF_H */
+#endif

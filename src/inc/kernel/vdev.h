@@ -9,8 +9,8 @@
 
 typedef enum
 {
-    VDEV_CHAR = 1,  /* 字符设备 */
-    VDEV_BLOCK = 2, /* 块设备：固定块大小，可随机寻址 */
+    VDEV_CHAR = 1,
+    VDEV_BLOCK = 2,
 } vdev_type_t;
 
 #define VDEV_MAJOR_MEM 1
@@ -72,4 +72,4 @@ typedef struct vdev_listener
 void vdev_listen(vdev_listener_t *l);
 void vdev_unlisten(vdev_listener_t *l);
 
-#endif /* CSOS_VDEV_H */
+#endif

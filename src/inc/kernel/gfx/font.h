@@ -8,4 +8,4 @@
 
 const uint8_t *fb_font_glyph(char c);
 
-#endif /* CSOS_GFX_FONT_H */
+#endif

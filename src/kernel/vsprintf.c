@@ -1,7 +1,6 @@
 #include <kernel/kernel.h>
 #include <kernel/string.h>
 
-/* 不依赖 ctype 库 */
 #define is_digit(c) ((c) >= '0' && (c) <= '9')
 
 static int skip_atoi(const char **s)
@@ -13,15 +12,14 @@ static int skip_atoi(const char **s)
     return i;
 }
 
-#define ZEROPAD 1  /* 补零 */
-#define SIGN 2     /* 有符号长整型 */
-#define PLUS 4     /* 显示加号 */
-#define SPACE 8    /* 加号位补空格 */
-#define LEFT 16    /* 左对齐 */
-#define SPECIAL 32 /* 加 0x 前缀 */
-#define SMALL 64   /* 小写十六进制 */
+#define ZEROPAD 1
+#define SIGN 2
+#define PLUS 4
+#define SPACE 8
+#define LEFT 16
+#define SPECIAL 32
+#define SMALL 64
 
-/* 64 位无符号格式化 */
 static char *number(char *str, unsigned long long num, int base, int size, int precision, int type)
 {
     char c, sign, tmp[66];
@@ -86,10 +84,9 @@ static char *number(char *str, unsigned long long num, int base, int size, int p
     return str;
 }
 
-/* 按限定符取无符号参数 */
 static unsigned long long get_uint_arg(va_list args, int qualifier)
 {
-    if (qualifier == 'L') /* ll */
+    if (qualifier == 'L')
         return va_arg(args, unsigned long long);
     if (qualifier == 'l')
         return va_arg(args, unsigned long);
@@ -98,7 +95,7 @@ static unsigned long long get_uint_arg(va_list args, int qualifier)
 
 static long long get_int_arg(va_list args, int qualifier)
 {
-    if (qualifier == 'L') /* ll */
+    if (qualifier == 'L')
         return va_arg(args, long long);
     if (qualifier == 'l')
         return va_arg(args, long);
@@ -113,11 +110,11 @@ int vsprintf(char *buf, const char *fmt, va_list args)
     char *s;
     int *ip;
 
-    int flags; /* 传给 number 的标志 */
+    int flags;
 
-    int field_width; /* 输出字段宽度 */
-    int precision;   /* 整数最小位数，字符串最大字符数 */
-    int qualifier;   /* 整数长度修饰符 */
+    int field_width;
+    int precision;
+    int qualifier;
 
     for (str = buf; *fmt; ++fmt)
     {
@@ -127,10 +124,9 @@ int vsprintf(char *buf, const char *fmt, va_list args)
             continue;
         }
 
-        /* 解析标志 */
         flags = 0;
     repeat:
-        ++fmt; /* 跳过首个 % */
+        ++fmt;
         switch (*fmt)
         {
         case '-':
@@ -150,13 +146,11 @@ int vsprintf(char *buf, const char *fmt, va_list args)
             goto repeat;
         }
 
-        /* 取字段宽度 */
         field_width = -1;
         if (is_digit(*fmt))
             field_width = skip_atoi(&fmt);
         else if (*fmt == '*')
         {
-            /* 宽度取自下一参数 */
             field_width = va_arg(args, int);
             if (field_width < 0)
             {
@@ -165,7 +159,6 @@ int vsprintf(char *buf, const char *fmt, va_list args)
             }
         }
 
-        /* 取精度 */
         precision = -1;
         if (*fmt == '.')
         {
@@ -174,14 +167,12 @@ int vsprintf(char *buf, const char *fmt, va_list args)
                 precision = skip_atoi(&fmt);
             else if (*fmt == '*')
             {
-                /* 精度取自下一参数 */
                 precision = va_arg(args, int);
             }
             if (precision < 0)
                 precision = 0;
         }
 
-        /* 取转换限定符，支持 l/ll */
         qualifier = -1;
         if (*fmt == 'h' || *fmt == 'l' || *fmt == 'L')
         {

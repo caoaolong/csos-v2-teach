@@ -47,4 +47,4 @@ static inline void irq_restore(uint64_t flags)
         : "memory", "cc");
 }
 
-#endif /* CSOS_CPU_H */
+#endif

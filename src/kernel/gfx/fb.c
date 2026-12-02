@@ -2,9 +2,8 @@
 #include <kernel/gfx/layout.h>
 #include <kernel/serial.h>
 
-/* 像素格式定义 */
-#define FB_PIXEL_RGB 0 /* 内存顺序 R,G,B,X */
-#define FB_PIXEL_BGR 1 /* 内存顺序 B,G,R,X */
+#define FB_PIXEL_RGB 0
+#define FB_PIXEL_BGR 1
 
 uint32_t fb_pack_pixel(uint32_t xrgb, uint32_t format)
 {
@@ -14,11 +13,9 @@ uint32_t fb_pack_pixel(uint32_t xrgb, uint32_t format)
 
     if (format == FB_PIXEL_BGR)
     {
-        /* 小端存储转 BGR */
         return (r << 16) | (g << 8) | b;
     }
 
-    /* 小端存储转 RGB */
     return (b << 16) | (g << 8) | r;
 }
 
@@ -82,7 +79,6 @@ static void fb_draw_image_at(boot_info_t *boot,
                 continue;
 
             src = pixels[y * img_w + x];
-            /* 纯黑像素跳过以保留背景 */
             if (src == 0)
                 continue;
 
@@ -118,7 +114,6 @@ void fb_draw_logo_splash(boot_info_t *boot,
     if (boot == NULL || boot->framebuffer_base == 0 || pixels == NULL)
         return;
 
-    /* 与启动画面同公式，居中徽标 */
     fb_fill(boot, LOGO_SPLASH_BG_RGB);
     fb_draw_image_centered(boot, pixels, img_w, img_h);
 }

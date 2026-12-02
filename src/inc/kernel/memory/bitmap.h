@@ -25,4 +25,4 @@ int bitmap_test(const bitmap_t *bm, uint64_t index);
 /* 查找第一个为 0 的位，找不到返回 (uint64_t)-1 */
 uint64_t bitmap_find_first_clear(const bitmap_t *bm);
 
-#endif /* CSOS_MEMORY_BITMAP_H */
+#endif

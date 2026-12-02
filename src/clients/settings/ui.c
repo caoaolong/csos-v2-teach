@@ -2,8 +2,6 @@
 #include <stdio.h>
 #include <errno.h>
 
-/* 绘制：标题栏 + 分辨率候选行（cw_row 单选样式）+ 应用钮 + 状态行。
- * 候选表与 bochs 开机表对齐；驱动按显存 veto（ENOMEM 时状态行明示）。 */
 
 uint32_t g_wx;
 uint32_t g_wy;
@@ -18,7 +16,6 @@ long g_sel = 0;
 char g_status[128];
 int g_nrows = 0;
 
-/* 应用钮命中区（paint 时记录，click 据此路由） */
 static uint32_t g_apply_x0;
 static uint32_t g_apply_y0;
 static uint32_t g_apply_x1;
@@ -33,7 +30,6 @@ static const uint32_t g_modes[][2] = {
     {800, 600},
 };
 #define SET_NMODES_ARR (sizeof(g_modes) / sizeof(g_modes[0]))
-/* 编译期核对：候选档数须与 settings.h 的 SET_NMODES 一致 */
 typedef char set_nmodes_check[(SET_NMODES_ARR == SET_NMODES) ? 1 : -1];
 
 void cw_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
@@ -101,7 +97,6 @@ int send_text(uint32_t x, uint32_t y, uint32_t color,
     return (int)comp_send(g_cmdfd, COMP_MSG_TEXT, p, 14 + n);
 }
 
-/* u32 转十进制（栈缓冲，调用方保证 12B） */
 static unsigned long put_dec(char *out, uint32_t v)
 {
     char rev[10];
@@ -158,7 +153,6 @@ static int draw_modes(uint32_t y0)
         r.state = (i == (unsigned long)g_sel) ? CW_ROW_SELECTED
                                               : CW_ROW_IDLE;
         cw_row_paint(&r);
-        /* label 是栈缓冲：paint 内同步消费，返回即失效无妨 */
         (void)cur;
     }
     return 0;
@@ -214,7 +208,6 @@ static int draw_status(uint32_t y0)
     return send_text(4, y0, 0x00888888u, g_status, n);
 }
 
-/* 内容行号：0=标题，1..N=候选，N+1=应用，N+2=状态 */
 long ui_row_at(int cy)
 {
     long r;
@@ -281,7 +274,7 @@ int ui_do_apply(void)
         }
         printf("settings: modeset %ux%u failed errno=%d\n",
                g_modes[g_sel][0], g_modes[g_sel][1], errno);
-        return 0; /* 留状态行展示，不重连 */
+        return 0;
     }
 }
 

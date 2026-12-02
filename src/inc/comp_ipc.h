@@ -6,31 +6,25 @@
 #define COMP_CMD_FIFO "/pipe/comp-cmd"
 #define COMP_EVT_FIFO "/pipe/comp-evt"
 
-#define COMP_IPC_MAGIC 0x43504943u /* 'CPIC' */
+#define COMP_IPC_MAGIC 0x43504943u
 
 #define COMP_FONT_W 8
 #define COMP_FONT_H 16
 
-/* C→S 渲染命令（窗口相对坐标，color 为 XRGB 0x00RRGGBB） */
-#define COMP_MSG_FILL 1 /* payload: u32 x,y,w,h,color */
-#define COMP_MSG_TEXT 2 /* payload: u32 x,y,color; u16 len; u8 bytes[len] */
-/* C→S 窗口管理 */
-#define COMP_MSG_CREATE 3   /* payload: comp_create_req */
-#define COMP_MSG_DESTROY 4  /* 空 payload */
-#define COMP_MSG_MOVE_REQ 5 /* payload: u32 x,y（屏坐标，建议值） */
-/* S→C */
-#define COMP_MSG_WIN_GEOM 3 /* payload: comp_win_t */
-#define COMP_MSG_FOCUS 4    /* payload: u32 focused（0/1） */
-#define COMP_MSG_EXPOSE 5   /* payload: comp_rect（窗口相对 damage 区，全 0=整窗） */
-#define COMP_MSG_EVTS 2     /* payload: input_event_t[n]（见 input.h，原样转发） */
-#define COMP_MSG_CURSOR 6   /* payload: comp_cursor_t（光标绝对屏坐标，已钳制） */
-#define COMP_MSG_CLOSE 7    /* S→C 关窗通知：空 payload；客户端回 DESTROY 后退出 */
-#define COMP_MSG_WIN_ASSIGN 8 /* rendezvous 应答：payload u32 win_id，后续走私有对 */
-#define COMP_MSG_FRAME_DONE 9 /* S→C 合成确认：payload u32 frame_seq；客户端据此
-                               * 合并未上屏的重画请求（背压），丢失无害
-                               * （下一次确认自然超前，见 evt_send 丢弃语义） */
+#define COMP_MSG_FILL 1
+#define COMP_MSG_TEXT 2
+#define COMP_MSG_CREATE 3
+#define COMP_MSG_DESTROY 4
+#define COMP_MSG_MOVE_REQ 5
+#define COMP_MSG_WIN_GEOM 3
+#define COMP_MSG_FOCUS 4
+#define COMP_MSG_EXPOSE 5
+#define COMP_MSG_EVTS 2
+#define COMP_MSG_CURSOR 6
+#define COMP_MSG_CLOSE 7
+#define COMP_MSG_WIN_ASSIGN 8
+#define COMP_MSG_FRAME_DONE 9
 
-/* 私有管道命名：id 为服务端分配的窗口序号（单调递增，永不复用） */
 #define COMP_CMD_PAT "/pipe/comp-cmd."
 #define COMP_EVT_PAT "/pipe/comp-evt."
 
@@ -88,7 +82,6 @@ typedef struct comp_rect
     uint32_t h;
 } comp_rect_t;
 
-/* 服务端分配的窗口：客户区 rect（屏坐标）+ 字号 scale */
 typedef struct comp_win
 {
     uint32_t x;
@@ -98,7 +91,6 @@ typedef struct comp_win
     uint32_t scale;
 } comp_win_t;
 
-/* 客户端建窗请求：期望客户区尺寸（0=最大化）；name 为标题栏文本 */
 typedef struct comp_create_req
 {
     uint32_t w;
@@ -106,7 +98,6 @@ typedef struct comp_create_req
     char name[32];
 } comp_create_req_t;
 
-/* 服务端光标位置：绝对屏坐标（钳制后），客户端直接同步 */
 typedef struct comp_cursor
 {
     uint32_t x;
@@ -124,7 +115,7 @@ static inline long comp_write_all(int fd, const void *buf, unsigned long len)
         long r = write(fd, p + off, len - off);
 
         if (r == 0)
-            return -1; /* 对端全关 */
+            return -1;
         if (r < 0)
             return -1;
         off += (unsigned long)r;
@@ -132,9 +123,6 @@ static inline long comp_write_all(int fd, const void *buf, unsigned long len)
     return 0;
 }
 
-/* 阻塞读满 len 字节（O_NONBLOCK fd 无数据时 yield 重试，而非直接失败；
- * 对端关闭返回 -1）。注意普通 read() 读空回 EAGAIN，这里必须重试，
- * 否则“发完 CREATE 立刻读 WIN_GEOM”这种时序必 competing 失败。 */
 static inline long comp_read_all(int fd, void *buf, unsigned long len)
 {
     char *p = (char *)buf;
@@ -147,7 +135,7 @@ static inline long comp_read_all(int fd, void *buf, unsigned long len)
         errno = 0;
         r = read(fd, p + off, len - off);
         if (r == 0)
-            return -1; /* EOF：对端全关 */
+            return -1;
         if (r < 0)
         {
             if (errno == EAGAIN)
@@ -233,17 +221,15 @@ static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out
     comp_hdr_t h;
     unsigned long total;
 
-    /* 先把本次可读的全吞进来 */
     errno = 0;
     rr = read(fd, r->buf + r->n, (unsigned long)(COMP_RBUFSZ - r->n));
     if (rr == 0)
-        return -1; /* EOF：写端全关 */
+        return -1;
     if (rr > 0)
         r->n += (unsigned long)rr;
     else if (r->n == 0)
         return 0;
 
-    /* 按 magic 重同步 */
     off = 0;
     while (off + sizeof(comp_hdr_t) <= r->n)
     {
@@ -258,14 +244,12 @@ static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out
     }
     if (off > 0)
     {
-        /* 丢弃魔数前的垃圾 */
         for (i = 0; i + off < r->n; i++)
             r->buf[i] = r->buf[i + off];
         r->n -= off;
     }
     if (r->n < sizeof(comp_hdr_t))
     {
-        /* 缓冲已满还无魔数时直接清空 */
         if (r->n == COMP_RBUFSZ)
             r->n = 0;
         return 0;
@@ -279,14 +263,13 @@ static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out
     total = sizeof(comp_hdr_t) + h.len;
     if (h.len > COMP_MAX_PAYLOAD || total > COMP_RBUFSZ)
     {
-        r->n = 0; /* 畸形帧长：清空重同步 */
+        r->n = 0;
         return 0;
     }
     if (r->n < total)
-        return 0; /* 等 payload */
+        return 0;
     if ((unsigned long)h.len > payload_cap)
     {
-        /* 装不下：整帧丢弃 */
         for (i = 0; i + total < r->n; i++)
             r->buf[i] = r->buf[i + total];
         r->n -= total;
@@ -301,4 +284,4 @@ static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out
     return 1;
 }
 
-#endif /* CSOS_COMP_IPC_H */
+#endif

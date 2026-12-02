@@ -8,7 +8,6 @@
 #include <kernel/timer.h>
 #include <kernel/vdev.h>
 
-/* PS/2 鼠标：标准 3 字节包，转 input 事件 */
 
 #define AUX_DATA 0x60
 #define AUX_STATUS 0x64
@@ -16,7 +15,7 @@
 
 #define AUX_STAT_OBF (1u << 0)
 #define AUX_STAT_IBF (1u << 1)
-#define AUX_STAT_MOUSE (1u << 5) /* OBF 来源，1 为鼠标 */
+#define AUX_STAT_MOUSE (1u << 5)
 
 #define AUX_CMD_ENABLE_PORT2 0xA8
 #define AUX_CMD_WRITE_AUX 0xD4
@@ -37,13 +36,12 @@ static uint32_t g_mouse_head;
 static uint32_t g_mouse_tail;
 static uint32_t g_mouse_count;
 static spinlock_t g_mouse_lock = SPINLOCK_INIT;
-static uint32_t g_mouse_buttons; /* 上一组按键电平 */
+static uint32_t g_mouse_buttons;
 
-/* 包组装状态，已收字节数 */
 static uint8_t g_pkt[3];
 static uint32_t g_pkt_idx;
 
-static int mouse_available; /* 初始化成功标志 */
+static int mouse_available;
 
 static void mouse_wait_ibf_clear()
 {
@@ -52,11 +50,10 @@ static void mouse_wait_ibf_clear()
     while ((inb(AUX_STATUS) & AUX_STAT_IBF) != 0)
     {
         if (--spins == 0)
-            return; /* 鼠标缺席不连累键盘 */
+            return;
     }
 }
 
-/* 读一字节应答，超时返回 -1 */
 static int mouse_read_byte()
 {
     int spins = 100000;
@@ -77,7 +74,6 @@ static void mouse_write_aux(uint8_t cmd)
     outb(AUX_DATA, cmd);
 }
 
-/* 发命令等 ACK，成功返回 0 */
 static int mouse_cmd_ack(uint8_t cmd)
 {
     int r;
@@ -107,7 +103,6 @@ void handler_mouse(exception_frame_t *frame)
     }
     if ((status & AUX_STAT_MOUSE) == 0)
     {
-        /* 非鼠标字节留给键盘处理 */
         lapic_eoi();
         return;
     }
@@ -116,7 +111,7 @@ void handler_mouse(exception_frame_t *frame)
     if (g_pkt_idx == 0 && (b & 0x08) == 0)
     {
         lapic_eoi();
-        return; /* 首字节失步丢弃 */
+        return;
     }
     g_pkt[g_pkt_idx++] = b;
     if (g_pkt_idx < 3)
@@ -134,18 +129,16 @@ void handler_mouse(exception_frame_t *frame)
         uint64_t now;
         uint64_t flags;
 
-        /* 溢出钳制保方向 */
         if (g_pkt[0] & 0x40)
             dx = dx >= 0 ? 255 : -255;
         if (g_pkt[0] & 0x80)
             dy = dy >= 0 ? 255 : -255;
-        dy = -dy; /* 翻转 Y 方向 */
+        dy = -dy;
 
         now = uptime_ms();
         flags = spin_lock_irqsave(&g_mouse_lock);
         changed = buttons ^ g_mouse_buttons;
         g_mouse_buttons = buttons;
-        /* 中断上下文直接入队，满则丢弃 */
 #define MOUSE_PUSH(t, c, v)                                     \
     do                                                          \
     {                                                           \
@@ -185,7 +178,6 @@ void init_mouse()
     uint8_t cfg;
     int r;
 
-    /* 开第二端口 */
     mouse_wait_ibf_clear();
     outb(AUX_CMD, AUX_CMD_ENABLE_PORT2);
 
@@ -198,13 +190,12 @@ void init_mouse()
         return;
     }
     cfg = (uint8_t)r;
-    cfg |= (1u << 1); /* 开第二端口中断 */
+    cfg |= (1u << 1);
     mouse_wait_ibf_clear();
     outb(AUX_CMD, AUX_CMD_WRITE_CFG);
     mouse_wait_ibf_clear();
     outb(AUX_DATA, cfg);
 
-    /* 复位应答为 FA AA 00 */
     mouse_write_aux(MOUSE_CMD_RESET);
     if (mouse_read_byte() != AUX_REPLY_ACK ||
         mouse_read_byte() != 0xAA || mouse_read_byte() != 0x00)
@@ -235,7 +226,7 @@ static int64_t mouse_read(vdev_t *dev, vfs_file_t *f, void *buf, uint64_t len)
     (void)f;
     if (len == 0)
         return 0;
-    len -= len % sizeof(input_event_t); /* 只给完整事件 */
+    len -= len % sizeof(input_event_t);
     if (len == 0)
         return VFS_ERR_INVAL;
 
@@ -258,7 +249,7 @@ static int64_t mouse_write(vdev_t *dev, vfs_file_t *f, const void *buf, uint64_t
     (void)f;
     (void)buf;
     (void)len;
-    return VFS_ERR_NOTSUP; /* 纯输入设备不可写 */
+    return VFS_ERR_NOTSUP;
 }
 
 static const vdev_char_ops_t g_mouse_ops = {

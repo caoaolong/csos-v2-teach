@@ -220,7 +220,6 @@ static void parse_madt_entries(const acpi_madt_t *madt)
             break;
 
         case MADT_LOCAL_X2APIC:
-            /* 本阶段跳过 */
             break;
 
         default:

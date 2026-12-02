@@ -4,7 +4,6 @@
 #include <string.h>
 #include <stdint.h>
 
-/* cat：顺序倾倒文件到 stdout；无参报错（v1 不读 stdin） */
 
 static uint8_t g_buf[512];
 
@@ -34,7 +33,6 @@ static int cat_one(const char *path)
             close((int)fd);
             return -1;
         }
-        /* 经由 stdout 管道回 term 窗；管道满时短写，重试余量 */
         while (off < (unsigned long)n)
         {
             long w = write(STDOUT_FILENO, g_buf + off,

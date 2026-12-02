@@ -1,9 +1,7 @@
 #include "comp.h"
 #include "widget.h"
 
-/* 全局按钮组件实现：全部用整数运算画“圆�?+ 描边 + 高光”的扁平按钮�? * 颜色不做 alpha 混合（帧缓冲�?XRGB），明暗一律按百分比调色�?*/
 
-/* 按百分比提亮/压暗（pct �?提亮，负=压暗�?*/
 static uint32_t shade(uint32_t c, int pct)
 {
     int r = (int)((c >> 16) & 0xFFu);
@@ -28,7 +26,6 @@ static uint32_t shade(uint32_t c, int pct)
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
-/* 圆角矩形填充：上�?rad 行按 45° 削角（整数、无浮点�?*/
 static void bevel_fill(const comp_rect_t *r, uint32_t rad, uint32_t color,
                        const comp_rect_t *clip)
 {
@@ -51,7 +48,6 @@ static void bevel_fill(const comp_rect_t *r, uint32_t rad, uint32_t color,
     }
 }
 
-/* 画按钮底：描�?+ 面色 + 内高�?内阴�?*/
 static void paint_face(const comp_rect_t *r, uint32_t face, int pressed,
                        const comp_rect_t *clip)
 {
@@ -78,7 +74,6 @@ static void paint_face(const comp_rect_t *r, uint32_t face, int pressed,
     inner.h = r->h - 2;
     bevel_fill(&inner, rad > 1 ? rad - 1 : 0, face, clip);
 
-    /* 1px 内高光（�?左）与内阴影（下/右）：按下时互换，形成凹陷感 */
     if (inner.w <= 2 * rad + 2 || inner.h <= 2 * rad + 2)
         return;
     x0 = inner.x + rad;
@@ -127,7 +122,6 @@ static void icon_max(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
     comp_fill_clip(x + n - t, y, t, n, color, clip);
 }
 
-/* 还原图标：后框右上、前框左下；前框先填面色遮住后框重叠部分 */
 static void icon_restore(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
                          uint32_t color, uint32_t face,
                          const comp_rect_t *clip)
@@ -212,7 +206,7 @@ void btn_paint(const button_t *b)
     if (b->style == BTN_STYLE_CAPTION)
     {
         if (b->state == BTN_STATE_IDLE)
-            face = 0; /* 常态透明：只留图标，悬停才浮出按钮面 */
+            face = 0;
         else if (b->danger)
             face = pressed ? 0x00B00E1Bu : 0x00E81123u;
         else

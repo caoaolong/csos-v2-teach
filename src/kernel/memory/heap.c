@@ -3,13 +3,12 @@
 #include <kernel/serial.h>
 #include <stdint.h>
 
-#define HEAP_MAGIC 0x48454150u /* 魔数 */
+#define HEAP_MAGIC 0x48454150u
 #define HEAP_ALIGN 16u
 #define HEAP_INIT_PAGES 4u
 
 #define HEAP_MIN_TOTAL (sizeof(heap_block_t) + HEAP_ALIGN)
 
-/* 块头 32 字节保证对齐 */
 typedef struct heap_block
 {
     size_t size; /* 整块大小 */
@@ -47,7 +46,6 @@ static void *block_payload(heap_block_t *block)
     return (void *)(block + 1);
 }
 
-/* 按地址插入并合并相邻空块 */
 static void freelist_insert(heap_block_t *block)
 {
     heap_block_t *prev = NULL;
@@ -68,7 +66,6 @@ static void freelist_insert(heap_block_t *block)
         prev->next_free = block;
     block->next_free = cur;
 
-    /* 与后块合并 */
     if (cur != NULL &&
         (uint8_t *)block + block->size == (uint8_t *)cur)
     {
@@ -77,7 +74,6 @@ static void freelist_insert(heap_block_t *block)
         cur->magic = 0;
     }
 
-    /* 与前块合并 */
     if (prev != NULL &&
         (uint8_t *)prev + prev->size == (uint8_t *)block)
     {

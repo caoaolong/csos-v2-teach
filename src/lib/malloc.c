@@ -2,8 +2,6 @@
 #include "unistd.h"
 #include "string.h"
 
-/* K&R 空闲链表堆分配器：sbrk 按字节申请，free 合并相邻块 */
-/* 堆顶空闲块整块归还内核（单任务无锁） */
 
 typedef long Align;
 
@@ -20,10 +18,9 @@ typedef union header Header;
 
 static Header base;
 static Header *freep = (Header *)0;
-/* morecore 经 free 挂链时抑制 trim */
 static int no_trim = 0;
 
-#define NALLOC 1024 /* 每次向内核多要的最小单位数（含头） */
+#define NALLOC 1024
 
 static void trim_heap_top(void)
 {
@@ -49,7 +46,7 @@ static void trim_heap_top(void)
                 prev->s.next = p->s.next;
                 freep = prev;
             }
-            sbrk((char *)p - top); /* 整块归还；失败则保留已摘链 */
+            sbrk((char *)p - top);
             return;
         }
         if (p == freep)
@@ -59,7 +56,6 @@ static void trim_heap_top(void)
     }
 }
 
-/* 向内核要至少 nunits 个 Header，挂入空闲链 */
 static Header *morecore(unsigned long nunits)
 {
     char *p;
@@ -127,7 +123,7 @@ void free(void *ap)
     for (p = freep; !(bp > p && bp < p->s.next); p = p->s.next)
     {
         if (p >= p->s.next && (bp > p || bp < p->s.next))
-            break; /* 环绕：bp 在链首尾之外 */
+            break;
     }
     if (bp + bp->s.size == p->s.next)
     {
@@ -157,7 +153,7 @@ void *calloc(unsigned long nmemb, unsigned long size)
         nmemb = size = 1;
     total = nmemb * size;
     if (size != 0 && total / size != nmemb)
-        return (void *)0; /* 乘法溢出 */
+        return (void *)0;
     p = malloc(total);
     if (p != (void *)0)
         memset(p, 0, total);

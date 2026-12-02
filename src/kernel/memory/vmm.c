@@ -72,7 +72,6 @@ static uint64_t *table_from_entry(uint64_t entry)
 {
     if (!(entry & PTE_PRESENT))
         return NULL;
-    /* 恒等映射下直接转指针 */
     return (uint64_t *)(uintptr_t)pte_addr(entry);
 }
 
@@ -82,7 +81,6 @@ static uint64_t *get_or_alloc_table(uint64_t *parent, uint64_t index)
 
     if (parent[index] & PTE_PRESENT)
     {
-        /* 大页不可细分 */
         if (parent[index] & PTE_HUGE)
             return NULL;
         return table_from_entry(parent[index]);
@@ -97,7 +95,6 @@ static uint64_t *get_or_alloc_table(uint64_t *parent, uint64_t index)
     return (uint64_t *)page;
 }
 
-/* 显存描述，供设备与映射查询 */
 static uint64_t g_fb_base;
 static uint64_t g_fb_size;
 static uint32_t g_fb_width;
@@ -147,8 +144,6 @@ static int map_framebuffer(boot_info_t *boot)
     return 0;
 }
 
-/* 运行时改分辨率：重定显存描述并补映射（只增不减，幂等）。
- * base 须与开机同一 LFB；pitch 按 w*4。compositor 重读 /dev/fb0 即跟上。 */
 int vmm_framebuffer_resize(uint64_t base, uint32_t w, uint32_t h)
 {
     uint64_t size;
@@ -197,8 +192,6 @@ void vmm_framebuffer_info(uint64_t *base_out, uint64_t *size_out,
         *phys_h_mm_out = g_fb_phys_h_mm;
 }
 
-/* boot_info 的显存描述被后端改写后重缓存重映射（virtio-gpu 的
- * pmode 跟随在 init_vmm 之后才定下最终后备缓冲）。幂等。 */
 int vmm_framebuffer_update(boot_info_t *boot)
 {
     return map_framebuffer(boot);
@@ -259,7 +252,7 @@ uint64_t *vmm_master_pml4(void)
 static unsigned vmm_cpu_slot()
 {
     if (!lapic_ready())
-        return 0; /* init_lapic 之前只有 BSP 在跑，统一走 0 号槽 */
+        return 0;
     return (unsigned)(lapic_id() & 0xFFu);
 }
 
@@ -279,12 +272,10 @@ void vmm_switch_active(uint64_t *root)
     cpu = vmm_cpu_slot();
     if (root == g_active_pml4[cpu])
         return;
-    /* 内核映射相同，切页表安全 */
     load_cr3((uint64_t)(uintptr_t)root);
     g_active_pml4[cpu] = root;
 }
 
-/* 拆除用户区间映射并归还物理页 */
 void unmap_user_range(uint64_t start, uint64_t end)
 {
     uint64_t *root = vmm_active_pml4();
@@ -304,7 +295,7 @@ void unmap_user_range(uint64_t start, uint64_t end)
         uint64_t e;
 
         if (va + PAGE_SIZE < va)
-            break; /* 地址回绕 */
+            break;
         if (!(pml4e & PTE_PRESENT) || (pml4e & PTE_HUGE))
             continue;
         pdpt = table_from_entry(pml4e);
@@ -326,7 +317,7 @@ void unmap_user_range(uint64_t start, uint64_t end)
         if (!(e & PTE_PRESENT) || !(e & PTE_USER) || (e & PTE_HUGE))
             continue;
         if (!(e & PTE_GLOBAL))
-            free_page(e & PTE_ADDR_MASK); /* MMIO 页只拆映射不归还 */
+            free_page(e & PTE_ADDR_MASK);
         pt[(va >> 12) & 0x1FF] = 0;
         invlpg(va);
     }
@@ -345,7 +336,6 @@ void init_vmm(boot_info_t *boot)
         return;
     }
 
-    /* PML4：长模式下4级分页的最顶层目录 */
     pml4_page = (void *)alloc_page();
     if (pml4_page == NULL)
     {
@@ -356,7 +346,6 @@ void init_vmm(boot_info_t *boot)
     kernel_memset(pml4_page, 0, (uint32_t)PAGE_SIZE);
     kernel_pml4 = (uint64_t *)pml4_page;
 
-    /* 建表后切换页表 */
     for (pa = 0; pa < phys_end; pa += PAGE_SIZE)
     {
         if (map_page(pa, pa, PTE_PRESENT | PTE_WRITABLE) != 0)
@@ -377,14 +366,13 @@ void init_vmm(boot_info_t *boot)
 
     load_cr3((uint64_t)(uintptr_t)kernel_pml4);
     flush_tlb_all();
-    g_active_pml4[0] = kernel_pml4; /* 此刻只有 BSP：置 0 号槽 */
+    g_active_pml4[0] = kernel_pml4;
 
     log_success("VMM", "CR3=0x%llx identity 0x0-0x%llx kernel virt=0x%llx phys=0x%llx-0x%llx\n",
                 read_cr3(), phys_end,
                 kernel_virt_start(), kernel_phys_start(), kernel_phys_end());
 }
 
-/* 用户区须落在单个页表槽内 */
 static int user_slot_ok(uint64_t start, uint64_t end, uint64_t *slot_out)
 {
     uint64_t s = (start >> 30) & 0x1FF;
@@ -468,7 +456,7 @@ int vmm_clone_user_range(uint64_t *dst_pml4, uint64_t *src_pml4,
     if (src_pdpt == NULL || dst_pdpt == NULL)
         return -1;
     if (!(src_pdpt[slot] & PTE_PRESENT))
-        return 0; /* 源为空无需拷贝 */
+        return 0;
     if (!(dst_pdpt[slot] & PTE_PRESENT) || (dst_pdpt[slot] & PTE_HUGE))
         return -1;
     src_pd = table_from_entry(src_pdpt[slot]);
@@ -494,7 +482,6 @@ int vmm_clone_user_range(uint64_t *dst_pml4, uint64_t *src_pml4,
         if (dpt == NULL)
             return -1;
         kernel_memset(dpt, 0, (uint32_t)PAGE_SIZE);
-        /* 先挂链再拷页 */
         dst_pd[pdi] = ((uint64_t)(uintptr_t)dpt) | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
         for (li = 0; li < 512; li++)
         {
@@ -503,10 +490,10 @@ int vmm_clone_user_range(uint64_t *dst_pml4, uint64_t *src_pml4,
             if (!(le & PTE_PRESENT) || (le & PTE_HUGE))
                 continue;
             if (le & PTE_GLOBAL)
-                continue; /* MMIO 页不克隆 */
+                continue;
             if (!(le & PTE_USER))
             {
-                dpt[li] = le; /* 非用户页共享映射 */
+                dpt[li] = le;
                 continue;
             }
             {
@@ -563,7 +550,7 @@ void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end)
 
                             if ((le & PTE_PRESENT) && (le & PTE_USER) &&
                                 !(le & PTE_HUGE) && !(le & PTE_GLOBAL))
-                                free_page(le & PTE_ADDR_MASK); /* MMIO 页不归还 */
+                                free_page(le & PTE_ADDR_MASK);
                         }
                         free_page((uint64_t)(uintptr_t)pt);
                     }

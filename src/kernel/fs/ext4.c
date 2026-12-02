@@ -8,28 +8,22 @@
 #define EXT4_EH_MAGIC 0xf30au
 #define EXT4_ROOT_INO 2u
 
-/* 支持的不兼容特性子集 */
 #define EXT4_FT_FILETYPE 0x0002u
 #define EXT4_FT_EXTENTS 0x0040u
 #define EXT4_FT_64BIT 0x0080u
 #define EXT4_INCOMPAT_SUPP (EXT4_FT_FILETYPE | EXT4_FT_EXTENTS | EXT4_FT_64BIT)
 
-/* 索引节点标志 */
 #define EXT4_EXTENTS_FL 0x00080000u
 
-/* 文件类型掩码 */
 #define EXT4_S_IFMT 0xf000u
 #define EXT4_S_IFDIR 0x4000u
 #define EXT4_S_IFREG 0x8000u
 #define EXT4_S_IFLNK 0xa000u
 
-/* 目录项类型 */
 #define EXT4_FT_DIR 2u
 
-/* 仅支持 512 字节块设备 */
 #define EXT4_DEV_BLK 512u
 
-/* 未初始化 extent 标志位 */
 #define EXT4_EE_UNINIT 0x8000u
 #define EXT4_EE_LEN_MASK 0x7fffu
 
@@ -72,7 +66,6 @@ static uint32_t ext4_rd32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-/* 块号换算设备地址读写 */
 static int ext4_read_fs_blocks(ext4_sb_t *sb, uint64_t fsblk, uint32_t count, void *buf)
 {
     uint64_t lba;
@@ -93,7 +86,7 @@ static uint64_t ext4_itab_block(ext4_sb_t *sb, uint32_t group)
     uint64_t lo = ext4_rd32(d + 8);
 
     if (sb->is_64bit)
-        lo |= (uint64_t)ext4_rd32(d + 40) << 32; /* 高位表地址 */
+        lo |= (uint64_t)ext4_rd32(d + 40) << 32;
     return lo;
 }
 
@@ -116,7 +109,7 @@ static int ext4_read_inode(ext4_sb_t *sb, uint32_t ino, ext4_inode_t *out)
     fsblk = ext4_itab_block(sb, group) + off / sb->bs;
     inner = off % sb->bs;
     if (inner + sb->inode_size > sb->bs)
-        return VFS_ERR_NOTSUP; /* 节点跨块不支持 */
+        return VFS_ERR_NOTSUP;
 
     blk = (uint8_t *)kmalloc(sb->bs);
     if (!blk)
@@ -140,7 +133,6 @@ static int ext4_read_inode(ext4_sb_t *sb, uint32_t ino, ext4_inode_t *out)
     return VFS_OK;
 }
 
-/* extent 树单层查找 */
 static int ext4_map_walk(const uint8_t *node, uint32_t node_len, uint32_t lb,
                          uint64_t *phys_out, int *uninit_out,
                          ext4_sb_t *sb, uint8_t *scratch, int depth_left)
@@ -180,13 +172,12 @@ static int ext4_map_walk(const uint8_t *node, uint32_t node_len, uint32_t lb,
                 return VFS_OK;
             }
         }
-        return VFS_ERR_NOENT; /* 空洞 */
+        return VFS_ERR_NOENT;
     }
 
     if (depth_left <= 0 || depth > EXT4_MAX_DEPTH)
         return VFS_ERR_INVAL;
     {
-        /* 取覆盖逻辑块的索引项 */
         const uint8_t *e = node + 12;
         const uint8_t *best = NULL;
         uint64_t child;
@@ -210,17 +201,15 @@ static int ext4_map_walk(const uint8_t *node, uint32_t node_len, uint32_t lb,
     }
 }
 
-/* 逻辑块转物理块，空洞返回缺失 */
 static int ext4_map(ext4_sb_t *sb, const ext4_inode_t *ino, uint32_t lb,
                     uint64_t *phys_out, int *uninit_out, uint8_t *scratch)
 {
     if ((ino->flags & EXT4_EXTENTS_FL) == 0)
-        return VFS_ERR_NOTSUP; /* 非 extent 文件不支持 */
+        return VFS_ERR_NOTSUP;
     return ext4_map_walk(ino->blk, 60, lb, phys_out, uninit_out, sb, scratch,
                          EXT4_MAX_DEPTH);
 }
 
-/* 取下一条有效目录项 */
 static int ext4_dir_next(ext4_sb_t *sb, const ext4_inode_t *dir, uint64_t *off,
                          uint32_t *ino_out, uint32_t *ftype_out,
                          char *name_out, uint32_t name_size)
@@ -244,7 +233,6 @@ static int ext4_dir_next(ext4_sb_t *sb, const ext4_inode_t *dir, uint64_t *off,
         rc = ext4_map(sb, dir, lb, &phys, &uninit, blk);
         if (rc == VFS_ERR_NOENT || rc == VFS_ERR_NOTSUP)
         {
-            /* 空洞整块跳过 */
             *off = ((uint64_t)lb + 1) * sb->bs;
             continue;
         }
@@ -261,7 +249,6 @@ static int ext4_dir_next(ext4_sb_t *sb, const ext4_inode_t *dir, uint64_t *off,
             kernel_memset(blk, 0, sb->bs);
         }
 
-        /* 块内沿链扫描 */
         while (pos + 8 <= sb->bs)
         {
             uint32_t ino = ext4_rd32(blk + pos);
@@ -272,7 +259,7 @@ static int ext4_dir_next(ext4_sb_t *sb, const ext4_inode_t *dir, uint64_t *off,
 
             if (rec < 8 || pos + rec > sb->bs)
             {
-                rc = VFS_ERR_INVAL; /* 目录损坏 */
+                rc = VFS_ERR_INVAL;
                 goto out;
             }
             *off = (uint64_t)lb * sb->bs + pos + rec;
@@ -301,7 +288,6 @@ static int ext4_dir_next(ext4_sb_t *sb, const ext4_inode_t *dir, uint64_t *off,
             rc = VFS_OK;
             goto out;
         }
-        /* 无有效项则继续下一块 */
     }
     rc = VFS_ERR_NOENT;
 
@@ -320,7 +306,6 @@ static int ext4_name_eq(const char *entry, const char *comp, uint32_t len)
     return entry[len] == '\0';
 }
 
-/* 路径查找，链接类型不支持 */
 static int ext4_lookup(ext4_sb_t *sb, const char *rel, uint32_t *ino_out)
 {
     uint32_t ino = EXT4_ROOT_INO;
@@ -376,7 +361,6 @@ static int ext4_lookup(ext4_sb_t *sb, const char *rel, uint32_t *ino_out)
                 ext4_inode_t t;
                 uint16_t mt;
 
-                /* 非常规类型直接拒绝 */
                 rc = ext4_read_inode(sb, e_ino, &t);
                 if (rc != VFS_OK)
                     return rc;
@@ -426,13 +410,12 @@ static int ext4_mount(vfs_mount_t *m, const char *dev)
     kernel_memset(sb, 0, (uint32_t)sizeof(*sb));
     sb->dev = vd;
 
-    /* 超级块在字节偏移 1024 */
     rc = vd->bops->read_blocks(vd, 2, 2, sec);
     if (rc != 0)
         goto fail;
     if (ext4_rd16(sec + 56) != EXT4_MAGIC)
     {
-        rc = VFS_ERR_NODEV; /* 非 ext4 交自动挂载重试 */
+        rc = VFS_ERR_NODEV;
         goto fail;
     }
 
@@ -469,14 +452,14 @@ static int ext4_mount(vfs_mount_t *m, const char *dev)
     }
     sb->is_64bit = (incompat & EXT4_FT_64BIT) != 0;
     if (sb->is_64bit)
-        sb->total_blocks |= (uint64_t)ext4_rd32(sec + 336) << 32; /* 高位块数 */
+        sb->total_blocks |= (uint64_t)ext4_rd32(sec + 336) << 32;
     if (sb->total_blocks == 0)
     {
         rc = VFS_ERR_NOTSUP;
         goto fail;
     }
 
-    sb->desc_size = sb->is_64bit ? ext4_rd16(sec + 254) : 32; /* 描述符大小 */
+    sb->desc_size = sb->is_64bit ? ext4_rd16(sec + 254) : 32;
     if (sb->is_64bit && sb->desc_size < 64)
     {
         rc = VFS_ERR_NOTSUP;
@@ -507,12 +490,10 @@ static int ext4_mount(vfs_mount_t *m, const char *dev)
         rc = VFS_ERR_NOMEM;
         goto fail;
     }
-    /* 组描述符表起始块 */
     rc = ext4_read_fs_blocks(sb, sb->bs == 1024 ? 2 : 1, (uint32_t)gdt_blocks, sb->gd);
     if (rc != 0)
         goto fail;
 
-    /* 校验根目录 */
     {
         ext4_inode_t root;
 
@@ -577,7 +558,7 @@ static int ext4_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
     if (!sb || !rel || !f)
         return VFS_ERR_INVAL;
     if ((flags & 0x03) != VFS_O_RDONLY)
-        return VFS_ERR_NOTSUP; /* 只读 */
+        return VFS_ERR_NOTSUP;
     if (flags & (VFS_O_CREAT | VFS_O_TRUNC | VFS_O_APPEND))
         return VFS_ERR_NOTSUP;
     want_dir = (flags & VFS_O_DIRECTORY) != 0;
@@ -663,7 +644,7 @@ static int64_t ext4_read(vfs_file_t *f, void *buf, uint64_t len)
         rc = ext4_map(sb, ip, lb, &phys, &uninit, blk);
         if (rc == VFS_ERR_NOENT || (rc == VFS_OK && uninit))
         {
-            kernel_memset(p, 0, chunk); /* 空洞读零 */
+            kernel_memset(p, 0, chunk);
         }
         else if (rc == VFS_OK)
         {
@@ -674,7 +655,7 @@ static int64_t ext4_read(vfs_file_t *f, void *buf, uint64_t len)
         }
         else
         {
-            break; /* 出错返回已读部分 */
+            break;
         }
         p += chunk;
         f->pos += chunk;
@@ -693,7 +674,7 @@ static int64_t ext4_write(vfs_file_t *f, const void *buf, uint64_t len)
     (void)f;
     (void)buf;
     (void)len;
-    return VFS_ERR_NOTSUP; /* 只读 */
+    return VFS_ERR_NOTSUP;
 }
 
 static int64_t ext4_seek(vfs_file_t *f, int64_t off, int whence)
@@ -743,14 +724,14 @@ static int ext4_mkdir(vfs_mount_t *m, const char *rel)
 {
     (void)m;
     (void)rel;
-    return VFS_ERR_NOTSUP; /* 只读 */
+    return VFS_ERR_NOTSUP;
 }
 
 static int ext4_rmdir(vfs_mount_t *m, const char *rel)
 {
     (void)m;
     (void)rel;
-    return VFS_ERR_NOTSUP; /* 只读 */
+    return VFS_ERR_NOTSUP;
 }
 
 static int ext4_opendir(vfs_mount_t *m, const char *rel, vfs_dir_t *d)

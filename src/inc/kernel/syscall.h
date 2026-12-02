@@ -7,4 +7,4 @@ void init_syscall();
 
 void handler_syscall(exception_frame_t *frame);
 
-#endif /* CSOS_SYSCALL_H */
+#endif

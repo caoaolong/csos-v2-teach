@@ -3,12 +3,6 @@
 
 #include <stdint.h>
 
-/*
- * 统一输入事件
- *
- * 鼠标：每组 PS/2 包展开为 [REL_X?] [REL_Y?] [BTN_* 变化…] SYN_REPORT。
- * 键盘：每次按键展开为 EV_KEY（value 1=按下 0=抬起）+ SYN_REPORT。
- */
 
 typedef struct input_event
 {
@@ -18,19 +12,15 @@ typedef struct input_event
     int32_t value;    /* SYN 恒 0；REL 为位移；KEY 为 1 按下 / 0 抬起 */
 } input_event_t;
 
-/* 事件类型（与 Linux EV_* 同值） */
 #define INPUT_EV_SYN 0x00
 #define INPUT_EV_KEY 0x01
 #define INPUT_EV_REL 0x02
 
-/* SYN 编码 */
 #define INPUT_SYN_REPORT 0
 
-/* 相对位移编码 */
 #define INPUT_REL_X 0x00
 #define INPUT_REL_Y 0x01
 
-/* 按键编码 */
 #define INPUT_BTN_MOUSE 0x110
 #define INPUT_BTN_LEFT 0x110
 #define INPUT_BTN_RIGHT 0x111
@@ -114,14 +104,12 @@ typedef struct input_event
 #define INPUT_KEY_UP 103
 #define INPUT_KEY_DOWN 108
 
-/* 按键按下值（与 Linux 同值） */
 #define INPUT_KEY_PRESS 1
 #define INPUT_KEY_RELEASE 0
 
 /* keycode → ASCII（shift 非零即按住 Shift，大写 + 上档符号） */
 static inline char input_key_to_ascii_shift(uint16_t code, int shift)
 {
-    /* 字母：Shift 切大小写 */
     switch (code)
     {
     case INPUT_KEY_Q:
@@ -176,7 +164,6 @@ static inline char input_key_to_ascii_shift(uint16_t code, int shift)
         return shift ? 'N' : 'n';
     case INPUT_KEY_M:
         return shift ? 'M' : 'm';
-    /* 数字行上档符号 */
     case INPUT_KEY_1:
         return shift ? '!' : '1';
     case INPUT_KEY_2:
@@ -197,7 +184,6 @@ static inline char input_key_to_ascii_shift(uint16_t code, int shift)
         return shift ? '(' : '9';
     case INPUT_KEY_0:
         return shift ? ')' : '0';
-    /* 符号区（美式布局） */
     case INPUT_KEY_MINUS:
         return shift ? '_' : '-';
     case INPUT_KEY_EQUAL:
@@ -237,7 +223,6 @@ static inline char input_key_to_ascii_shift(uint16_t code, int shift)
 
 static inline char input_key_to_ascii(uint16_t code)
 {
-    /* 小版本：仅供 compositor 日志等不需 Shift 的调用，体积极小 */
     switch (code)
     {
     case INPUT_KEY_1:
@@ -349,4 +334,4 @@ static inline char input_key_to_ascii(uint16_t code)
     }
 }
 
-#endif /* CSOS_INPUT_H */
+#endif

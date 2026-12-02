@@ -3,7 +3,6 @@
 #include <kernel/serial.h>
 #include <input.h>
 
-/* HID keyboard page usage → INPUT_KEY_*（仅 boot 协议用到的子集） */
 static const uint16_t g_hid_to_key[256] = {
     [0x04] = INPUT_KEY_A,
     [0x05] = INPUT_KEY_B,
@@ -76,7 +75,6 @@ static const uint16_t g_hid_to_key[256] = {
     [0x52] = INPUT_KEY_UP,
 };
 
-/* 修饰键位 → INPUT_KEY_*（bit0=LCtrl … bit7=RGui） */
 static const uint16_t g_hid_mod_key[8] = {
     INPUT_KEY_LEFTCTRL,
     INPUT_KEY_LEFTSHIFT,
@@ -98,14 +96,12 @@ void hid_kbd_report(const uint8_t rep[8])
     int i;
     int j;
 
-    /* 幽灵键（ErrorRollOver）：整包丢弃，避免幻影释放 */
     for (i = 0; i < 6; i++)
     {
         if (rep[2 + i] == 0x01)
             return;
     }
 
-    /* 修饰键：按位对比产生 press/release */
     chg = (uint8_t)(mod ^ g_prev_mod);
     for (i = 0; i < 8; i++)
     {
@@ -113,7 +109,6 @@ void hid_kbd_report(const uint8_t rep[8])
             kbd_inject_key(g_hid_mod_key[i], (mod & (1u << i)) != 0);
     }
 
-    /* 普通键：新出现 → press；消失 → release */
     for (i = 0; i < 6; i++)
     {
         uint8_t u = rep[2 + i];

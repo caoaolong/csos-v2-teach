@@ -79,7 +79,6 @@ void init_pmm(boot_info_t *boot)
         return;
     }
 
-    /* 标记可用区为空闲 */
     ptr = (uint8_t *)(uintptr_t)boot->memory_map;
     while (ptr < end)
     {
@@ -93,18 +92,14 @@ void init_pmm(boot_info_t *boot)
         ptr += boot->descriptor_size;
     }
 
-    /* 保留物理页 0 */
     alloc->mark_used(0, PAGE_SIZE);
 
-    /* 内核镜像标为已用 */
     kernel_start = page_align_down((uint64_t)(uintptr_t)__bootstrap_start);
     kernel_end = page_align_up((uint64_t)(uintptr_t)__kernel_phys_end);
     alloc->mark_used(kernel_start, kernel_end);
 
-    /* 保留启动信息页 */
     alloc->mark_used(CSOS_BOOT_INFO_ADDR, CSOS_BOOT_INFO_ADDR + PAGE_SIZE);
 
-    /* 内存映射表暂保留占用 */
     alloc->mark_used(boot->memory_map, boot->memory_map + boot->memory_map_size);
 
     log_success("PMM", "allocator=%s managed pages=%llu free pages=%llu kernel=0x%llx-0x%llx\n",

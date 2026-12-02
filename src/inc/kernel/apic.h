@@ -8,7 +8,6 @@
 #define APIC_SPURIOUS_VECTOR 0xFF
 #define APIC_TIMER_DEFAULT_HZ 100
 
-/* QEMU 默认 APIC bus ≈ 1GHz；divide=16、100Hz → 625000（未校准写死） */
 #define APIC_TIMER_QEMU_INIT_COUNT 625000u
 
 extern uint32_t g_bsp_apic_id;
@@ -46,4 +45,4 @@ void apic_timer_start_calibrated();
 /* 配置周期 APIC Timer；freq_hz==0 失败并 hlt */
 void init_apic_timer(uint32_t freq_hz);
 
-#endif /*CSOS_APIC_H*/
+#endif

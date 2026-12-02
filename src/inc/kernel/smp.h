@@ -6,4 +6,4 @@ void init_smp();
 
 void ap_main();
 
-#endif /* CSOS_SMP_H */
+#endif

@@ -3,4 +3,4 @@
 
 void init_mounts();
 
-#endif /* CSOS_FS_MOUNT_H */
+#endif

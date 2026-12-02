@@ -6,7 +6,6 @@
 
 #define RAMFS_DEF_CAP 512
 
-/* 树形节点：子项按名字升序挂在 child 链表上 */
 typedef struct ramfs_node
 {
     char name[VFS_NAME_MAX];
@@ -28,4 +27,4 @@ typedef struct ramfs_sb
 
 extern const fs_driver_t ramfs_driver;
 
-#endif /* CSOS_FS_RAMFS_H */
+#endif

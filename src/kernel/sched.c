@@ -12,7 +12,6 @@
 #include <kernel/timer.h>
 #include <kernel/spinlock.h>
 
-/* APIC ID 占 8 位 */
 #define SCHED_MAX_CPUS 256
 
 typedef struct cpu_runqueue
@@ -31,19 +30,16 @@ static task_t *g_sleep_head;
 static spinlock_t g_sched_lock = SPINLOCK_INIT;
 static unsigned g_rr_create;
 
-/* PID 分配与全局任务链表，持锁访问 */
 task_t *g_init_task = NULL;
 static int g_next_pid = 1;
 static task_t *g_all_tasks = NULL;
 
-/* 调用方已持锁 */
 static void all_link_locked(task_t *t)
 {
     t->all_next = g_all_tasks;
     g_all_tasks = t;
 }
 
-/* 调用方已持锁 */
 static void all_unlink_locked(task_t *t)
 {
     task_t **pp = &g_all_tasks;
@@ -83,13 +79,12 @@ static void idle_init(task_t *idle)
     idle->state = TASK_READY;
     idle->wake_jiffies = 0;
     idle->on_ready = 0;
-    idle->on_cpu = 1; /* idle 恒为当前任务 */
+    idle->on_cpu = 1;
     idle->is_idle = 1;
     idle->pinned = 0;
     idle->cpu = 0;
 }
 
-/* per-CPU 就绪队列，调用者持锁 */
 static void ready_enqueue_locked(unsigned cpu, task_t *t)
 {
     if (t == NULL || t->is_idle || t->on_ready)
@@ -141,7 +136,6 @@ static task_t *ready_dequeue_local(unsigned cpu)
     return t;
 }
 
-/* 本地空时从他核窃取一个任务 */
 static task_t *rq_steal_one(unsigned thief)
 {
     unsigned i;
@@ -327,7 +321,6 @@ void sched_wake_sleepers()
             *pp = t->sleep_next;
             t->sleep_next = NULL;
             t->state = TASK_READY;
-            /* 仍在核上只改状态，下次调度再入队 */
             if (!t->on_cpu)
                 ready_enqueue((unsigned)t->cpu, t);
         }
@@ -352,13 +345,11 @@ void sched_sleep_jiffies(uint64_t jf)
         return;
 
     flags = spin_lock_irqsave(&g_sched_lock);
-    /* 运行中任务不在就绪队列 */
     cur->wake_jiffies = jiffies + jf;
     cur->state = TASK_SLEEPING;
     sleep_enqueue(cur);
     spin_unlock_irqrestore(&g_sched_lock, flags);
 
-    /* 解锁后再让出，避免自死锁 */
     yield();
 }
 
@@ -376,9 +367,6 @@ void sched_block()
     spin_unlock_irqrestore(&g_sched_lock, flags);
 }
 
-/* 事件唤醒：等待方可能驻留睡眠链（wait 的限期驻留/定时睡眠），
- * 也可能处于 BLOCKED（键盘等阻塞读者）。睡链上的先摘链再就绪；
- * 既不在睡链也不阻塞（已就绪/在运行）则无事可做。 */
 void sched_wake_task(task_t *t)
 {
     uint64_t flags;
@@ -405,7 +393,6 @@ void sched_wake_task(task_t *t)
     else if (t->state == TASK_BLOCKED)
     {
         t->state = TASK_READY;
-        /* 仍在运行只改状态，下次调度再入队 */
         if (!t->on_cpu)
             ready_enqueue((unsigned)t->cpu, t);
     }
@@ -423,7 +410,6 @@ void sched_unblock(task_t *t)
     if (t->state == TASK_BLOCKED)
     {
         t->state = TASK_READY;
-        /* 仍在运行只改状态，下次调度再入队 */
         if (!t->on_cpu)
             ready_enqueue((unsigned)t->cpu, t);
     }
@@ -474,12 +460,10 @@ uint64_t schedule_from_irq(exception_frame_t *frame)
         next->cpu = (uint8_t)cpu;
     }
 
-    /* 随任务切换地址空间与入口栈 */
     {
         uint64_t *root = next->pgdir != NULL ? next->pgdir : vmm_master_pml4();
 
         vmm_switch_active(root);
-        /* TSS rsp0 即 syscall 入口栈：用户态 int 0x80 由硬件原子切入 */
         if (next->kstack_top != 0)
             tss_set_rsp0(next->kstack_top);
     }
@@ -500,7 +484,6 @@ void handler_yield(exception_frame_t *frame)
     (void)frame;
 }
 
-/* fork 子任务：拷贝父陷阱帧，调用方再填充页表与 fd */
 task_t *task_alloc_fork(exception_frame_t *frame)
 {
     task_t *parent = sched_current();
@@ -523,7 +506,7 @@ task_t *task_alloc_fork(exception_frame_t *frame)
     kernel_memset(t, 0, sizeof(*t));
     f = (exception_frame_t *)(kstack + USER_KSTACK_SIZE - sizeof(*f));
     *f = *frame;
-    f->rax = 0; /* 子进程 fork 返回 0 */
+    f->rax = 0;
     t->rsp = (uint64_t)(uintptr_t)f;
     t->name = parent->name;
     t->kstack_page = kstack;
@@ -557,7 +540,6 @@ void task_enqueue(task_t *t)
     ready_enqueue((unsigned)t->cpu, t);
 }
 
-/* 释放僵尸任务的私有资源，调用者已摘链 */
 static void task_destroy(task_t *z)
 {
     if (z->pgdir != NULL)
@@ -594,10 +576,6 @@ void task_exit_current(int code)
     }
     spin_unlock_irqrestore(&g_sched_lock, flags);
 
-    /* exit 即关 fd（类 Unix 语义）：僵尸不再持有任何描述符，
-     * 否则管道写端引用永不归零，父 read-until-EOF 卡死
-     * （term 捕获子进程输出时先读尽再 wait，必中此死锁）；
-     * 回收时的 fd_table_cleanup 会因此变为空操作，保留无妨 */
     fd_table_cleanup(cur);
 
     if (code == 0)
@@ -608,7 +586,6 @@ void task_exit_current(int code)
                     cur->name != NULL ? cur->name : "?", cur->pid, code);
     if (wake != NULL)
         sched_wake_task(wake);
-    /* 僵尸不再入队，由父 wait 回收 */
     for (;;)
         yield();
 }
@@ -641,7 +618,6 @@ static task_t *wait_take_zombie(task_t *cur, int *has_child_out)
     return z;
 }
 
-/* 阻塞回收僵尸进程 */
 int sched_wait_reap(int *pid_out, int *code_out)
 {
     task_t *cur = sched_current();
@@ -661,10 +637,6 @@ int sched_wait_reap(int *pid_out, int *code_out)
             return -1;
         }
         cur->wait_child = 1;
-        /* 带限期驻留睡眠链：子退出的事件唤醒之外，timer 至迟 1 tick
-         * 兜底重试。纯 BLOCKED 驻留只依赖一次事件唤醒，唤醒一旦
-         * 丢失（极窄的调度窗口竞态）父任务永远回不到就绪队列，
-         * 表现为 wait 卡死（点任务栏拉起 term 后 compositor 失联）。 */
         cur->wake_jiffies = jiffies + 1;
         cur->state = TASK_SLEEPING;
         sleep_enqueue(cur);

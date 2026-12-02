@@ -14,4 +14,4 @@ void handler_mouse(exception_frame_t *frame);
 
 void init_mouse_dev();
 
-#endif /* CSOS_MOUSE_H */
+#endif

@@ -176,7 +176,6 @@ int vprintf(const char *fmt, va_list ap)
                 break;
             }
             default:
-                /* 未知转换：原样输出 % 与该字符 */
                 if (chunk_putc('%') != 0)
                     goto fail;
                 if (chunk_putc(*fmt) != 0)
@@ -206,8 +205,6 @@ int printf(const char *fmt, ...)
     return r;
 }
 
-/* 前缀先进缓冲，vprintf 续接消息并在结尾一次冲刷：
- * 整行（含颜色、模块名）单 write 原子上串口 */
 static int log_vstatus(int ok, const char *mod, const char *fmt, va_list ap)
 {
     int n = 0;

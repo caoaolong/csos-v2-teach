@@ -9,53 +9,47 @@
 #include <fbinfo.h>
 #include <unistd.h>
 
-#define COMP_TITLE_H 28 /* 未缩放标题栏高，实际乘 g_scale */
-#define TASKBAR_H 28         /* 未缩放任务栏高，实际乘 g_scale */
-#define DESK_STRIPE 0x00161B21u  /* 壁纸暗纹 */
-#define TASKBAR_BG 0x002A2A30u   /* 任务栏底 */
-#define TASKBTN_FACE 0x00383840u /* 任务栏按钮面 */
+#define COMP_TITLE_H 28
+#define TASKBAR_H 28
+#define DESK_STRIPE 0x00161B21u
+#define TASKBAR_BG 0x002A2A30u
+#define TASKBTN_FACE 0x00383840u
 
-#define WINBTN_LABEL_W 10 /* 默认标签宽（字符数） */
-#define WINBTN_LABEL_MINW 44 /* 收窄下限（约 4 个字符），再多就显示不下 */
+#define WINBTN_LABEL_W 10
+#define WINBTN_LABEL_MINW 44
 
 uint32_t *g_px;
 uint32_t g_stride;
 uint32_t g_width;
 uint32_t g_height;
-uint32_t g_scale = 1; /* 字号整数倍率：DPI>140 用 2x，上限 2 */
-uint32_t g_phys_w_mm; /* 显示器物理宽（EDID，0=未知） */
+uint32_t g_scale = 1;
+uint32_t g_phys_w_mm;
 uint32_t g_cx;
 uint32_t g_cy;
 uint32_t g_max_x;
 uint32_t g_max_y;
 
-/* 双缓冲合成：平时只画后备缓冲，主循环收尾一次搬运上屏。
- * malloc 失败则回退直写（g_px 即显存），present_frame 为空操作。 */
 uint32_t *g_front;
 static uint32_t *g_back;
 static int g_doublebuf;
-int g_dirty; /* 本轮有绘制：主循环收尾需 present */
+int g_dirty;
 
-/* 可见区裁剪工作区：放 bss（用户栈仅一页）；单线程，调用方即算即用 */
 #define CLIP_RECTS_MAX 64
 
 static comp_rect_t g_clip_a[CLIP_RECTS_MAX];
 static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
 
-/* 光标下像素保存区与绘制已移入 cursor.c（热点偏移、多形状） */
 
-/* 帧缓冲与字号初始化：DPI>140 用 2x；无物理尺寸按高度保底；光标居中 */
 void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
                  uint32_t phys_w_mm)
 {
     uint64_t npx;
 
-    g_front = px; /* 显存：只在 present 时写入 */
+    g_front = px;
     g_stride = stride;
     g_width = w;
     g_height = h;
     npx = (uint64_t)stride * (uint64_t)h;
-    /* 合成内存：失败则回退直写显存（行为与原来一致） */
     if (npx != 0 && npx <= 64 * 1024 * 1024)
     {
         g_back = (uint32_t *)malloc((unsigned long)(npx * 4));
@@ -83,11 +77,9 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     }
     g_cx = g_width / 2;
     g_cy = g_height / 2;
-    cursor_init(); /* 默认箭头、不可见 */
-    /* 热点钳制：指针点（热点）在屏内即可，保证屏上每点都可点到 */
+    cursor_init();
     g_max_x = g_width > 0 ? g_width - 1 : 0;
     g_max_y = g_height > 0 ? g_height - 1 : 0;
-    /* 首屏铺底，避免 handshake 间隙显示显存残像 */
     {
         uint32_t x;
         uint32_t y;
@@ -97,11 +89,10 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
             for (x = 0; x < g_width; x++)
                 g_px[(unsigned long)y * g_stride + x] = COMP_BG_RGB;
         }
-        g_dirty = 1; /* 首帧：主循环收尾搬运上屏 */
+        g_dirty = 1;
     }
 }
 
-/* 脏了就整帧搬运上屏；主循环收尾调用，一轮最多一次 */
 void present_frame(void)
 {
     unsigned long n;
@@ -117,8 +108,6 @@ void present_frame(void)
         g_front[i] = g_px[i];
 }
 
-/* 运行时分辨率变更跟进：重读 /dev/fb0，几何变化则重建合成管线。
- * 返回 1=已重建（调用方照常走合成上屏），0=无变化，-1=失败（保持旧档）。 */
 int display_poll_reinit(void)
 {
     long fd;
@@ -131,7 +120,7 @@ int display_poll_reinit(void)
 
     fd = open("/dev/fb0", O_RDONLY);
     if (fd < 0)
-        return 0; /* fb0 常在；偶发失败下轮重试 */
+        return 0;
     n = read(fd, &info, sizeof(info));
     close((int)fd);
     if (n != (long)sizeof(info) || info.width == 0 || info.height == 0)
@@ -147,17 +136,16 @@ int display_poll_reinit(void)
         g_back = NULL;
         g_doublebuf = 0;
     }
-    px = (uint32_t *)fbmap(); /* 幂等：按当前 vmm 描述重映射 */
+    px = (uint32_t *)fbmap();
     if (px == NULL || px == (void *)-1)
         return -1;
     render_init(px, info.pitch / 4, info.width, info.height,
                 info.phys_w_mm);
-    g_cx = clamp_u32((int)ocx, g_max_x); /* render_init 居中，恢复原位 */
+    g_cx = clamp_u32((int)ocx, g_max_x);
     g_cy = clamp_u32((int)ocy, g_max_y);
-    cursor_invalidate(); /* 后缓冲已换，保存区作废 */
+    cursor_invalidate();
     log_success("COMP", "display reinit %ux%u stride %u\n",
                 g_width, g_height, g_stride);
-    /* 先定框（纯结构），再整绘：顺序错了框和像素会对不上 */
     for (w = win_first(); w != NULL; w = win_next(w))
     {
         uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
@@ -182,14 +170,11 @@ int display_poll_reinit(void)
             w->frame.x = nx;
             w->frame.y = ny;
         }
-        /* scale 可能已变：客户区重算（标题栏/任务栏高度联动） */
         win_sync_client(w);
     }
-    repaint_all(); /* 桌面 + 全部窗框（最终位置）+ 任务栏 */
+    repaint_all();
     for (w = win_first(); w != NULL; w = win_next(w))
     {
-        /* 缓冲跟随（OOM 则保留旧缓冲，合成按边界裁剪）+ 全窗标脏，
-         * 下轮合成拼上；GEOM 下发新 scale，客户端一次重画 */
         win_sync_buffer(w);
         w->dirty.x = 0;
         w->dirty.y = 0;
@@ -203,7 +188,6 @@ int display_poll_reinit(void)
     return 1;
 }
 
-/* 任务栏高（像素） */
 uint32_t taskbar_h(void)
 {
     return TASKBAR_H * g_scale;
@@ -211,7 +195,7 @@ uint32_t taskbar_h(void)
 
 void clear_screen(void)
 {
-    cursor_invalidate(); /* 整屏重写，保存区失效 */
+    cursor_invalidate();
     paint_desktop_rect(0, 0, g_width, g_height);
 }
 
@@ -224,7 +208,6 @@ uint32_t clamp_u32(int v, uint32_t max)
     return (uint32_t)v;
 }
 
-/* 指定裁剪区画实心矩形（坐标为屏坐标；按钮/窗框组件共用） */
 void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     uint32_t color, const comp_rect_t *clip)
 {
@@ -243,7 +226,7 @@ void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
         x1 = g_width;
     if (y1 > g_height)
         y1 = g_height;
-    g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
+    g_dirty = 1;
     for (j = y0; j < y1; j++)
     {
         for (i = x0; i < x1; i++)
@@ -251,7 +234,6 @@ void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     }
 }
 
-/* 窗口内裁剪画实心矩形（当前服务窗口 g_curw） */
 void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
     if (g_curw == NULL)
@@ -259,7 +241,6 @@ void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
     comp_fill_clip(x, y, w, h, color, &g_curw->win);
 }
 
-/* 在指定裁剪区画一个字形（按 g_scale 放大；按钮/窗框组件共用） */
 void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                      const comp_rect_t *clip)
 {
@@ -270,11 +251,8 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
     uint32_t sx;
     uint32_t sy;
 
-    g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
+    g_dirty = 1;
 
-    /* 透明字形：无墨点不碰目标像素（调用方负责先铺底，
-     * 见 term draw_row/draw_cell 的 FILL；fm 行/面板自带底），
-     * 有墨才读目标按 alpha 混 fg。bg 参数已删：不透明格子是历史包袱。 */
     a = g_tfont_ok ? tfont_glyph_alpha(ch, g_scale) : NULL;
     if (a != NULL)
     {
@@ -337,7 +315,7 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
             for (c = 0; c < COMP_FONT_W; c++)
             {
                 if ((bits & (0x80u >> c)) == 0)
-                    continue; /* 无墨不碰目标：调用方先铺底 */
+                    continue;
 
                 for (sx = 0; sx < g_scale; sx++)
                 {
@@ -353,7 +331,6 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
     }
 }
 
-/* 块搬移（屏坐标）：逐行搬运，重叠安全；调用方保证源有效（顶窗拖动） */
 void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
                uint32_t dx, uint32_t dy)
 {
@@ -375,11 +352,10 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
         h = g_height - dy;
     if (w == 0 || h == 0)
         return;
-    g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
+    g_dirty = 1;
     rtl = (dx > sx);
     if (dy > sy || (dy == sy && rtl))
     {
-        /* 自下而上；同行右移时再自右而左 */
         for (j = h; j-- > 0;)
         {
             unsigned long s =
@@ -412,7 +388,6 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
     }
 }
 
-/* a 减 b 拆成至多 4 块（调用方保证结果落在屏内绘制时裁剪） */
 static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
                       comp_rect_t *out, int cap);
 static int clip_visible(struct win *w, uint32_t x, uint32_t y,
@@ -477,7 +452,6 @@ static int diff_strips(const comp_rect_t *a, const comp_rect_t *b,
     return ns;
 }
 
-/* 画 strips（已减新窗框），跳过其它可见窗盖住的地方 */
 static void paint_strips_skip(comp_rect_t *strips, int ns, struct win *skip)
 {
     int s;
@@ -507,7 +481,6 @@ static void paint_strips_skip(comp_rect_t *strips, int ns, struct win *skip)
                 m += added;
                 if (m >= CLIP_RECTS_MAX && k + 1 < n)
                 {
-                    /* 容量耗尽：剩余未裁剪的块原样保留 */
                     for (k++; k < n && m < CLIP_RECTS_MAX; k++)
                         g_clip_b[m++] = g_clip_a[k];
                     break;
@@ -525,10 +498,6 @@ static void paint_strips_skip(comp_rect_t *strips, int ns, struct win *skip)
     }
 }
 
-/* 移动重绘的桌面部分：oldf 为移动前窗框（调用方已更新 w->frame）。
- * 只补被腾出的条带（oldf 减新窗框），且跳过仍被其它
- * 可见窗盖住的地方；新窗框由调用方画。被移动窗须已置顶，此时
- * 客户区像素整体有效，无需任何客户端重画。 */
 void paint_move_gap(struct win *w, const comp_rect_t *oldf)
 {
     comp_rect_t strips[4];
@@ -540,9 +509,6 @@ void paint_move_gap(struct win *w, const comp_rect_t *oldf)
     paint_strips_skip(strips, ns, w);
 }
 
-/* 缩放重绘的新增桌面部分：oldf 为缩放前窗框（调用方已更新 w->frame）。
- * 只补新长出的条带（新窗框减 oldf），客户区旧像素由调用方 blit 保留，
- * 新增区先涂桌面占位，随后整窗 EXPOSE 让客户端一次重画盖掉。 */
 void paint_grow_gap(struct win *w, const comp_rect_t *oldf)
 {
     comp_rect_t strips[4];
@@ -554,8 +520,6 @@ void paint_grow_gap(struct win *w, const comp_rect_t *oldf)
     paint_strips_skip(strips, ns, w);
 }
 
-/* 在窗口内画一个字形（按 g_scale 放大，裁剪到当前服务窗口）。
- * 透明：无墨不碰目标，调用方先保证底色。 */
 void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg)
 {
     if (g_curw == NULL)
@@ -563,7 +527,6 @@ void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg)
     comp_glyph_clip(x, y, ch, fg, &g_curw->win);
 }
 
-/* 交集（屏坐标，64 位算端点防客户端超大值回绕）：空返回 0 */
 static int rect_inter(uint32_t ax, uint32_t ay, uint32_t aw, uint32_t ah,
                       uint32_t bx, uint32_t by, uint32_t bw, uint32_t bh,
                       comp_rect_t *out)
@@ -588,7 +551,6 @@ static int rect_inter(uint32_t ax, uint32_t ay, uint32_t aw, uint32_t ah,
     return out->w != 0 && out->h != 0;
 }
 
-/* r 减去 o：把差集子矩形追加到 out（容量 cap），返回追加块数 */
 static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
                       comp_rect_t *out, int cap)
 {
@@ -608,7 +570,6 @@ static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
 
     if (ix1 <= ix0 || iy1 <= iy0)
     {
-        /* 不相交：原样保留 */
         if (n < cap)
         {
             out[n] = *r;
@@ -616,7 +577,6 @@ static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
         }
         return n;
     }
-    /* 上条带 / 下条带 / 中左 / 中右（调用方保证 r 已屏裁剪，无回绕） */
     if (iy0 > ry0 && n < cap)
     {
         out[n].x = (uint32_t)rx0;
@@ -652,9 +612,6 @@ static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
     return n;
 }
 
-/* 求屏矩形 (x,y,w,h) 在本窗客户区内、且未被上层可见窗遮住的子矩形。
- * 结果写入 g_clip_a，返回块数（0=全被遮住）。容量耗尽时保留余块
- * 不再细分（宁可多画，不丢内容）。 */
 static int clip_visible(struct win *w, uint32_t x, uint32_t y,
                         uint32_t ww, uint32_t hh)
 {
@@ -681,7 +638,6 @@ static int clip_visible(struct win *w, uint32_t x, uint32_t y,
     }
     if (zpos < 0)
         return n;
-    /* 从上往下逐个减去上层可见窗的窗框（含标题栏/边框，都遮挡） */
     for (zi = g_nwin - 1; zi > zpos; zi--)
     {
         struct win *o = g_z[zi];
@@ -700,7 +656,6 @@ static int clip_visible(struct win *w, uint32_t x, uint32_t y,
             m += added;
             if (m >= CLIP_RECTS_MAX && k + 1 < n)
             {
-                /* 容量耗尽：剩余未裁剪的块原样保留 */
                 for (k++; k < n && m < CLIP_RECTS_MAX; k++)
                     g_clip_b[m++] = g_clip_a[k];
                 break;
@@ -715,7 +670,6 @@ static int clip_visible(struct win *w, uint32_t x, uint32_t y,
     return n;
 }
 
-/* 任务栏 term 按钮区（屏坐标）；矮屏无任务栏时 w=h=0 */
 static void taskbtn_rect(comp_rect_t *r)
 {
     uint32_t bh = taskbar_h();
@@ -736,7 +690,6 @@ static void taskbtn_rect(comp_rect_t *r)
     r->h = bh2;
 }
 
-/* 点是否落在任务栏 term 钮内 */
 int in_taskbtn(uint32_t x, uint32_t y)
 {
     comp_rect_t b;
@@ -747,7 +700,6 @@ int in_taskbtn(uint32_t x, uint32_t y)
     return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
-/* 任务栏最右侧设置钮（方形，边长同启动钮高） */
 void settings_btn_rect(comp_rect_t *r)
 {
     uint32_t s = g_scale < 1 ? 1 : g_scale;
@@ -780,7 +732,6 @@ int in_settings_btn(uint32_t x, uint32_t y)
     return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
-/* 小齿轮图标（FILL 矩形拼：外环 + 四齿 + 轴心），透明底 */
 static void paint_gear(uint32_t x, uint32_t y, uint32_t fg)
 {
     uint32_t s = g_scale < 1 ? 1 : g_scale;
@@ -790,21 +741,17 @@ static void paint_gear(uint32_t x, uint32_t y, uint32_t fg)
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    /* 外环 12x12，线宽 2 */
     comp_fill_clip(x, y + 2 * s, 12 * s, 2 * s, fg, &scr);
     comp_fill_clip(x, y + 8 * s, 12 * s, 2 * s, fg, &scr);
     comp_fill_clip(x, y + 2 * s, 2 * s, 8 * s, fg, &scr);
     comp_fill_clip(x + 10 * s, y + 2 * s, 2 * s, 8 * s, fg, &scr);
-    /* 四齿 */
     comp_fill_clip(x + 5 * s, y, 2 * s, 2 * s, fg, &scr);
     comp_fill_clip(x + 5 * s, y + 10 * s, 2 * s, 2 * s, fg, &scr);
     comp_fill_clip(x, y + 5 * s, 2 * s, 2 * s, fg, &scr);
     comp_fill_clip(x + 10 * s, y + 5 * s, 2 * s, 2 * s, fg, &scr);
-    /* 轴心 */
     comp_fill_clip(x + 5 * s, y + 5 * s, 2 * s, 2 * s, fg, &scr);
 }
 
-/* 第 n 个窗口标签区：跟在启动钮后面；窗口多了自动收窄，均分剩余宽度 */
 void winbtn_rect(int n, comp_rect_t *r)
 {
     comp_rect_t launch;
@@ -835,7 +782,6 @@ void winbtn_rect(int n, comp_rect_t *r)
 
         if (need > avail)
         {
-            /* 收窄均分，触底则后续标签不显示（winbtn_rect 判空） */
             bw = avail / (uint32_t)cnt > gap ? avail / (uint32_t)cnt - gap : 0;
             if (bw < WINBTN_LABEL_MINW * g_scale && bw != 0)
                 bw = WINBTN_LABEL_MINW * g_scale;
@@ -852,7 +798,6 @@ void winbtn_rect(int n, comp_rect_t *r)
     }
 }
 
-/* 点落在第几个窗口标签上（任务栏位 n，与 z 序无关），-1=不在任一上 */
 int winbtn_at(uint32_t x, uint32_t y)
 {
     int n;
@@ -870,8 +815,6 @@ int winbtn_at(uint32_t x, uint32_t y)
     }
 }
 
-/* 任务栏按钮行：启动钮 + 每窗一钮（统一走全局按钮组件）。
- * 标签按建窗顺序稳定排列（taskbar_nth），聚焦只换高亮不换位。 */
 void paint_taskbar(void)
 {
     comp_rect_t r;
@@ -881,7 +824,6 @@ void paint_taskbar(void)
     taskbtn_rect(&r);
     if (r.w != 0)
     {
-        /* 启动钮：点之即拉起（窗口数无上限，满了也能点） */
         btn_init(&b, &r, BTN_ICON_TEXT, "term", BTN_STYLE_TASKBAR);
         b.base = TASKBTN_FACE;
         b.fg = COMP_FG_RGB;
@@ -917,7 +859,6 @@ void paint_taskbar(void)
         btn_set_state(&b, btn_hit(&b, g_cx, g_cy), 0, 0);
         btn_paint(&b);
     }
-    /* 最右侧设置钮：按下态跟随 g_settings_armed */
     {
         uint32_t s = g_scale < 1 ? 1 : g_scale;
         uint32_t face = TASKBTN_FACE;
@@ -952,7 +893,6 @@ void paint_taskbar(void)
     }
 }
 
-/* 只重画任务栏条：悬停反馈用，不碰桌面其余部分 */
 void repaint_taskbar(void)
 {
     uint32_t bh = taskbar_h();
@@ -965,16 +905,12 @@ void repaint_taskbar(void)
     cursor_paint(g_cx, g_cy, 0);
 }
 
-/* ---- 桌面图标（此电脑） ----
- * 画在桌面背景层，随 paint_desktop_rect 按需重画（窗口移开露出的部分
- * 自动补图标，无需单独脏区）。标签只能用 ASCII（点阵字体无 CJK），
- * 暂用 "MyPC"，等矢量中文字库再换“此电脑”。 */
 #define DESK_ICON_X 16
 #define DESK_ICON_Y 16
-#define DESK_ICON_W 64 /* 未缩放基准，实际 ×g_scale */
+#define DESK_ICON_W 64
 #define DESK_ICON_H 72
 
-int g_desk_sel; /* 此电脑图标选中态（单击选中，双击打开） */
+int g_desk_sel;
 
 void desktop_icon_rect(comp_rect_t *r)
 {
@@ -996,9 +932,6 @@ int desktop_icon_at(uint32_t x, uint32_t y)
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
-/* 显示器小图标 + 标签；无裁剪参数，调用方已判与重画区相交。
- * 注意：comp_fill/comp_glyph 按当前客户端窗口裁剪（g_curw），
- * 桌面绘制必须用 comp_fill_clip/comp_glyph_clip + 全屏裁剪。 */
 static void paint_mypc_icon(void)
 {
     uint32_t s = g_scale < 1 ? 1 : g_scale;
@@ -1013,26 +946,21 @@ static void paint_mypc_icon(void)
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    /* 选中：先铺整格高亮底，图标画在上层 */
     if (g_desk_sel)
         comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, &scr);
-    /* 显示器外框 + 屏幕 */
     comp_fill_clip(ix + 8 * s, iy + 4 * s, 44 * s, 30 * s, 0x00909090u, &scr);
     comp_fill_clip(ix + 10 * s, iy + 6 * s, 40 * s, 26 * s, 0x001E3A5Fu,
                    &scr);
-    /* 底座 */
     comp_fill_clip(ix + 24 * s, iy + 34 * s, 12 * s, 5 * s, 0x00909090u,
                    &scr);
     comp_fill_clip(ix + 16 * s, iy + 39 * s, 28 * s, 3 * s, 0x00909090u,
                    &scr);
-    /* 标签居中：透明字形，直接落在壁纸/高亮底上，无实心背板 */
     lx = ix + (64 * s - 4 * 8 * s) / 2;
     for (i = 0; i < 4; i++)
         comp_glyph_clip(lx + (uint32_t)i * 8 * s, iy + 46 * s, label[i],
                         g_desk_sel ? COMP_FG_RGB : 0x00FFFFFFu, &scr);
 }
 
-/* 只重画图标区：选中态切换用，不碰桌面其余部分 */
 void repaint_desktop_icon(void)
 {
     comp_rect_t r;
@@ -1043,7 +971,6 @@ void repaint_desktop_icon(void)
     cursor_paint(g_cx, g_cy, 0);
 }
 
-/* 重画桌面区（壁纸条纹 + 任务栏底）：不碰光标，调用方先藏光标 */
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     comp_rect_t scr;
@@ -1058,11 +985,9 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    /* 壁纸：底色 + 每 8 像素一条暗纹 */
     comp_fill_clip(x, y, w, h, COMP_BG_RGB, &scr);
     for (j = (y + 7) / 8 * 8; j < y + h && j < g_height; j += 8)
         comp_fill_clip(x, j, w, 1, DESK_STRIPE, &scr);
-    /* 桌面图标：与重画区相交才画（任务栏条重画不会误触） */
     {
         comp_rect_t ir;
 
@@ -1071,7 +996,6 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
             ir.y < y + h)
             paint_mypc_icon();
     }
-    /* 任务栏（屏底）；矮屏跳过 */
     bh = taskbar_h();
     if (g_height <= bh || y >= g_height)
         return;
@@ -1087,14 +1011,11 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     comp_fill_clip(x, ry0, w, ry1 - ry0, TASKBAR_BG, &clip);
 }
 
-/* 标题栏高（像素，未缩放部分乘 g_scale 使用） */
 uint32_t title_h(void)
 {
     return COMP_TITLE_H * g_scale;
 }
 
-/* 后备缓冲绘制：buf 为 w->buf（客户区坐标原点，行宽 stride）。
- * 越界像素直接丢弃；调用方负责累脏。 */
 static void buf_fill_rect(uint32_t *buf, uint32_t stride, uint32_t bw,
                           uint32_t bh, uint32_t x, uint32_t y,
                           uint32_t w, uint32_t h, uint32_t color)
@@ -1131,8 +1052,6 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
 
     if (buf == NULL)
         return;
-    /* 透明字形：无墨不碰缓冲（调用方先 FILL 铺底），
-     * 有墨读缓冲按 alpha 混 fg。 */
     a = g_tfont_ok ? tfont_glyph_alpha(ch, g_scale) : NULL;
     if (a != NULL)
     {
@@ -1194,7 +1113,7 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
                 for (c = 0; c < COMP_FONT_W; c++)
                 {
                     if ((bits & (0x80u >> c)) == 0)
-                        continue; /* 无墨不碰缓冲：调用方先 FILL 铺底 */
+                        continue;
                     for (sx = 0; sx < g_scale; sx++)
                     {
                         uint32_t px = x + c * g_scale + sx;
@@ -1209,8 +1128,6 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
     }
 }
 
-/* 脏区并入包围盒（客户区坐标）：FILL/TEXT 落笔与布局变化共用。
- * 越界/空矩形照单收下，合成时统一裁剪；每次并入 bump dirty_seq。 */
 void win_dirty_rect(struct win *w, uint32_t x, uint32_t y,
                     uint32_t wdt, uint32_t hgt)
 {
@@ -1247,8 +1164,6 @@ void win_dirty_rect(struct win *w, uint32_t x, uint32_t y,
     w->has_content = 1;
 }
 
-/* 执行客户端 FILL 命令（窗口相对坐标）：只写后备缓冲并累脏，
- * 不碰屏幕、不碰光标。合成器按脏区拼上屏，遮挡不再丢像素。 */
 void exec_fill(const uint8_t *p)
 {
     uint32_t x = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -1270,7 +1185,6 @@ void exec_fill(const uint8_t *p)
     if (cw == NULL || cw->minimized || cw->buf == NULL)
         return;
     buf_fill_rect(cw->buf, cw->bw, cw->bw, cw->bh, x, y, w, h, color);
-    /* 脏区按缓冲边界裁剪后并入 */
     x0 = x < cw->bw ? x : cw->bw;
     y0 = y < cw->bh ? y : cw->bh;
     x1 = x + w > cw->bw ? cw->bw : x + w;
@@ -1279,7 +1193,6 @@ void exec_fill(const uint8_t *p)
         win_dirty_rect(cw, x0, y0, x1 - x0, y1 - y0);
 }
 
-/* 执行客户端 TEXT 命令（窗口相对坐标）：逐字写入后备缓冲 */
 void exec_text(const uint8_t *p, unsigned long len)
 {
     uint32_t x;
@@ -1316,7 +1229,6 @@ void exec_text(const uint8_t *p, unsigned long len)
                   x + (uint32_t)(i * COMP_FONT_W * g_scale), y,
                   (char)p[14 + i], color);
     }
-    /* 整串按包围盒一次累脏（连续字形，逐字累结果相同） */
     x0 = x < w->bw ? x : w->bw;
     y0 = y < w->bh ? y : w->bh;
     x1 = x + (uint32_t)n * cw > w->bw ? w->bw : x + (uint32_t)n * cw;
@@ -1325,9 +1237,6 @@ void exec_text(const uint8_t *p, unsigned long len)
         win_dirty_rect(w, x0, y0, x1 - x0, y1 - y0);
 }
 
-/* 把一窗的脏区拼上屏（客户区坐标→屏坐标），清脏并记 shown_seq。
- * 跳过：最小化/无缓冲/无内容/无脏。拷贝区 = 可见子矩形 ∩ 脏包围盒
- * ∩ 缓冲边界，三重裁剪保证降级（缓冲小于窗口）也不越界。 */
 static void composite_win(struct win *w)
 {
     int n;
@@ -1373,14 +1282,13 @@ static void composite_win(struct win *w)
                     w->buf[(unsigned long)by * w->bw + bx];
             }
         }
-        g_dirty = 1; /* 落笔即脏，主循环收尾统一上屏 */
+        g_dirty = 1;
     }
     w->dirty_valid = 0;
     w->shown_seq = w->dirty_seq;
     w->damage_shown = 1;
 }
 
-/* 每主循环收尾：把有脏窗口拼上屏（光标隐藏下），供 present 一次搬运 */
 void composite_pending(void)
 {
     int zi;
@@ -1391,13 +1299,11 @@ void composite_pending(void)
     cursor_paint(g_cx, g_cy, 0);
 }
 
-/* 整屏合成（桌面 + 全部窗口 + 任务栏）：最小化/最大化/关窗等
- * 罕见布局变化用；后备像素完好，不通知任何客户端重画。 */
 void repaint_all_composite(void)
 {
     int zi;
 
-    cursor_paint(g_cx, g_cy, 1); /* 藏：以下绘制不经保存区 */
+    cursor_paint(g_cx, g_cy, 1);
     paint_desktop_rect(0, 0, g_width, g_height);
     for (zi = 0; zi < g_nwin; zi++)
     {
@@ -1405,7 +1311,6 @@ void repaint_all_composite(void)
 
         if (w == NULL || w->minimized)
             continue;
-        /* 全窗标脏后按可见区拼：布局变化后一次到位 */
         if (w->buf != NULL && w->has_content)
         {
             w->dirty.x = 0;
@@ -1416,10 +1321,10 @@ void repaint_all_composite(void)
             w->dirty_seq++;
         }
         composite_win(w);
-        frame_paint(w); /* 内部 hide/show 幂等，结束时光标是显的 */
+        frame_paint(w);
     }
-    cursor_paint(g_cx, g_cy, 1); /* 任务栏前再藏：frame 末尾已重显 */
+    cursor_paint(g_cx, g_cy, 1);
     paint_taskbar();
-    cursor_paint(g_cx, g_cy, 0); /* 收尾重存，全帧干净 */
+    cursor_paint(g_cx, g_cy, 0);
     g_layout_gen++;
 }

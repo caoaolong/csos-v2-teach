@@ -10,15 +10,7 @@
 #include <gfx/cursors/nesw.h>
 #include <gfx/cursors/nwse.h>
 
-/* 光标模块：形状表 + 热点偏移绘制 + 悬停选形。
- *
- * 坐标语义：g_cx/g_cy 是“指针点”（热点位置），绘制原点 = 指针 - 热点。
- * 箭头热点为 (0,0)，旧代码按左上点绘制；其它形状热点不在角上，
- * 因此绘制一律用有符号坐标做裁剪，允许原点为负。
- *
- * 内存策略不变：保存区放 bss（用户栈仅一页）。 */
 
-/* 当前全部点阵都是 32x32，保存区按最大值开 */
 #define CURSOR_SAVE_W 32
 #define CURSOR_SAVE_H 32
 
@@ -52,12 +44,11 @@ static const struct cursor_shape g_shapes[CURSOR_SHAPE_COUNT] = {
 
 static uint32_t g_cursor_save[CURSOR_SAVE_W * CURSOR_SAVE_H];
 static int g_cursor_visible;
-static uint32_t g_cursor_px; /* 上次绘制的指针位置 */
+static uint32_t g_cursor_px;
 static uint32_t g_cursor_py;
-static int g_cursor_drawn; /* 上次绘制用的形状（erase 按它恢复） */
-static int g_cursor_cur = CURSOR_SHAPE_ARROW; /* 当前想要的形状 */
+static int g_cursor_drawn;
+static int g_cursor_cur = CURSOR_SHAPE_ARROW;
 
-/* 按形状几何恢复原像素：调用方保证 visible */
 static void restore_at(uint32_t cx, uint32_t cy, int shape)
 {
     const struct cursor_shape *s = &g_shapes[shape];
@@ -84,7 +75,6 @@ static void restore_at(uint32_t cx, uint32_t cy, int shape)
     }
 }
 
-/* 按形状几何保存并绘制：透明像素（0）跳过 */
 static void draw_at(uint32_t cx, uint32_t cy, int shape)
 {
     const struct cursor_shape *s = &g_shapes[shape];
@@ -125,7 +115,7 @@ void cursor_init(void)
 
 void cursor_invalidate(void)
 {
-    g_cursor_visible = 0; /* 整屏重写，保存区失效 */
+    g_cursor_visible = 0;
 }
 
 void cursor_paint(uint32_t cx, uint32_t cy, int erase)
@@ -143,7 +133,7 @@ void cursor_paint(uint32_t cx, uint32_t cy, int erase)
     {
         if (cx == g_cursor_px && cy == g_cursor_py &&
             g_cursor_cur == g_cursor_drawn)
-            return; /* 同位同形重复调用直接返回，保证幂等 */
+            return;
         restore_at(g_cursor_px, g_cursor_py, g_cursor_drawn);
     }
     draw_at(cx, cy, g_cursor_cur);
@@ -154,7 +144,6 @@ void cursor_paint(uint32_t cx, uint32_t cy, int erase)
     g_dirty = 1;
 }
 
-/* 边框/角命中码 → 缩放光标形状 */
 static int resize_shape(int hit)
 {
     if (hit == FRAME_HIT_BORDER_L || hit == FRAME_HIT_BORDER_R)
@@ -166,8 +155,6 @@ static int resize_shape(int hit)
     return CURSOR_SHAPE_NESW;
 }
 
-/* 按指针位置选形：缩放中 > 拖拽中 > 边框 > 标题栏按钮 > 客户区文本 >
- * 任务栏按钮 > 默认 */
 static int cursor_pick(void)
 {
     struct win *w;
@@ -204,7 +191,7 @@ void cursor_update(void)
 
     if (s == g_cursor_cur)
         return;
-    cursor_paint(g_cx, g_cy, 1); /* 先按旧形状恢复，再按新形状绘制 */
+    cursor_paint(g_cx, g_cy, 1);
     g_cursor_cur = s;
     cursor_paint(g_cx, g_cy, 0);
 }

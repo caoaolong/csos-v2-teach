@@ -21,7 +21,6 @@ void panic(const char *fmt, ...)
         n = 0;
     }
 
-    /* 先画屏再写串口 */
     fb_console_panic_page("KERNEL PANIC", g_panic_buf);
 
     put_string("[PANIC] ");

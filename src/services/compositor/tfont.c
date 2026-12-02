@@ -4,18 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Step 1：TTF 最小解析器。
- * 读整文件进 malloc 缓冲（常驻，供 Step 2 取轮廓），解析
- * offset table → head/maxp/hhea/cmap(format 4)/loca/glyf/hmtx，
- * 建 ASCII 32..126 → gid 映射。任何异常（截断/越界/魔数错）
- * 都只降级：释缓冲、g_tfont_ok 恒 0，全 UI 走点阵。
- * Step 1 不碰渲染：串口打出 upem/glyphs/advance/A 轮廓点数即验收。 */
 
 int g_tfont_ok;
 
-static uint8_t *g_file; /* 常驻文件缓冲 */
+static uint8_t *g_file;
 static uint32_t g_fsize;
-static int g_parsed; /* 解析成功（渲染仍走点阵，直到 Step 3 置 g_tfont_ok） */
+static int g_parsed;
 
 typedef struct
 {
@@ -31,13 +25,12 @@ static int g_ntabs;
 
 static uint16_t g_upem;
 static uint16_t g_nglyphs;
-static int g_loca_long; /* indexToLocFormat：0=short(*2)，1=long */
-static uint16_t g_nhmtx; /* hhea.numberOfHMetrics */
-static int16_t g_asc;   /* hhea ascender（font units，正） */
-static int16_t g_desc;  /* hhea descender（font units，负） */
-static uint16_t g_ascii_gid[95]; /* 0xFFFF=缺字 */
+static int g_loca_long;
+static uint16_t g_nhmtx;
+static int16_t g_asc;
+static int16_t g_desc;
+static uint16_t g_ascii_gid[95];
 
-/* 越界安全的切片：[off, off+len) 须全在文件内，否则 NULL */
 static const uint8_t *tf_at(uint32_t off, uint32_t len)
 {
     uint64_t end;
@@ -77,7 +70,6 @@ static const ttab_t *tf_find(uint32_t tag)
     (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | \
      ((uint32_t)(c) << 8) | (uint32_t)(d))
 
-/* offset table + 表目录：只收录 Step 1 所需的表 */
 static int tf_parse_dir(void)
 {
     const uint8_t *hdr;
@@ -97,7 +89,7 @@ static int tf_parse_dir(void)
     {
         uint32_t ver = tf_u32(hdr);
 
-        if (ver != 0x00010000u && ver != 0x74727565u) /* 1.0 / 'true' */
+        if (ver != 0x00010000u && ver != 0x74727565u)
             return -1;
     }
     num_tables = tf_u16(hdr + 4);
@@ -119,7 +111,7 @@ static int tf_parse_dir(void)
         len = tf_u32(r + 12);
         end = (uint64_t)off + (uint64_t)len;
         if (len == 0 || end > (uint64_t)g_fsize)
-            return -1; /* 空表/出界：整个文件不可信 */
+            return -1;
         for (w = 0; w < sizeof(want) / sizeof(want[0]); w++)
         {
             if (tag == want[w] && g_ntabs < TFONT_MAX_TABS)
@@ -135,7 +127,6 @@ static int tf_parse_dir(void)
     return 0;
 }
 
-/* head：unitsPerEm + loca 格式；maxp：字形数；hhea：hmtx 行数 */
 static int tf_parse_head_maxp_hhea(void)
 {
     const ttab_t *t;
@@ -167,7 +158,7 @@ static int tf_parse_head_maxp_hhea(void)
     if (p == NULL)
         return -1;
     if (tf_u32(p) != 0x00010000u)
-        return -1; /* 只要 TrueType 轮廓版 */
+        return -1;
     g_nglyphs = tf_u16(p + 4);
     if (g_nglyphs == 0)
         return -1;
@@ -188,7 +179,6 @@ static int tf_parse_head_maxp_hhea(void)
     return 0;
 }
 
-/* cmap format 4 单字符查询（子表内全程切片校验） */
 static uint16_t tf_cmap4_lookup(const uint8_t *sub, uint32_t sublen,
                                 uint16_t ch)
 {
@@ -206,11 +196,10 @@ static uint16_t tf_cmap4_lookup(const uint8_t *sub, uint32_t sublen,
     seg_count = (uint16_t)(tf_u16(sub + 6) / 2);
     if (seg_count == 0 || seg_count > 256)
         return 0xFFFFu;
-    /* 各段数组须全在子表内 */
     if ((uint64_t)14 + (uint64_t)seg_count * 8 > (uint64_t)sublen)
         return 0xFFFFu;
     end_codes = sub + 14;
-    start_codes = end_codes + seg_count * 2 + 2; /* 跳 reservedPad */
+    start_codes = end_codes + seg_count * 2 + 2;
     deltas = start_codes + seg_count * 2;
     range_offs = deltas + seg_count * 2;
     for (i = 0; i < seg_count; i++)
@@ -226,7 +215,6 @@ static uint16_t tf_cmap4_lookup(const uint8_t *sub, uint32_t sublen,
             if (ro == 0)
                 return (uint16_t)((ch + tf_u16(deltas + i * 2)) & 0xFFFFu);
             {
-                /* glyphId 指针 = 自身地址 + ro + (ch-start)*2 */
                 uint64_t gpos = (uint64_t)(range_offs + i * 2 - sub) +
                                 ro + (uint64_t)(ch - start) * 2;
                 const uint8_t *gp;
@@ -248,7 +236,6 @@ static uint16_t tf_cmap4_lookup(const uint8_t *sub, uint32_t sublen,
     return 0xFFFFu;
 }
 
-/* cmap：优先 Microsoft Unicode BMP (3,1)/(3,0)，再退 Unicode (0,3) */
 static int tf_parse_cmap(void)
 {
     const ttab_t *t = tf_find(TAG4('c', 'm', 'a', 'p'));
@@ -292,7 +279,7 @@ static int tf_parse_cmap(void)
             const uint8_t *fmt = tf_at(t->off + suboff, 2);
 
             if (fmt == NULL || tf_u16(fmt) != 4)
-                continue; /* 只要 format 4 */
+                continue;
             best_rank = rank;
             best = suboff;
             if (rank == 0)
@@ -321,7 +308,6 @@ static int tf_parse_cmap(void)
     return 0;
 }
 
-/* loca 取第 gid 个字形在 glyf 内的 [start, end) */
 static int tf_glyph_range(uint16_t gid, uint32_t *s_out, uint32_t *e_out)
 {
     const ttab_t *tl = tf_find(TAG4('l', 'o', 'c', 'a'));
@@ -356,7 +342,6 @@ static int tf_glyph_range(uint16_t gid, uint32_t *s_out, uint32_t *e_out)
     return 0;
 }
 
-/* 字形轮廓点数：simple=末 contour 端点+1；composite 回 -1；空字形 0 */
 static int tf_glyph_npoints(uint16_t gid)
 {
     uint32_t s;
@@ -369,13 +354,13 @@ static int tf_glyph_npoints(uint16_t gid)
     if (tf_glyph_range(gid, &s, &e) != 0)
         return -1;
     if (e == s)
-        return 0; /* 空字形（空格类） */
+        return 0;
     g = tf_at(s, 10);
     if (g == NULL)
         return -1;
     ncont = (int16_t)tf_u16(g);
     if (ncont < 0)
-        return -2; /* composite：Step 2 组分支持 */
+        return -2;
     if (ncont == 0 || e - s < 10 + (uint32_t)ncont * 2)
         return -1;
     {
@@ -387,7 +372,6 @@ static int tf_glyph_npoints(uint16_t gid)
     }
 }
 
-/* hmtx advance（font units）：超行数取末行 */
 static uint16_t tf_advance(uint16_t gid)
 {
     const ttab_t *t = tf_find(TAG4('h', 'm', 't', 'x'));
@@ -403,31 +387,22 @@ static uint16_t tf_advance(uint16_t gid)
     return tf_u16(p);
 }
 
-/* ================= Step 2：整数光栅化器 =====================
- * 管线（全整数，无 FPU）：
- *   glyf 轮廓（font units）→ 二次贝塞尔打平成线段 →
- *   4x 子像素位图整数扫描线填充（even-odd）→ 4x4 box 下采样
- *   → 8bpp alpha（8*scale × 16*scale）。
- * 失败只影响单个字形（调用方回退点阵），永不致命。 */
 
-#define TF_SS 4          /* 超采样倍率 */
-#define TF_MAX_SCALE 4  /* cache 覆盖 scale 1..4 */
-#define TF_MAX_PTS 1024 /* 单字形轮廓点上限 */
-#define TF_MAX_SEGS 2048 /* 打平线段上限 */
-#define TF_MAX_DEPTH 4  /* composite 递归上限 */
-/* 4x 暂存位图：最大 scale4 → 128x256 */
+#define TF_SS 4
+#define TF_MAX_SCALE 4
+#define TF_MAX_PTS 1024
+#define TF_MAX_SEGS 2048
+#define TF_MAX_DEPTH 4
 #define TF_SS_W (8 * TF_MAX_SCALE * TF_SS)
 #define TF_SS_H (16 * TF_MAX_SCALE * TF_SS)
 
-/* cache：(scale-1, ascii-32) → alpha 位图 8s*16s */
-#define TF_CACHE_PITCH (32 * 64) /* scale4 单字形字节数 */
+#define TF_CACHE_PITCH (32 * 64)
 static uint8_t g_cache[TF_MAX_SCALE][95][TF_CACHE_PITCH];
 static uint8_t g_cache_ok[TF_MAX_SCALE][95];
 
-/* 工作区（bss，用户栈仅一页） */
 static int32_t g_px[TF_MAX_PTS];
 static int32_t g_py[TF_MAX_PTS];
-static uint8_t g_po[TF_MAX_PTS]; /* on-curve */
+static uint8_t g_po[TF_MAX_PTS];
 static int g_pn;
 static int32_t g_sx0[TF_MAX_SEGS];
 static int32_t g_sy0[TF_MAX_SEGS];
@@ -436,15 +411,12 @@ static int32_t g_sy1[TF_MAX_SEGS];
 static int g_sn;
 static uint8_t g_ssbuf[TF_SS_W * TF_SS_H];
 
-/* 4x 空间变换参数（单字形 rasterize 时设定） */
-static int64_t g_s16;  /* font unit → px，16.16（advance 映射定出） */
-static int32_t g_base4; /* 基线 4x 坐标 */
-static int32_t g_ox4;   /* x 原点 4x 坐标（恒 0，靠 lsb 自然居左） */
+static int64_t g_s16;
+static int32_t g_base4;
+static int32_t g_ox4;
 
 static int32_t tf_x4(int32_t xf)
 {
-    /* Step 4：truncation → round-half-up（偏置 -1..0 → ±0.5 子像素）。
-     * 对 apex 这类单像素特征，截断会系统性左偏，舍入是廉价的对齐。 */
     int64_t v = ((int64_t)xf * g_s16 * TF_SS + (int64_t)32768) >> 16;
 
     if (v > 1000000)
@@ -477,11 +449,10 @@ static int tf_seg_push(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     return 0;
 }
 
-/* 二次贝塞尔打平（4x 空间整数运算）：控制点偏离弦超半子像素则二分 */
 static int tf_quad(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                    int32_t x2, int32_t y2, int depth)
 {
-    int32_t dx = x0 - x1 - x1 + x2; /* 2*(mx-x1)，mx=(x0+x2)/2 */
+    int32_t dx = x0 - x1 - x1 + x2;
     int32_t dy = y0 - y1 - y1 + y2;
 
     if (dx < 0)
@@ -504,12 +475,6 @@ static int tf_quad(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
     }
 }
 
-/* 单 contour 打平：首尾隐式闭合。
- * 教科书走法：先找 on-curve 起点（全 off 则起点取末首中点），
- * 随后统一循环——on 点连线；off 点看下一：
- * 下一 on → 二次曲线并越过；下一 off → 取中点收曲线、不越过。
- * 旧实现 off 开头直接跳过，连续 off-curve 的中段整段丢失
- * （'(' 这类平滑大曲线几乎全由 off 点构成，中段全空）。 */
 static int tf_flatten_contour(int start, int end)
 {
     int n = end - start;
@@ -520,7 +485,6 @@ static int tf_flatten_contour(int start, int end)
 
     if (n < 2)
         return -1;
-    /* 起点：首个 on 点；全 off 则取 (末,首) 中点为隐式起点 */
     si = -1;
     for (i = 0; i < n; i++)
     {
@@ -532,8 +496,6 @@ static int tf_flatten_contour(int start, int end)
     }
     if (si < 0)
     {
-        /* 全 off：起点取 (末,首) 中点，控制点依次为 p0..pn-1，
-         * 每段收于 (ctrl,next) 中点，末段正好回到起点 */
         int j;
         int ax = g_px[start + n - 1];
         int ay = g_py[start + n - 1];
@@ -582,7 +544,7 @@ static int tf_flatten_contour(int start, int end)
                     return -1;
                 cx = tf_x4(g_px[nxt]);
                 cy = tf_y4(g_py[nxt]);
-                i++; /* 越过已消费的 on 点 */
+                i++;
             }
             else
             {
@@ -602,7 +564,6 @@ static int tf_flatten_contour(int start, int end)
     return 0;
 }
 
-/* 有界切片读取器（glyf 字形记录内游标） */
 typedef struct
 {
     const uint8_t *base;
@@ -632,7 +593,6 @@ static int tf_cur_u16(tf_cur_t *c, uint16_t *out)
     return 0;
 }
 
-/* simple 字形点数据解析 → 追加进 g_p（经 2x2 矩阵 + 平移变换） */
 static int tf_extract_simple(tf_cur_t *c, int ncont, const uint32_t *ends,
                              int64_t m00, int64_t m01, int64_t m10,
                              int64_t m11, int32_t tx, int32_t ty)
@@ -651,7 +611,6 @@ static int tf_extract_simple(tf_cur_t *c, int ncont, const uint32_t *ends,
         return -1;
     if (g_pn + total > TF_MAX_PTS)
         return -1;
-    /* flags（含 repeat 展开） */
     for (i = 0; i < total;)
     {
         uint8_t f;
@@ -672,7 +631,6 @@ static int tf_extract_simple(tf_cur_t *c, int ncont, const uint32_t *ends,
             flags[i++] = f;
         }
     }
-    /* Y 增量 + 矩阵变换落盘 */
     for (i = 0; i < total; i++)
     {
         if (flags[i] & 0x02)
@@ -694,7 +652,6 @@ static int tf_extract_simple(tf_cur_t *c, int ncont, const uint32_t *ends,
         g_px[g_pn + i] = x;
         g_po[g_pn + i] = (flags[i] & 0x01) ? 1 : 0;
     }
-    /* Y 增量 + 矩阵变换落盘 */
     for (i = 0; i < total; i++)
     {
         if (flags[i] & 0x04)
@@ -725,17 +682,14 @@ static int tf_extract_simple(tf_cur_t *c, int ncont, const uint32_t *ends,
             g_py[g_pn + i] = (int32_t)Y + ty;
         }
     }
-    /* contour 边界回填调用方 */
     g_pn += total;
     return total;
 }
 
-/* 字形提取（含 composite 递归）：成功回轮廓数，<0 失败 */
 static int tf_extract(uint16_t gid, int depth, int64_t m00, int64_t m01,
                       int64_t m10, int64_t m11, int32_t tx, int32_t ty,
                       int *cont_offs, int *ncont_out);
 
-/* composite 分量 */
 static int tf_extract_composite(tf_cur_t *c, int depth, int64_t pm00,
                                 int64_t pm01, int64_t pm10, int64_t pm11,
                                 int32_t ptx, int32_t pty, int *cont_offs,
@@ -757,20 +711,20 @@ static int tf_extract_composite(tf_cur_t *c, int depth, int64_t pm00,
 
         if (tf_cur_u16(c, &flags) != 0 || tf_cur_u16(c, &gid) != 0)
             return -1;
-        if (flags & 0x0001) /* ARG_1_AND_2_ARE_WORDS */
+        if (flags & 0x0001)
         {
             uint16_t a1;
             uint16_t a2;
 
             if (tf_cur_u16(c, &a1) != 0 || tf_cur_u16(c, &a2) != 0)
                 return -1;
-            if (flags & 0x0002) /* ARGS_ARE_XY_VALUES */
+            if (flags & 0x0002)
             {
                 ax = (int16_t)a1;
                 ay = (int16_t)a2;
             }
             else
-                return -1; /* 点序号匹配暂不支持 */
+                return -1;
         }
         else
         {
@@ -788,15 +742,15 @@ static int tf_extract_composite(tf_cur_t *c, int depth, int64_t pm00,
             else
                 return -1;
         }
-        if (flags & 0x0008) /* WE_HAVE_A_SCALE */
+        if (flags & 0x0008)
         {
             uint16_t s;
 
             if (tf_cur_u16(c, &s) != 0)
                 return -1;
-            m00 = m11 = ((int64_t)(int16_t)s) << 2; /* 2.14→16.16 */
+            m00 = m11 = ((int64_t)(int16_t)s) << 2;
         }
-        else if (flags & 0x0040) /* X_AND_Y_SCALE */
+        else if (flags & 0x0040)
         {
             uint16_t sx;
             uint16_t sy;
@@ -806,7 +760,7 @@ static int tf_extract_composite(tf_cur_t *c, int depth, int64_t pm00,
             m00 = ((int64_t)(int16_t)sx) << 2;
             m11 = ((int64_t)(int16_t)sy) << 2;
         }
-        else if (flags & 0x0080) /* TWO_BY_TWO */
+        else if (flags & 0x0080)
         {
             uint16_t a;
             uint16_t b;
@@ -822,7 +776,6 @@ static int tf_extract_composite(tf_cur_t *c, int depth, int64_t pm00,
             m11 = ((int64_t)(int16_t)e) << 2;
         }
         {
-            /* 父矩阵 × 分量矩阵（16.16），偏移叠加 */
             int64_t n00 = (pm00 * m00 + pm01 * m10) >> 16;
             int64_t n01 = (pm00 * m01 + pm01 * m11) >> 16;
             int64_t n10 = (pm10 * m00 + pm11 * m10) >> 16;
@@ -840,10 +793,10 @@ static int tf_extract_composite(tf_cur_t *c, int depth, int64_t pm00,
             for (k = 0; k < sub_n && ncont < 64; k++)
                 cont_offs[ncont++] = sub_offs[k];
         }
-        more = flags & 0x0020; /* MORE_COMPONENTS */
+        more = flags & 0x0020;
         if (!more)
         {
-            if (flags & 0x0100) /* WE_HAVE_INSTRUCTIONS：跳过 */
+            if (flags & 0x0100)
             {
                 uint16_t nins;
 
@@ -880,7 +833,7 @@ static int tf_extract(uint16_t gid, int depth, int64_t m00, int64_t m01,
     if (e == s)
     {
         *ncont_out = 0;
-        return 0; /* 空字形 */
+        return 0;
     }
     if (e - s < 10)
         return -1;
@@ -918,7 +871,7 @@ static int tf_extract(uint16_t gid, int depth, int64_t m00, int64_t m01,
             return -1;
         if (c.pos + nins > c.len)
             return -1;
-        c.pos += nins; /* hint 指令：光栅化不需要 */
+        c.pos += nins;
     }
     {
         int base_pn = g_pn;
@@ -932,7 +885,6 @@ static int tf_extract(uint16_t gid, int depth, int64_t m00, int64_t m01,
             g_pn = base_pn;
             return -1;
         }
-        /* contour 起点 = 提取前点数 + 各 end 累加 */
         {
             int acc = 0;
 
@@ -954,7 +906,6 @@ static int tf_extract(uint16_t gid, int depth, int64_t m00, int64_t m01,
     }
 }
 
-/* 整字形打平：contour 逐个闭合 */
 static int tf_flatten_all(const int *cont_offs, int ncont, int total_pts)
 {
     int k;
@@ -970,7 +921,6 @@ static int tf_flatten_all(const int *cont_offs, int ncont, int total_pts)
     return 0;
 }
 
-/* 向下整除（dy>0）：C 截断偏零，负数补一 */
 static int32_t tf_floordiv(int32_t num, int32_t dy)
 {
     int32_t q = num / dy;
@@ -981,7 +931,6 @@ static int32_t tf_floordiv(int32_t num, int32_t dy)
     return q;
 }
 
-/* even-odd 扫描线填充（4x 位图，裁剪到位图内） */
 static void tf_scanline(int w4, int h4)
 {
     int y;
@@ -1020,7 +969,6 @@ static void tf_scanline(int w4, int h4)
             dy = y1 - y0;
             xs[n++] = x0 + tf_floordiv((y - y0) * (x1 - x0), dy);
         }
-        /* 插入排序（每行交点少） */
         for (k = 1; k < n; k++)
         {
             int32_t v = xs[k];
@@ -1050,7 +998,6 @@ static void tf_scanline(int w4, int h4)
     }
 }
 
-/* 4x4 box 下采样 → 8bpp alpha */
 static void tf_downsample(uint8_t *out, int wpx, int hpx)
 {
     int oy;
@@ -1079,7 +1026,6 @@ static void tf_downsample(uint8_t *out, int wpx, int hpx)
     }
 }
 
-/* 单字形光栅化：gid → scale 下的 8s*16s alpha；0 成功 */
 static int tf_rasterize_glyph(uint16_t gid, uint32_t scale, uint8_t *out)
 {
     uint16_t adv;
@@ -1101,9 +1047,7 @@ static int tf_rasterize_glyph(uint16_t gid, uint32_t scale, uint8_t *out)
         return -1;
     wpx = (int)(8 * scale);
     hpx = (int)(16 * scale);
-    /* advance 精确映射到格宽：8s px */
     s16 = ((int64_t)(8 * scale) << 16) / (int64_t)adv;
-    /* 基线：em 盒在格内垂直居中 */
     em_h = ((int64_t)(g_asc - g_desc) * s16) >> 16;
     top_px = (int32_t)(((int64_t)hpx - em_h) / 2);
     base_px = top_px + (int32_t)(((int64_t)g_asc * s16) >> 16);
@@ -1117,7 +1061,6 @@ static int tf_rasterize_glyph(uint16_t gid, uint32_t scale, uint8_t *out)
         return -1;
     if (ncont == 0)
     {
-        /* 空字形（空格）：全零 alpha */
         for (i = 0; i < (uint32_t)(wpx * hpx); i++)
             out[i] = 0;
         return 0;
@@ -1131,7 +1074,6 @@ static int tf_rasterize_glyph(uint16_t gid, uint32_t scale, uint8_t *out)
     return 0;
 }
 
-/* 对外：(ascii, scale) → alpha 位图；失败回 NULL（调用方用点阵） */
 const uint8_t *tfont_glyph_alpha(char c, uint32_t scale)
 {
     unsigned char u = (unsigned char)c;
@@ -1152,7 +1094,6 @@ const uint8_t *tfont_glyph_alpha(char c, uint32_t scale)
     return g_cache[scale - 1][u - 32];
 }
 
-/* 整文件读入 malloc（分段读，管道式 read 也能收完） */
 static int tf_load_file(long fd, long size)
 {
     uint8_t *buf;
@@ -1199,7 +1140,7 @@ void tfont_init(void)
     uint16_t gid_a;
     uint16_t adv_a;
 
-    g_tfont_ok = 0; /* Step 3 之前恒 0：渲染仍走点阵 */
+    g_tfont_ok = 0;
     g_parsed = 0;
     fd = open(TFONT_PATH, O_RDONLY);
     if (fd < 0)
@@ -1216,7 +1157,7 @@ void tfont_init(void)
         close((int)fd);
         return;
     }
-    if (lseek(fd, 0, SEEK_SET) != 0) /* 回绕到文件头再读 */
+    if (lseek(fd, 0, SEEK_SET) != 0)
     {
         log_failure("FONT", "%s rewind failed, bitmap fallback\n",
                     TFONT_PATH);
@@ -1252,7 +1193,6 @@ void tfont_init(void)
     log_success("FONT", "upem=%u glyphs=%u adv=%u A: gid=%u pts=%d\n",
                 g_upem, g_nglyphs, adv_a, gid_a, pts_a);
     {
-        /* Step 4 基线复核：scale1 下 em 盒与基线（与光栅化同公式） */
         int64_t s1 = ((int64_t)8 << 16) / (int64_t)adv_a;
         int32_t em_h = (int32_t)(((int64_t)(g_asc - g_desc) * s1) >> 16);
         int32_t base = (16 - em_h) / 2 +
@@ -1261,16 +1201,11 @@ void tfont_init(void)
         log_success("FONT", "metrics asc=%d desc=%d em_h=%d base=%d\n",
                     g_asc, g_desc, em_h, base);
     }
-    /* 开机自检：试光栅一个 'A'（静默，失败回退点阵）。
-     * ASCII art 验收已通过（Step 2/4 记录），常驻输出只是刷屏。 */
     if (tfont_glyph_alpha('A', 1) == NULL)
     {
         log_failure("FONT", "raster self-test failed, bitmap fallback\n");
         return;
     }
-    /* Step 3：光栅化器已验证可用 → 接通矢量渲染。
-     * 此后 comp_glyph_clip / buf_glyph 走 alpha 混合；
-     * 单个字形失败仍按字形回退点阵（tfont_glyph_alpha 回 NULL）。 */
     g_tfont_ok = 1;
     log_success("FONT", "vector rendering on\n");
 }

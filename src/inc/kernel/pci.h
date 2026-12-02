@@ -3,21 +3,14 @@
 
 #include <stdint.h>
 
-/* PCI 配置空间访问 + 总线枚举（mechanism 1：0xCF8/0xCFC）。
- * 阶段 1：读枚举（设备清单 + BAR 尺寸探测）+ 写使能
- * （命令寄存器的 I/O、MMIO 空间；总线主控由驱动按需另行打开），
- * 外加按“厂商/设备/类”匹配的驱动注册表。 */
 
 #define PCI_MAX_DEVICES 32
 #define PCI_MAX_DRIVERS 16
 
-/* 配置空间命令寄存器（0x04）位 */
 #define PCI_CMD_IO_SPACE (1u << 0)
 #define PCI_CMD_MEM_SPACE (1u << 1)
 #define PCI_CMD_BUS_MASTER (1u << 2)
 
-/* 驱动描述：vendor/device 取 0xFFFF 为通配，class/subclass 取 0xFF 为通配。
- * probe 返回 0 即认领（允许驱动做 BAR/版本等细筛查）。 */
 struct pci_dev;
 struct pci_driver;
 typedef struct pci_driver
@@ -75,7 +68,6 @@ void pci_bind_drivers(void);
 /* 使能：置位命令寄存器指定位并读回确认，返回读回值 */
 uint16_t pci_enable(const pci_dev_t *d, uint16_t flags);
 
-/* 名字库：厂商/设备/类别名，未命中设备名返回 NULL（调用方回退厂商名） */
 const char *pci_vendor_name(uint16_t vendor);
 const char *pci_device_name(uint16_t vendor, uint16_t device);
 const char *pci_class_name(uint8_t class_code, uint8_t subclass);
@@ -83,4 +75,4 @@ const char *pci_class_name(uint8_t class_code, uint8_t subclass);
 /* 扫描全部总线、使能设备、绑定驱动并打印清单 */
 void init_pci(void);
 
-#endif /* CSOS_PCI_H */
+#endif

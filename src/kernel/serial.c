@@ -18,17 +18,11 @@ static void serial_putchar(char c)
     outb(COM1, (uint8_t)c);
 }
 
-/* VGA 文本镜像：仅裸机文本模式调试用；80x25=2000 格写满即回卷。
- * cursor 若不设上限会随串口输出无限增长，写穿 VGA 窗口
- * （0xB8000+2*cursor）一路推进到内核物理内存。 */
 #define VGA_TEXT_CELLS (80 * 25)
 
-/* VGA 文本镜像：ANSI CSI 转义序列（ESC [ ... final）只走串口，
- * 不上屏，否则裸机文本屏会被 "[32m" 之类污染。跨调用用静态状态
- * 衔接（转义序列可能被拆到两次调用里）。 */
 static void vga_mirror_byte(uint8_t c)
 {
-    static int esc; /* 0=普通，1=刚见ESC，2=CSI参数中 */
+    static int esc;
     static size_t cursor = 0;
 
     if (esc == 0)
@@ -46,12 +40,12 @@ static void vga_mirror_byte(uint8_t c)
             esc = 2;
             return;
         }
-        esc = 0; /* 非 CSI：吞掉 ESC，本字节按普通处理 */
+        esc = 0;
     }
     else
     {
         if (c >= 0x40 && c <= 0x7E)
-            esc = 0; /* CSI 终止字节，吞掉 */
+            esc = 0;
         return;
     }
     if (cursor >= VGA_TEXT_CELLS)
@@ -70,13 +64,13 @@ static void serial_write_bytes(const char *s)
 
 void serial_init()
 {
-    outb(COM1 + 1, 0x00); /* 关闭中断 */
-    outb(COM1 + 3, 0x80); /* 打开 DLAB */
-    outb(COM1 + 0, 0x03); /* 38400 波特率 */
     outb(COM1 + 1, 0x00);
-    outb(COM1 + 3, 0x03); /* 8N1 */
-    outb(COM1 + 2, 0xC7); /* 启用 FIFO */
-    outb(COM1 + 4, 0x0B); /* 使能 IRQ、RTS/DSR */
+    outb(COM1 + 3, 0x80);
+    outb(COM1 + 0, 0x03);
+    outb(COM1 + 1, 0x00);
+    outb(COM1 + 3, 0x03);
+    outb(COM1 + 2, 0xC7);
+    outb(COM1 + 4, 0x0B);
 }
 
 void put_string(const char *s)
@@ -105,9 +99,6 @@ int fput_string(const char *fmt, ...)
     return i;
 }
 
-/* 规范化日志：[SUCCESS]/[FAILURE] + 全大写模块名 + 消息。
- * SUCCESS 绿色、FAILURE 红色；VGA 镜像自动过滤转义序列。
- * 换行由调用方负责（与 fput_string 语义一致）。 */
 #define LOG_GREEN "\x1b[32m"
 #define LOG_RED "\x1b[31m"
 #define LOG_RESET "\x1b[0m"
@@ -123,7 +114,7 @@ static void log_emit_mod(const char *mod)
         char c = mod[n];
         char u = (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c;
 
-        serial_putchar(u); /* 模块名纯文本，不走 VGA 镜像分支也无妨 */
+        serial_putchar(u);
         vga_mirror_byte((uint8_t)u);
         n++;
     }
@@ -184,8 +175,8 @@ static int64_t ttyS0_read(vdev_t *dev, vfs_file_t *f, void *buf, uint64_t len)
         return 0;
 
     flags = spin_lock_irqsave(&g_serial_lock);
-    while (n < len && (inb(COM1 + 5) & 0x01)) /* LSR 有数据 */
-        p[n++] = inb(COM1 + 0);               /* 读 RBR */
+    while (n < len && (inb(COM1 + 5) & 0x01))
+        p[n++] = inb(COM1 + 0);
     spin_unlock_irqrestore(&g_serial_lock, flags);
 
     return n ? (int64_t)n : VFS_ERR_AGAIN;

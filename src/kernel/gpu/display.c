@@ -1,7 +1,6 @@
 #include <kernel/gpu/display.h>
 #include <stddef.h>
 
-/* 当前显示后端注册的两个可选动作；NULL 表示该动作无需执行 */
 static void (*g_wait_vblank)(void);
 static void (*g_flush)(void);
 

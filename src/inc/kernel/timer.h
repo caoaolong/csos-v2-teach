@@ -20,4 +20,4 @@ uint64_t uptime_ms();
 /* ms==0 立即返回。 */
 void msleep(uint64_t ms);
 
-#endif /* CSOS_TIMER_H */
+#endif

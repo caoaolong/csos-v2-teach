@@ -14,32 +14,30 @@
 #define CON_MIN_COLS 20
 #define CON_CURSOR_BLINK_MS 500u
 
-static uint32_t *s_fb;    /* 帧缓冲基址 */
-static uint32_t s_stride; /* 每扫描行像素数 */
-static uint32_t s_width;  /* 屏幕宽 */
-static uint32_t s_height; /* 屏幕高 */
-static uint32_t s_format; /* 像素格式 */
-static uint32_t s_fg;     /* 前景色 */
-static uint32_t s_bg;     /* 背景色 */
-static uint32_t s_cols;   /* 文本列数 */
-static uint32_t s_rows;   /* 文本行数 */
-static uint32_t s_top;    /* 文本区首像素行 */
-static uint32_t s_cx;     /* 光标列 */
-static uint32_t s_cy;     /* 光标行 */
-static int s_ready;       /* 初始化完成标志 */
-static int s_detached;    /* 屏幕已交合成器，只走串口 */
+static uint32_t *s_fb;
+static uint32_t s_stride;
+static uint32_t s_width;
+static uint32_t s_height;
+static uint32_t s_format;
+static uint32_t s_fg;
+static uint32_t s_bg;
+static uint32_t s_cols;
+static uint32_t s_rows;
+static uint32_t s_top;
+static uint32_t s_cx;
+static uint32_t s_cy;
+static int s_ready;
+static int s_detached;
 static spinlock_t s_lock = SPINLOCK_INIT;
 
 static char *s_text;
 static uint32_t s_cap_cols;
 static uint32_t s_cap_rows;
 
-/* 块光标状态 */
 static int s_cursor_phase;
 static uint64_t s_cursor_next_ms;
 static int s_cursor_enabled;
 
-/* 重叠安全的像素搬运 */
 static void fb_memmove_pixels(uint32_t *dst, const uint32_t *src, uint32_t n)
 {
     uint64_t *d64;
@@ -50,7 +48,6 @@ static void fb_memmove_pixels(uint32_t *dst, const uint32_t *src, uint32_t n)
 
     if (dst < src)
     {
-        /* 前向从头拷贝 */
         d64 = (uint64_t *)dst;
         s64 = (const uint64_t *)src;
         while (n >= 2 &&
@@ -67,7 +64,6 @@ static void fb_memmove_pixels(uint32_t *dst, const uint32_t *src, uint32_t n)
     }
     else
     {
-        /* 后向从尾拷贝 */
         dst += n;
         src += n;
         d64 = (uint64_t *)dst;
@@ -86,7 +82,6 @@ static void fb_memmove_pixels(uint32_t *dst, const uint32_t *src, uint32_t n)
     }
 }
 
-/* 矩形像素块搬运 */
 static void fb_copyarea_locked(uint32_t sx, uint32_t sy,
                                uint32_t w, uint32_t h,
                                uint32_t dx, uint32_t dy)
@@ -120,7 +115,6 @@ static void fb_copyarea_locked(uint32_t sx, uint32_t sy,
     }
 }
 
-/* 矩形涂色 */
 static void fb_fillrect_locked(uint32_t x, uint32_t y,
                                uint32_t w, uint32_t h, uint32_t pixel)
 {
@@ -165,7 +159,6 @@ static void con_text_clear_locked(char ch)
         s_text[i] = ch;
 }
 
-/* 重建字符缓冲，失败则无缓冲 */
 static void con_text_alloc_locked(uint32_t cols, uint32_t rows)
 {
     char *p;
@@ -198,7 +191,6 @@ static void con_text_alloc_locked(uint32_t cols, uint32_t rows)
     con_text_clear_locked(' ');
 }
 
-/* 字符网格上滚一行 */
 static void con_text_scroll_locked()
 {
     uint32_t r;
@@ -231,15 +223,12 @@ static void con_scroll_locked()
     if (s_rows == 0)
         return;
 
-    /* 先滚字符网格再搬像素 */
     con_text_scroll_locked();
 
-    /* 文本区上移一行字高 */
     h = (s_rows - 1) * FONT_H;
     if (h > 0)
         fb_copyarea_locked(0, s_top + FONT_H, s_width, h, 0, s_top);
 
-    /* 末行清背景 */
     fb_fillrect_locked(0, s_top + (s_rows - 1) * FONT_H,
                        s_width, FONT_H, s_bg);
 }
@@ -270,7 +259,6 @@ static void con_draw_locked(uint32_t px, uint32_t py, const uint8_t *g)
     }
 }
 
-/* 取指定格字符，缺省为空格 */
 static char con_cell_char_locked(uint32_t col, uint32_t row)
 {
     if (s_text != NULL && row < s_rows && col < s_cols &&
@@ -279,7 +267,6 @@ static char con_cell_char_locked(uint32_t col, uint32_t row)
     return ' ';
 }
 
-/* 反白重画一格 */
 static void con_draw_inverted_locked(uint32_t px, uint32_t py, const uint8_t *g)
 {
     uint32_t r;
@@ -295,7 +282,6 @@ static void con_draw_inverted_locked(uint32_t px, uint32_t py, const uint8_t *g)
     }
 }
 
-/* 画擦反白块光标，调用者持锁 */
 static void con_cursor_paint_locked(int show)
 {
     uint32_t px;
@@ -326,7 +312,6 @@ static void con_cursor_hide_locked()
     }
 }
 
-/* 写屏后重画光标并重置周期 */
 static void con_cursor_restart_locked()
 {
     con_cursor_hide_locked();
@@ -370,7 +355,6 @@ static void con_putchar_locked(char ch)
         return;
     }
 
-    /* 越界字节显示问号 */
     if (s_text != NULL && s_cy < s_rows && s_cx < s_cols)
         s_text[s_cy * s_cap_cols + s_cx] = ch;
     con_draw_locked(s_cx * FONT_W, s_top + s_cy * FONT_H, fb_font_glyph(ch));
@@ -402,7 +386,6 @@ void fb_console_init_boot(boot_info_t *boot)
     s_cy = 0;
     s_ready = 0;
 
-    /* 布局：徽标居中，文本区在徽标之下 */
     s_top = 0;
     s_cols = s_width / FONT_W;
     s_rows = s_height / FONT_H;
@@ -439,12 +422,11 @@ void fb_console_init_boot(boot_info_t *boot)
     con_text_alloc_locked(s_cols, s_rows);
     con_fill(s_top, s_height, s_bg);
     s_ready = 1;
-    /* 开机画出实心光标 */
     s_cursor_enabled = 1;
     s_cursor_phase = 0;
     con_cursor_restart_locked();
     spin_unlock_irqrestore(&s_lock, flags);
-    display_flush(); /* 启动画面 + 文本区整屏重画：推首帧 */
+    display_flush();
 }
 
 void fb_console_write(const void *buf, uint64_t len)
@@ -462,13 +444,11 @@ void fb_console_write(const void *buf, uint64_t len)
         spin_unlock_irqrestore(&s_lock, flags);
         return;
     }
-    /* 先擦光标再写 */
     con_cursor_hide_locked();
     for (i = 0; i < len; i++)
         con_putchar_locked((char)p[i]);
     con_cursor_restart_locked();
     spin_unlock_irqrestore(&s_lock, flags);
-    /* virtio-gpu 这类“宿主拷贝”设备：文字内容变化后推一帧 */
     display_flush();
 }
 
@@ -499,12 +479,11 @@ void fb_console_tick()
     }
     spin_unlock_irqrestore(&s_lock, flags);
     if (painted)
-        display_flush(); /* 光标闪一帧推一帧 */
+        display_flush();
 }
 
 static void con_reset_full_locked(uint32_t bg)
 {
-    /* 整屏重绘只复位状态 */
     s_cursor_phase = 0;
     con_fill(0, s_height, bg);
     s_top = 0;
@@ -532,8 +511,6 @@ void fb_console_clear_full()
     display_flush();
 }
 
-/* 运行时改分辨率：刷新几何；已接管（attach）才清屏重排，
- * detach 时只存几何（compositor 拥有像素）。 */
 void fb_console_resize(uint64_t base, uint32_t stride_px,
                        uint32_t w, uint32_t h)
 {
@@ -551,7 +528,6 @@ void fb_console_resize(uint64_t base, uint32_t stride_px,
     spin_unlock_irqrestore(&s_lock, flags);
 }
 
-/* 按文字模型重画文本区 */
 static void con_repaint_locked()
 {
     uint32_t r;
@@ -571,7 +547,7 @@ void fb_console_detach()
     flags = spin_lock_irqsave(&s_lock);
     if (s_ready)
     {
-        con_cursor_hide_locked(); /* 擦掉反白光标块 */
+        con_cursor_hide_locked();
         s_detached = 1;
     }
     spin_unlock_irqrestore(&s_lock, flags);
@@ -613,7 +589,6 @@ static void con_border_locked(uint32_t color)
     }
 }
 
-/* 在文本行居中画一行 */
 static void con_draw_centered_locked(uint32_t row, const char *s)
 {
     uint32_t len = 0;
@@ -659,15 +634,13 @@ void fb_console_panic_page(const char *title, const char *msg)
         spin_unlock_irqrestore(&s_lock, flags);
         return;
     }
-    s_detached = 0; /* panic 夺回屏幕 */
+    s_detached = 0;
 
     con_reset_full_locked(fb_pack_pixel(PANIC_BG_RGB, s_format));
-    /* 错误页不闪光标 */
     s_cursor_enabled = 0;
     if (s_width > 96 && s_height > 96)
         con_border_locked(s_fg);
 
-    /* 先数消息行 */
     maxlines = (s_rows > 4) ? s_rows - 4 : 0;
     nlines = 0;
     p = msg;
@@ -704,7 +677,7 @@ void fb_console_panic_page(const char *title, const char *msg)
     if (row < s_rows)
         con_draw_centered_locked(row, "SYSTEM HALTED - RESET TO RESTART");
     spin_unlock_irqrestore(&s_lock, flags);
-    display_flush(); /* panic 页必须真的上屏 */
+    display_flush();
 }
 
 void fb_console_puts(const char *s)

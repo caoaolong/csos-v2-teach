@@ -11,37 +11,31 @@
 #include <kernel/cpu.h>
 #include <abi.h>
 
-/* ===================== virtio-pci（modern）=====================
- * QEMU 9.x 的 virtio-gpu-pci 默认是 modern-only（设备号 0x1050），
- * 没有 legacy I/O 寄存器组，寄存器位置由 PCI capability 描述。
- */
 
 #define VIRTIO_PCI_VENDOR 0x1AF4
-#define VIRTIO_GPU_DEV_LEGACY 0x1010 /* transitional（-device virtio-gpu-pci,disable-legacy=off） */
-#define VIRTIO_GPU_DEV_MODERN 0x1050 /* modern-only（默认） */
+#define VIRTIO_GPU_DEV_LEGACY 0x1010
+#define VIRTIO_GPU_DEV_MODERN 0x1050
 
 #define VIRTIO_PCI_CAP_ID 0x09
 #define VIRTIO_PCI_CAP_COMMON 1
 #define VIRTIO_PCI_CAP_NOTIFY 2
 #define VIRTIO_PCI_CAP_ISR 3
 #define VIRTIO_PCI_CAP_DEVICE 4
-#define VIRTIO_PCI_CAP_PCI_CFG 5 /* 备用窗口访问，驱动用不上 */
+#define VIRTIO_PCI_CAP_PCI_CFG 5
 
-/* common cfg 寄存器偏移 */
-#define VG_DEV_FEATURE_SEL 0x00 /* u32 */
-#define VG_DEV_FEATURE 0x04     /* u32 */
-#define VG_DRV_FEATURE_SEL 0x08 /* u32 */
-#define VG_DRV_FEATURE 0x0C     /* u32 */
-#define VG_DEV_STATUS 0x14      /* u8  */
-#define VG_QUEUE_SEL 0x16       /* u16 */
-#define VG_QUEUE_SIZE 0x18      /* u16 */
-#define VG_QUEUE_ENABLE 0x1C    /* u16 */
-#define VG_QUEUE_NOTIFY_OFF 0x1E/* u16 */
-#define VG_QUEUE_DESC 0x20      /* u64：描述符表物理地址 */
-#define VG_QUEUE_AVAIL 0x28     /* u64：avail 环物理地址 */
-#define VG_QUEUE_USED 0x30      /* u64：used 环物理地址 */
+#define VG_DEV_FEATURE_SEL 0x00
+#define VG_DEV_FEATURE 0x04
+#define VG_DRV_FEATURE_SEL 0x08
+#define VG_DRV_FEATURE 0x0C
+#define VG_DEV_STATUS 0x14
+#define VG_QUEUE_SEL 0x16
+#define VG_QUEUE_SIZE 0x18
+#define VG_QUEUE_ENABLE 0x1C
+#define VG_QUEUE_NOTIFY_OFF 0x1E
+#define VG_QUEUE_DESC 0x20
+#define VG_QUEUE_AVAIL 0x28
+#define VG_QUEUE_USED 0x30
 
-/* device_status 位 */
 #define VIRTIO_STATUS_ACK 1
 #define VIRTIO_STATUS_DRIVER 2
 #define VIRTIO_STATUS_DRIVER_OK 4
@@ -50,7 +44,6 @@
 
 #define VIRTIO_F_VERSION_1 32
 
-/* ===================== virtio-gpu 协议 ===================== */
 
 #define VIRTIO_GPU_CMD_GET_DISPLAY_INFO 0x0100
 #define VIRTIO_GPU_CMD_RESOURCE_CREATE_2D 0x0101
@@ -157,7 +150,6 @@ typedef struct vg_resource_unref
     uint32_t padding;
 } __attribute__((packed)) vg_resource_unref_t;
 
-/* ===================== 分离式 virtqueue ===================== */
 
 #define VQ_DESC_NEXT 1
 #define VQ_DESC_WRITE 2
@@ -176,7 +168,6 @@ typedef struct vq_used_elem
     uint32_t len;
 } vq_used_elem_t;
 
-/* avail/used 环长度随队列大小变化，这里只声明首元素，实际按基址+偏移访问 */
 typedef struct vq_avail
 {
     uint16_t flags;
@@ -191,40 +182,38 @@ typedef struct vq_used
     vq_used_elem_t ring[1];
 } vq_used_t;
 
-/* ===================== 驱动状态 ===================== */
 
 static volatile uint8_t *g_common;
 static volatile uint8_t *g_notify;
 static volatile uint8_t *g_isr;
 static volatile uint8_t *g_devcfg;
-static volatile uint16_t *g_notify_addr; /* notify 基址 + queue_notify_off*mult */
+static volatile uint16_t *g_notify_addr;
 static uint32_t g_notify_mult;
 
-static uint64_t g_ring_pa; /* 队列内存（identity：物理即虚拟） */
+static uint64_t g_ring_pa;
 static vq_desc_t *g_desc;
 static vq_avail_t *g_avail;
 static vq_used_t *g_used;
 static uint16_t g_qsz;
 static uint16_t g_used_idx;
 
-static uint64_t g_dma_pa; /* 一页命令 + 一页响应 */
+static uint64_t g_dma_pa;
 static uint64_t g_cmd_pa;
 static uint64_t g_resp_pa;
 
 static uint32_t g_width;
 static uint32_t g_height;
-static uint64_t g_fb_pa; /* 线性后备缓冲（也是 boot_info 的 framebuffer_base） */
+static uint64_t g_fb_pa;
 static uint64_t g_fb_pages;
-static struct boot_info *g_boot; /* reserve 记下，start 里可按宿主 pmode 修正 */
+static struct boot_info *g_boot;
 static int g_reserved;
 static int g_ready;
-static int g_dead;  /* 命令超时过：不再提交，避免每帧刷错误日志 */
-static int g_busy;  /* 单命令缓冲：重入直接跳过 */
+static int g_dead;
+static int g_busy;
 
 static uint32_t g_resource_id = 1;
 static uint32_t g_scanout_id = 0;
 
-/* ===================== 寄存器访问 ===================== */
 
 static inline uint8_t vg_r8(uint32_t off) { return *(volatile uint8_t *)(g_common + off); }
 static inline uint16_t vg_r16(uint32_t off) { return *(volatile uint16_t *)(g_common + off); }
@@ -245,7 +234,6 @@ static void pause_cpu(void)
     __asm__ volatile("pause");
 }
 
-/* ===================== PCI 发现 ===================== */
 
 static int vgpu_pci_probe(const pci_dev_t *d)
 {
@@ -258,7 +246,6 @@ static int vgpu_pci_probe(const pci_dev_t *d)
         return -1;
     if (d->header != 0)
         return -1;
-    /* modern 寄存器组必须在 MMIO BAR 里 */
     for (i = 0; i < 6; i++)
         if (d->bars[i].present && !d->bars[i].is_io)
             mmio = 1;
@@ -274,7 +261,6 @@ static const pci_driver_t vgpu_driver = {
     vgpu_pci_probe,
 };
 
-/* 把 BAR 区间按恒等地址映射成 MMIO（物理地址在 identity map 覆盖范围之外时必需） */
 static int vg_map_bar(const pci_dev_t *d, uint8_t idx)
 {
     uint64_t pa;
@@ -294,7 +280,6 @@ static int vg_map_bar(const pci_dev_t *d, uint8_t idx)
     return 0;
 }
 
-/* 走 PCI capability 链找 common/notify/isr/device 四组寄存器 */
 static int vg_find_caps(const pci_dev_t *d)
 {
     uint8_t cap;
@@ -302,7 +287,7 @@ static int vg_find_caps(const pci_dev_t *d)
     int i;
 
     if (!(pci_cfg_read16(d->bus, d->slot, d->func, 0x06) & 0x10))
-        return -1; /* 没有 capability 链 */
+        return -1;
 
     cap = (uint8_t)(pci_cfg_read8(d->bus, d->slot, d->func, 0x34) & ~3u);
     for (i = 0; i < 64 && cap != 0; i++)
@@ -317,8 +302,6 @@ static int vg_find_caps(const pci_dev_t *d)
             uint32_t off = pci_cfg_read32(d->bus, d->slot, d->func, (uint8_t)(cap + 8));
             uint64_t base;
 
-            /* PCI_CFG（type 5）是“经 BAR 窗口访问配置空间”的备用通道，
-             * MMIO 直访用不上；BAR 缺失的 cap 同样跳过，不判死整个探测 */
             if (type == VIRTIO_PCI_CAP_PCI_CFG || bar >= 6 ||
                 !d->bars[bar].present || d->bars[bar].is_io ||
                 d->bars[bar].size == 0)
@@ -351,7 +334,6 @@ static int vg_find_caps(const pci_dev_t *d)
     return (g_common != NULL && g_notify != NULL) ? 0 : -1;
 }
 
-/* ===================== 设备握手与队列 ===================== */
 
 static void vg_set_status(uint8_t s)
 {
@@ -364,7 +346,6 @@ static int vg_handshake(void)
     uint32_t feat_hi;
     unsigned long spins;
 
-    /* OVMF 的 VirtioGpuDxe 已经驱动过这块卡：先复位再重新握手 */
     vg_set_status(0);
     for (spins = 0; spins < 1000000ul; spins++)
     {
@@ -387,7 +368,6 @@ static int vg_handshake(void)
         return -1;
     }
 
-    /* 只接受 VERSION_1；其它特性（virgl/blob/context）一律不开 */
     vg_w32(VG_DRV_FEATURE_SEL, 0);
     vg_w32(VG_DRV_FEATURE, 0);
     vg_w32(VG_DRV_FEATURE_SEL, 1);
@@ -413,7 +393,7 @@ static int vg_queue_init(void)
     uint64_t pages;
     uint16_t notify_off;
 
-    vg_w16(VG_QUEUE_SEL, 0); /* 控制队列固定是 0 */
+    vg_w16(VG_QUEUE_SEL, 0);
     g_qsz = vg_r16(VG_QUEUE_SIZE);
     if (g_qsz == 0 || g_qsz > 1024)
     {
@@ -421,7 +401,6 @@ static int vg_queue_init(void)
         return -1;
     }
 
-    /* 布局：desc | avail | 4K 对齐 | used */
     desc_off = 0;
     avail_off = (uint64_t)g_qsz * sizeof(vq_desc_t);
     used_off = (avail_off + sizeof(vq_avail_t) + 2 * (uint64_t)g_qsz + PAGE_SIZE - 1) &
@@ -457,10 +436,7 @@ static int vg_queue_init(void)
     return 0;
 }
 
-/* ===================== 命令提交 ===================== */
 
-/* 单命令在飞：desc[0]=请求（只读），desc[1]=响应（设备写）。
- * 返回 0 表示设备回了 OK；resp_type 通过参数带回。 */
 static int vg_exec(uint32_t cmd_len, uint32_t cmd_type)
 {
     uint16_t slot;
@@ -483,11 +459,11 @@ static int vg_exec(uint32_t cmd_len, uint32_t cmd_type)
     g_desc[1].next = 0;
 
     slot = (uint16_t)(g_avail->idx % g_qsz);
-    g_avail->ring[slot] = 0; /* 链头恒为 desc[0] */
+    g_avail->ring[slot] = 0;
     mem_fence();
     g_avail->idx = (uint16_t)(g_avail->idx + 1);
     mem_fence();
-    *g_notify_addr = 0; /* notify 地址本身编码队列号，指针处写入“队列 0” */
+    *g_notify_addr = 0;
 
     for (spins = 0; spins < 20000000ul; spins++)
     {
@@ -502,9 +478,9 @@ static int vg_exec(uint32_t cmd_len, uint32_t cmd_type)
         log_failure("VIRTIO", "cmd 0x%x timeout, flush disabled\n", cmd_type);
         return -1;
     }
-    g_used_idx = g_used->idx; /* 只有一条在飞，跳过可能插入的事件项 */
+    g_used_idx = g_used->idx;
     if (g_isr != NULL)
-        (void)*(volatile uint8_t *)g_isr; /* 读 ISR 清中断状态 */
+        (void)*(volatile uint8_t *)g_isr;
 
     g_busy = 0;
     if (resp->type != VIRTIO_GPU_RESP_OK_NODATA &&
@@ -542,7 +518,6 @@ static int vg_get_display_info(uint32_t *pmode_w, uint32_t *pmode_h)
         log_success("VIRTIO", "scanout %d: %ux%u+%u+%u\n", i,
                     info->pmodes[i].width, info->pmodes[i].height,
                     info->pmodes[i].x, info->pmodes[i].y);
-        /* 首个可用 scanout 即宿主窗口尺寸，带回给调用方 */
         if (pmode_w != NULL && pmode_h != NULL &&
             *pmode_w == 0 && info->pmodes[i].width != 0)
         {
@@ -635,11 +610,7 @@ static void vg_flush_res(uint32_t id, uint32_t x, uint32_t y, uint32_t w,
     (void)vg_exec(sizeof(vg_resource_flush_t), VIRTIO_GPU_CMD_RESOURCE_FLUSH);
 }
 
-/* ===================== 对外接口 ===================== */
 
-/* 候选分辨率：配置优先，其后按面积降档（分配失败时逐档退）。
- * csos.cfg 未写 resolution=（auto）时，start 阶段会再用宿主 pmode
- * （QEMU 当前窗口尺寸）修正本函数选的档，见 vg_follow_host_pmode。 */
 static const uint16_t g_fallback_modes[][2] = {
     {1280, 720},
     {1024, 768},
@@ -656,7 +627,7 @@ int virtio_gpu_reserve(struct boot_info *boot)
     if (boot == NULL)
         return -1;
     if (boot->framebuffer_base != 0)
-        return -1; /* 已有可用显存（GOP 或 bochs）：不抢 */
+        return -1;
 
     if (pci_register_driver(&vgpu_driver) == 0)
         pci_bind_drivers();
@@ -710,7 +681,7 @@ int virtio_gpu_reserve(struct boot_info *boot)
         boot->framebuffer_width = w;
         boot->framebuffer_height = h;
         boot->framebuffer_pixels_per_scanline = w;
-        boot->framebuffer_pixel_format = 1; /* BGRX：与 B8G8R8A8_UNORM 一致 */
+        boot->framebuffer_pixel_format = 1;
         log_success("VIRTIO", "reserve %ux%u backing=0x%llx (%llu pages)\n", w,
                     h, (unsigned long long)pa, (unsigned long long)pages);
         return 0;
@@ -720,10 +691,6 @@ int virtio_gpu_reserve(struct boot_info *boot)
     return -1;
 }
 
-/* auto 分辨率（csos.cfg 未写 resolution=）时跟随宿主窗口：
- * GET_DISPLAY_INFO 的 pmode 就是 QEMU 当前窗口尺寸。后备缓冲与
- * scanout 按它重定尺寸，窗口与画面 1:1，避免固定 1280x720 被缩放。
- * 显式 resolution= 尊重配置不跟随；重分配失败保持原档。 */
 static void vg_follow_host_pmode(void)
 {
     uint32_t pw = 0;
@@ -733,13 +700,13 @@ static void vg_follow_host_pmode(void)
     uint64_t pa;
 
     if (g_boot_config.disp_w != 0 && g_boot_config.disp_h != 0)
-        return; /* 显式配置优先 */
+        return;
     if (vg_get_display_info(&pw, &ph) != 0 || pw == 0)
         return;
     if (pw == g_width && ph == g_height)
         return;
     if (pw < 640 || ph < 480 || pw > 4096 || ph > 4096)
-        return; /* 异常 pmode：保持现有档 */
+        return;
 
     bytes = (uint64_t)pw * ph * 4ULL;
     pages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -762,8 +729,6 @@ static void vg_follow_host_pmode(void)
         g_boot->framebuffer_width = pw;
         g_boot->framebuffer_height = ph;
         g_boot->framebuffer_pixels_per_scanline = pw;
-        /* init_vmm 已按旧档缓存显存描述：重缓存重映射，
-         * 否则 fb0/fbmap 仍指向已释放的旧缓冲 */
         vmm_framebuffer_update(g_boot);
     }
     log_success("VIRTIO", "follow host pmode %ux%u backing=0x%llx\n", pw, ph,
@@ -816,7 +781,6 @@ void virtio_gpu_start(void)
     g_resp_pa = g_dma_pa + PAGE_SIZE;
     kernel_memset((void *)(uintptr_t)g_dma_pa, 0, (uint32_t)(2 * PAGE_SIZE));
 
-    /* 队列和缓冲都就绪后再放开 DRIVER_OK */
     vg_set_status(VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
                   VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK);
     if (vg_r8(VG_DEV_STATUS) & VIRTIO_STATUS_FAILED)
@@ -825,10 +789,8 @@ void virtio_gpu_start(void)
         return;
     }
 
-    /* 从这里起可以提交命令 */
     g_ready = 1;
 
-    /* auto 分辨率时先看宿主窗口（pmode），再按最终尺寸建资源挂 scanout */
     vg_follow_host_pmode();
     if (vg_create_2d(g_resource_id, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM, g_width,
                      g_height) != 0)
@@ -851,7 +813,7 @@ void virtio_gpu_start(void)
     }
 
     display_set_ops(NULL, virtio_gpu_flush);
-    virtio_gpu_flush(); /* 先把清零后的整帧推上去 */
+    virtio_gpu_flush();
     log_success("VIRTIO", "scanout 0 <- resource %u, %ux%u ready\n",
                 g_resource_id, g_width, g_height);
 }
@@ -864,10 +826,6 @@ void virtio_gpu_flush(void)
     vg_flush_res(g_resource_id, 0, 0, g_width, g_height);
 }
 
-/* 运行时切换分辨率：建新资源 → 挂新后备 → 切 scanout → 刷一帧 →
- * 更新 vmm/console 描述 → 释放旧资源。任一步失败回滚旧 scanout，
- * 屏幕最多闪一下黑帧，不断流。关中断执行：timer 的 flush 读
- * g_resource_id/宽高，半更新状态会被它撞见。 */
 int virtio_gpu_set_mode(uint32_t w, uint32_t h)
 {
     uint64_t bytes;
@@ -896,7 +854,7 @@ int virtio_gpu_set_mode(uint32_t w, uint32_t h)
     irq = irq_save();
     nid = g_resource_id + 1;
     if (nid == 0)
-        nid = 2; /* 0 留空，防回绕撞旧 id */
+        nid = 2;
     ow = g_width;
     oh = g_height;
     if (vg_create_2d(nid, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM, w, h) != 0)
@@ -916,8 +874,6 @@ int virtio_gpu_set_mode(uint32_t w, uint32_t h)
         rc = -EIO;
         goto out_free;
     }
-    /* 切成功：换全局 → 推黑帧占位（compositor 轮询到新尺寸即重画）→
-     * 更新描述 → 释旧资源 */
     oid = g_resource_id;
     g_resource_id = nid;
     g_width = w;
@@ -925,7 +881,6 @@ int virtio_gpu_set_mode(uint32_t w, uint32_t h)
     virtio_gpu_flush();
     if (vmm_framebuffer_resize(pa, w, h) != 0)
     {
-        /* 描述更新失败是致命不一致：尽量恢复旧 scanout（旧尺寸） */
         vg_set_scanout(g_scanout_id, oid, ow, oh);
         g_resource_id = oid;
         g_width = ow;

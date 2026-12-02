@@ -46,4 +46,4 @@ void parse_apply_boot_config(boot_info_t *boot);
 /* 在 serial_init 之后调用：打印生效的配置摘要 */
 void boot_config_summary();
 
-#endif /* CSOS_CONFIG_H */
+#endif

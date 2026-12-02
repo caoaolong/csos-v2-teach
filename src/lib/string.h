@@ -14,4 +14,4 @@ void *memcpy(void *dst, const void *src, unsigned long n);
 void *memset(void *s, int c, unsigned long n);
 int memcmp(const void *a, const void *b, unsigned long n);
 
-#endif /* CSOS_LIBC_STRING_H */
+#endif

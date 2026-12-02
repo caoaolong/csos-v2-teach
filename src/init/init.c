@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <errno.h>
 
-/* 启动 compositor 服务 */
 static long start_compositor()
 {
     long pid = fork();
@@ -17,7 +16,6 @@ static long start_compositor()
 
         execve("/sbin/compositor", argv, NULL);
 
-        /* execve 失败才会返回 */
         log_failure("INIT", "execve compositor failed\n");
         exit(1);
     }
@@ -26,7 +24,6 @@ static long start_compositor()
     return pid;
 }
 
-/* 启动 term 终端客户端 */
 static long start_term()
 {
     long pid = fork();
@@ -40,7 +37,6 @@ static long start_term()
 
         execve("/bin/term", argv, NULL);
 
-        /* execve 失败才会返回 */
         log_failure("INIT", "execve term failed\n");
         exit(1);
     }
@@ -54,7 +50,6 @@ int main()
     long compositor_pid = start_compositor();
     long term_pid = -1;
 
-    /* 进入子进程监控循环 */
     for (;;)
     {
         int status;
@@ -77,7 +72,6 @@ int main()
             log_failure("INIT", "reaped pid=%ld exit=%d\n", pid, status);
         if (pid == compositor_pid)
         {
-            /* exit 0=主动退出，不再拉起；崩溃才重启 */
             if (status == 0)
             {
                 log_success("INIT", "compositor exited cleanly, no respawn\n");
@@ -88,7 +82,6 @@ int main()
         }
         if (pid == term_pid)
         {
-            /* 用户关窗后 term 以 0 退出：不再拉起，桌面保持空窗 */
             if (status == 0)
             {
                 log_success("INIT", "term closed, no respawn\n");

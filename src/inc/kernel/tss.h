@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 
-/* Long Mode 64-bit TSS（Intel SDM） */
 typedef struct tss64
 {
     uint32_t reserved0;
@@ -28,4 +27,4 @@ void tss_set_rsp0(uint64_t rsp0);
 /* 按当前 lapic_id 加载本核 TSS（须在 init_lapic / lapic_ap_init 之后） */
 void tss_load();
 
-#endif /* CSOS_TSS_H */
+#endif

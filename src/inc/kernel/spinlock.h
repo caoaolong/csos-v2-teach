@@ -46,4 +46,4 @@ static inline void spin_unlock_irqrestore(spinlock_t *lock, uint64_t flags)
     irq_restore(flags);
 }
 
-#endif /* CSOS_SPINLOCK_H */
+#endif

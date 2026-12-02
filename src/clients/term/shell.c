@@ -5,47 +5,39 @@
 #include <unistd.h>
 #include <dirent.h>
 
-/* shell 行缓冲与外跑捕获缓冲放 bss（用户栈仅一页） */
 char g_line[SHELL_MAX_LINE + 1];
 unsigned long g_line_len;
 char g_argbuf[SHELL_MAX_LINE + 1];
 char *g_argv[SHELL_MAX_ARGS + 1];
 uint8_t g_cap[256];
 
-/* shell 杂项缓冲：cwd 显示 + 裸命令的 /bin/ 拼接 */
 char g_cwd_buf[256];
 char g_exec_path[256 + 6];
 
-/* Shift 电平：左右 Shift 任一按住即置位，term 自跟踪 */
 int g_shift;
-/* Ctrl 电平：同上，用于 Ctrl+A/E/U 等行编辑组合键 */
 int g_ctrl;
 
-/* 行编辑状态：行内光标 + 输入起始格 + 历史 */
-unsigned long g_cur; /* 行内光标 0..g_line_len */
-uint32_t g_lsx;      /* 本行输入起始格（prompt 末尾） */
+unsigned long g_cur;
+uint32_t g_lsx;
 uint32_t g_lsy;
-unsigned long g_vis_len; /* 当前已渲染的行字符数 */
+unsigned long g_vis_len;
 char g_hist[HIST_N][SHELL_MAX_LINE + 1];
 unsigned long g_hist_len[HIST_N];
 int g_hist_count;
-int g_hist_idx; /* -1=正在输的行，否则历史下标（0=最旧） */
+int g_hist_idx;
 char g_draft[SHELL_MAX_LINE + 1];
 unsigned long g_draft_len;
 
-/* TAB 补全缓冲 */
 char g_comp_dir[256];
 csos_dirent_t g_comp_ents[64];
 
-int g_last_exit; /* 上条外部命令 exit 码，圆点颜色据此而定 */
+int g_last_exit;
 
 int shell_prompt(void)
 {
-    /* 最左侧圆点：上条外部命令 exit 0 绿、非零红（内建命令不改） */
     if (term_puts(g_last_exit == 0 ? "\x1b[32mo\x1b[0m "
                                    : "\x1b[31mo\x1b[0m ") != 0)
         return -1;
-    /* cwd 提示符：拿不到则退化成裸 > */
     if (getcwd(g_cwd_buf, sizeof(g_cwd_buf)) == 0)
     {
         if (term_puts(g_cwd_buf) != 0)
@@ -53,7 +45,6 @@ int shell_prompt(void)
     }
     if (term_puts("> ") != 0)
         return -1;
-    /* 输入起始锚点：其后所有行编辑重画都以此为基准 */
     g_lsx = g_cx;
     g_lsy = g_cy;
     g_cur = 0;
@@ -61,7 +52,6 @@ int shell_prompt(void)
     return 0;
 }
 
-/* 锚点有效性：行首须在内容区内（resize/滚动后可能失效） */
 static int shell_anchor_ok(void)
 {
     if (g_cols == 0 || g_rows < 2)
@@ -71,7 +61,6 @@ static int shell_anchor_ok(void)
     return 1;
 }
 
-/* 显示光标直达锚点后 n 格（纯变量移动，不发任何渲染） */
 static void disp_goto(unsigned long n)
 {
     unsigned long t;
@@ -88,7 +77,6 @@ static void disp_goto(unsigned long n)
     }
 }
 
-/* 无重画定位（左右键/Ctrl+A/E）：先藏旧处下划线，blink 循环会重显 */
 static int shell_place(void)
 {
     if (!shell_anchor_ok())
@@ -99,19 +87,15 @@ static int shell_place(void)
     return 0;
 }
 
-/* 从锚点起重画整行并落到 g_cur；行首到显示光标的不变量由调用方保证 */
 int shell_redraw(void)
 {
     unsigned long i;
     unsigned long old;
 
-    /* 先擦旧处下划线：其后 disp_goto 会搬走显示光标，
-     * 若靠重发首字符时的 term_putc 来藏，位置已错，残线越攒越长 */
     if (cursor_hide() != 0)
         return -1;
     if (!shell_anchor_ok())
     {
-        /* 锚点已坏（极少）：另起一行重建 */
         if (term_putc('\n') != 0)
             return -1;
         g_lsx = g_cx;
@@ -126,7 +110,6 @@ int shell_redraw(void)
         if (term_putc(g_line[i]) != 0)
             return -1;
     }
-    /* 新行变短：空格垫掉残留尾巴 */
     while (old > g_line_len)
     {
         if (term_putc(' ') != 0)
@@ -150,7 +133,6 @@ int shell_reanchor(void)
     return shell_redraw();
 }
 
-/* prompt 后原样重打当前行（补全列目录用，此时显示光标==锚点） */
 static int shell_retype(void)
 {
     unsigned long i;
@@ -170,7 +152,6 @@ static int shell_retype(void)
     return 0;
 }
 
-/* 回车时收录历史：空行跳过，与最新一条重复不收 */
 static void hist_push(void)
 {
     int k;
@@ -215,7 +196,6 @@ static int hist_load(int idx)
     return shell_redraw();
 }
 
-/* dir<0 上翻 dir>0 下翻；下翻越过最新恢复打草稿 */
 int hist_nav(int dir)
 {
     unsigned long i;
@@ -252,7 +232,6 @@ int hist_nav(int dir)
     return hist_load(g_hist_idx);
 }
 
-/* 在行内光标处插入串（+可选尾随字符），历史脱钩 */
 static int shell_insert(const char *s, unsigned long slen, char trail)
 {
     unsigned long need = slen + (trail ? 1 : 0);
@@ -274,7 +253,6 @@ static int shell_insert(const char *s, unsigned long slen, char trail)
     return shell_redraw();
 }
 
-/* TAB 补全：当前词按最后 '/' 切目录/前缀，getdents 匹配 */
 int shell_complete(void)
 {
     unsigned long tok = g_cur;
@@ -332,7 +310,7 @@ int shell_complete(void)
         if (i != pre_len)
             continue;
         if (g_comp_ents[m].name[pre_len] == '\0')
-            continue; /* 已完整，跳过 */
+            continue;
         if (nmatch == 0)
         {
             match0 = (unsigned long)m;
@@ -354,7 +332,6 @@ int shell_complete(void)
         return 0;
     if (com_end > pre_len)
     {
-        /* 公共前缀推进；唯一匹配再缀 '/'（目录）或 ' '（文件） */
         char trail = 0;
 
         if (nmatch == 1)
@@ -362,7 +339,6 @@ int shell_complete(void)
         return shell_insert(g_comp_ents[match0].name + pre_len,
                             com_end - pre_len, trail);
     }
-    /* 多个且无公共延长：列出候选后重打当前行 */
     if (term_putc('\n') != 0)
         return -1;
     for (m = 0; m < n; m++)
@@ -416,7 +392,6 @@ static int shell_put_int(long v)
     return term_puts(buf);
 }
 
-/* 行切分为 argv（只按空格/制表，无引号）；返回 argc */
 static int shell_parse()
 {
     int argc = 0;
@@ -445,7 +420,6 @@ static int shell_parse()
     return argc;
 }
 
-/* 外跑程序：stdout/stderr 进管道回显，EOF 后报 exit 码 */
 static int shell_run_external(int argc)
 {
     int fds[2];
@@ -458,7 +432,6 @@ static int shell_run_external(int argc)
     (void)argc;
     if (path[0] != '/')
     {
-        /* 裸命令名默认去 /bin 找（cd/pwd 之外的小工具都在那） */
         unsigned long i = 0;
 
         g_exec_path[0] = '/';
@@ -511,9 +484,9 @@ static int shell_run_external(int argc)
     {
         n = read(fds[0], g_cap, sizeof(g_cap));
         if (n == 0)
-            break; /* 写端全关 */
+            break;
         if (n < 0)
-            break; /* pipe 无读端之外的错误直接收尾 */
+            break;
         for (k = 0; k < (unsigned long)n; k++)
         {
             if (term_putc((char)g_cap[k]) != 0)
@@ -532,7 +505,6 @@ static int shell_run_external(int argc)
     return shell_prompt();
 }
 
-/* 执行一行：内建优先，否则外跑；返回 0 正常，-1 需重连 */
 static int shell_run_line(void)
 {
     int argc;
@@ -604,7 +576,6 @@ static int shell_run_line(void)
             return -1;
         return shell_prompt();
     }
-    /* cd 只能是内建：fork 出的子进程改不了 shell 的目录 */
     if (strcmp(g_argv[0], "cd") == 0)
     {
         const char *dst = argc > 1 ? g_argv[1] : "/";
@@ -638,7 +609,6 @@ static int shell_run_line(void)
     return shell_run_external(argc);
 }
 
-/* 键入一字：回显 + 行缓冲，回车执行；返回 0 正常，-1 需重连 */
 int shell_on_key(char ch)
 {
     unsigned long i;
@@ -656,17 +626,17 @@ int shell_on_key(char ch)
         g_hist_idx = -1;
         return shell_redraw();
     }
-    if (ch == 0x01) /* Ctrl+A 行首 */
+    if (ch == 0x01)
     {
         g_cur = 0;
         return shell_place();
     }
-    if (ch == 0x05) /* Ctrl+E 行尾 */
+    if (ch == 0x05)
     {
         g_cur = g_line_len;
         return shell_place();
     }
-    if (ch == 0x15) /* Ctrl+U 整行清 */
+    if (ch == 0x15)
     {
         g_line_len = 0;
         g_cur = 0;
@@ -674,9 +644,9 @@ int shell_on_key(char ch)
         return shell_redraw();
     }
     if (ch == 0 || ch < 32)
-        return 0; /* Ctrl+C/D 等暂留空（kill/signal 后续做） */
+        return 0;
     if (g_line_len >= SHELL_MAX_LINE)
-        return 0; /* 行满丢弃 */
+        return 0;
     for (i = g_line_len; i > g_cur; i--)
         g_line[i] = g_line[i - 1];
     g_line[g_cur] = ch;
@@ -686,7 +656,6 @@ int shell_on_key(char ch)
     return shell_redraw();
 }
 
-/* 输入事件分发（按键/修饰/历史/补全/字符）：返回 0 正常，-1 需重连 */
 int shell_on_evts(const input_event_t *evs, long nev)
 {
     long i;
@@ -768,7 +737,6 @@ int shell_on_evts(const input_event_t *evs, long nev)
 
                 if (g_ctrl)
                 {
-                    /* Ctrl+字母 → 1..26，其余忽略 */
                     if (ch >= 'a' && ch <= 'z')
                         ch = (char)(ch - 'a' + 1);
                     else if (ch >= 'A' && ch <= 'Z')
@@ -783,7 +751,7 @@ int shell_on_evts(const input_event_t *evs, long nev)
         else if (evs[i].type == INPUT_EV_REL ||
                  evs[i].type == INPUT_EV_SYN)
         {
-            continue; /* 光标位置由 CURSOR 消息同步，相对位移忽略 */
+            continue;
         }
     }
     return 0;

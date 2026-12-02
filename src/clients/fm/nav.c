@@ -1,7 +1,6 @@
 #include "fm.h"
 #include <stdio.h>
 
-/* 导航模型：root=分区表 / dir=getdents 列表；选中 + 滚动 + 路径栈（字符串拼接） */
 
 int g_is_root = 1;
 csos_part_t g_parts[FM_MAX_PARTS];
@@ -13,7 +12,6 @@ long g_sel = -1;
 long g_top = 0;
 char g_status[FM_PATH_MAX];
 
-/* 可见数据行数：工具栏 1 行 + 状态 1 行 + 列头 1 行都不算 */
 long fm_visible_rows(void)
 {
     if (g_rows < 5)
@@ -26,7 +24,6 @@ long fm_row_count(void)
     return g_is_root ? g_nparts : g_nents;
 }
 
-/* 读分区表进 root 视图；失败留空 + 状态 */
 void fm_to_root(void)
 {
     long n;
@@ -59,7 +56,6 @@ void fm_to_root(void)
     g_top = 0;
 }
 
-/* 拼接子目录：path + '/' + name；越界返回 -1 */
 static int path_join(const char *name)
 {
     unsigned long pl = strlen(g_path);
@@ -75,11 +71,6 @@ static int path_join(const char *name)
     return 0;
 }
 
-/* 列当前目录；失败返回 -1（调用方留状态，不重连）。
- * "." 与 ".." 不入列表：回退由面包屑/按钮负责，双击 ".." 会拼出
- * "/data/.." 这种畸形路径（教学 FS 不做归一化）。
- * raw 缓冲 ~10KB 必须放 bss：用户栈仅一页，放栈上必溢出
- * （实测 SP 掉出栈页即页错 panic）。 */
 static csos_dirent_t raw_ents[FM_MAX_ENTS];
 
 static int list_current(void)
@@ -105,7 +96,6 @@ static int list_current(void)
     return 0;
 }
 
-/* 打开选中行；返回 0 正常（视图已切换或状态已更新） */
 int fm_open_sel(void)
 {
     if (g_sel < 0)
@@ -183,7 +173,6 @@ int fm_open_sel(void)
     }
 }
 
-/* 回退：目录内退一级；已在挂载根则回此电脑 */
 void fm_back(void)
 {
     unsigned long l;
@@ -196,7 +185,6 @@ void fm_back(void)
         fm_to_root();
         return;
     }
-    /* 去掉末段：先掐尾斜杠再回溯到上一斜杠 */
     if (g_path[l - 1] == '/')
         g_path[--l] = '\0';
     while (l > 0 && g_path[l - 1] != '/')
@@ -207,7 +195,7 @@ void fm_back(void)
         return;
     }
     if (l == 1)
-        g_path[1] = '\0'; /* 退到 "/" 根 */
+        g_path[1] = '\0';
     else
         g_path[l - 1] = '\0';
     if (list_current() != 0)
@@ -237,7 +225,6 @@ void fm_move_sel(long delta)
     fm_clamp_view();
 }
 
-/* 选中行保持可见：滚动跟随 */
 void fm_clamp_view(void)
 {
     long vis = fm_visible_rows();
@@ -255,7 +242,6 @@ void fm_clamp_view(void)
         g_top = 0;
 }
 
-/* 第 k 个已挂载分区在 g_parts 的下标；-1=无 */
 int fm_mount_at(int k)
 {
     long i;
@@ -272,7 +258,6 @@ int fm_mount_at(int k)
     return -1;
 }
 
-/* 侧栏：直接进第 k 个已挂载分区的挂载点 */
 int fm_enter_mount(int k)
 {
     int idx = fm_mount_at(k);
@@ -301,7 +286,6 @@ int fm_enter_mount(int k)
     return 0;
 }
 
-/* 面包屑：路径截到 len 字符处重列（len 由 ui 在分量边界上记录） */
 int fm_goto_prefix(unsigned long len)
 {
     unsigned long l = strlen(g_path);

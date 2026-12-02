@@ -1,38 +1,28 @@
 #ifndef CSOS_COMP_WIDGET_H
 #define CSOS_COMP_WIDGET_H
 
-/* 全局按钮组件：compositor 内所有按钮（标题栏最小化/最大化/关闭、任务栏
- * 启动钮与窗口标签）共用同一套度量、绘制、命中与按压状态。
- *
- * 设计约束：
- *  - 无堆分配、无浮点：按钮是值类型，调用方在栈上现算现画；
- *  - 绘制不碰光标：调用方负责 cursor_paint 的藏/显纪律；
- *  - 状态由调用方每帧推导（hover=指针在内，pressed=已 arm），组件不存历史。 */
 
 #include <stdint.h>
 #include <unistd.h>
 #include <errno.h>
 #include <comp_ipc.h>
 
-/* 图标类型 */
 enum
 {
     BTN_ICON_NONE = 0,
-    BTN_ICON_TEXT,  /* 画 label 文本 */
-    BTN_ICON_CLOSE, /* × */
-    BTN_ICON_MIN,   /* 最小化：横线 */
-    BTN_ICON_MAX,   /* 最大化：方框 */
-    BTN_ICON_RESTORE /* 还原：双方框 */
+    BTN_ICON_TEXT,
+    BTN_ICON_CLOSE,
+    BTN_ICON_MIN,
+    BTN_ICON_MAX,
+    BTN_ICON_RESTORE
 };
 
-/* 外观风格 */
 enum
 {
-    BTN_STYLE_CAPTION = 0, /* 标题栏：无常态底，悬停浮起 */
-    BTN_STYLE_TASKBAR      /* 任务栏：常驻面色 + 描边 */
+    BTN_STYLE_CAPTION = 0,
+    BTN_STYLE_TASKBAR
 };
 
-/* 交互状态 */
 enum
 {
     BTN_STATE_IDLE = 0,
@@ -67,4 +57,4 @@ void btn_paint(const button_t *b);
 /* 命中：1=在内，0=不在 */
 int btn_hit(const button_t *b, uint32_t x, uint32_t y);
 
-#endif /* CSOS_COMP_WIDGET_H */
+#endif

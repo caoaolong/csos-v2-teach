@@ -20,4 +20,4 @@ int pit_ch2_expired(void);
 /* 恢复校准前的 0x61，关闭 Ch2 gate */
 void pit_ch2_stop(void);
 
-#endif /* CSOS_PIT_H */
+#endif

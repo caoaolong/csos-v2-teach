@@ -5,7 +5,6 @@
 #include <kernel/vdev.h>
 #include <kernel/memory/vmm.h>
 
-/* fb0 只读设备，返回显存信息 */
 
 static int64_t fb_read(vdev_t *dev, vfs_file_t *f, void *buf, uint64_t len)
 {
@@ -21,12 +20,12 @@ static int64_t fb_read(vdev_t *dev, vfs_file_t *f, void *buf, uint64_t len)
                          &info.phys_h_mm);
     info.bpp = 32;
     if (info.phys_base == 0)
-        return VFS_ERR_NODEV; /* 无显存 */
+        return VFS_ERR_NODEV;
     avail = sizeof(info) > f->pos ? sizeof(info) - f->pos : 0;
     if (len > avail)
         len = avail;
     if (len == 0)
-        return 0; /* 数据读完 */
+        return 0;
     kernel_memcpy(p, (uint8_t *)&info + f->pos, (uint32_t)len);
     f->pos += len;
     return (int64_t)len;
@@ -38,7 +37,7 @@ static int64_t fb_write(vdev_t *dev, vfs_file_t *f, const void *buf, uint64_t le
     (void)f;
     (void)buf;
     (void)len;
-    return VFS_ERR_NOTSUP; /* 只读设备 */
+    return VFS_ERR_NOTSUP;
 }
 
 static const vdev_char_ops_t g_fb_ops = {

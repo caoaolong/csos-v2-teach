@@ -3,4 +3,4 @@
 
 void panic(const char *fmt, ...) __attribute__((noreturn));
 
-#endif /* CSOS_PANIC_H */
+#endif

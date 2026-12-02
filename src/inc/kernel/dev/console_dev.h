@@ -3,4 +3,4 @@
 
 void init_console_dev();
 
-#endif /* CSOS_DEV_CONSOLE_DEV_H */
+#endif

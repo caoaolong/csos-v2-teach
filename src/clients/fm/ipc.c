@@ -4,15 +4,13 @@
 #include <string.h>
 #include <unistd.h>
 
-int g_cmdfd = -1; /* 写：渲染命令 */
-int g_evtfd = -1; /* 读：输入事件 */
+int g_cmdfd = -1;
+int g_evtfd = -1;
 comp_reader_t g_evtr;
 
-/* 事件负载缓冲放 bss（用户栈仅一页） */
 uint8_t g_evt_payload[COMP_MAX_PAYLOAD];
 comp_hdr_t g_evth;
 
-/* 建窗请求：0,0=默认浮动大小；name 进标题栏 */
 static int send_create(uint32_t w, uint32_t h, const char *name)
 {
     uint8_t p[8 + 32];
@@ -35,7 +33,6 @@ static int send_create(uint32_t w, uint32_t h, const char *name)
     return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, 8 + n + 1);
 }
 
-/* 有界读：语义同 comp_read_all，但 EAGAIN 空转超限则放弃 */
 static int read_all_timeout(int fd, void *buf, unsigned long len)
 {
     char *p = (char *)buf;
@@ -49,12 +46,12 @@ static int read_all_timeout(int fd, void *buf, unsigned long len)
         errno = 0;
         r = read(fd, p + off, len - off);
         if (r == 0)
-            return -1; /* 对端关闭 */
+            return -1;
         if (r < 0)
         {
             if (errno == EAGAIN)
             {
-                if (++tries >= 600) /* 约 30s，与 open 超时同量级 */
+                if (++tries >= 600)
                     return -1;
                 sleep(50);
                 continue;
@@ -66,7 +63,6 @@ static int read_all_timeout(int fd, void *buf, unsigned long len)
     return 0;
 }
 
-/* 与 compositor 握手：rendezvous 发 CREATE 取 ASSIGN，切私有对后等 WIN_GEOM */
 int fm_handshake(void)
 {
     comp_hdr_t h;
@@ -113,7 +109,6 @@ int fm_handshake(void)
         }
     }
     comp_reader_init(&g_evtr);
-    /* 先发 CREATE，rendezvous 上等 ASSIGN（u32 win_id），再切私有对 */
     if (send_create(0, 0, "files") != 0)
         return -1;
     if (read_all_timeout(g_evtfd, &h, sizeof(h)) != 0)
@@ -134,7 +129,6 @@ int fm_handshake(void)
             printf("fm: ASSIGN timeout\n");
             return -1;
         }
-        /* win_id 为服务端序号（不设上限）：直接拼私有管道路径 */
         comp_pipe_path(cpath, sizeof(cpath), COMP_CMD_PAT, win_id);
         comp_pipe_path(epath, sizeof(epath), COMP_EVT_PAT, win_id);
         close(g_cmdfd);
@@ -170,7 +164,6 @@ int fm_handshake(void)
         comp_reader_init(&g_evtr);
         printf("fm: assigned window %u\n", win_id);
     }
-    /* 私有对上等首个 WIN_GEOM；中途混入的其它帧只管跳过（至多 16 帧） */
     for (tries = 0; tries < 16; tries++)
     {
         if (comp_read_all(g_evtfd, &h, sizeof(h)) != 0)
@@ -205,7 +198,6 @@ int fm_handshake(void)
         g_cols = 256;
     if (g_rows > 96)
         g_rows = 96;
-    /* 关掉从父进程继承的无关 fd（只留标准输入输出与私有对） */
     {
         int fd;
 

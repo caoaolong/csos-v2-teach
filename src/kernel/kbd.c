@@ -15,8 +15,8 @@
 #define KBD_STATUS 0x64
 #define KBD_CMD 0x64
 
-#define KBD_STAT_OBF (1u << 0) /* 输出缓冲满 */
-#define KBD_STAT_IBF (1u << 1) /* 输入缓冲满 */
+#define KBD_STAT_OBF (1u << 0)
+#define KBD_STAT_IBF (1u << 1)
 
 #define KBD_CMD_DISABLE_PORT1 0xAD
 #define KBD_CMD_DISABLE_PORT2 0xA7
@@ -24,7 +24,6 @@
 #define KBD_CMD_READ_CFG 0x20
 #define KBD_CMD_WRITE_CFG 0x60
 
-/* 输入事件环，中断写入，读出消费 */
 #define KBD_EVENT_BUF 256
 static input_event_t g_kbd_buf[KBD_EVENT_BUF];
 static uint32_t g_kbd_head;
@@ -33,10 +32,8 @@ static uint32_t g_kbd_count;
 static spinlock_t g_kbd_lock = SPINLOCK_INIT;
 static task_t *g_kbd_waiter = NULL;
 
-/* E0 扩展前缀状态 */
 static int g_kbd_e0;
 
-/* Set1 扫描码映射表，0 表示忽略 */
 static const uint16_t g_set1_keycode[128] = {
     [0x01] = INPUT_KEY_ESC,
     [0x02] = INPUT_KEY_1,
@@ -95,7 +92,6 @@ static const uint16_t g_set1_keycode[128] = {
     [0x32] = INPUT_KEY_M,
 };
 
-/* E0 扩展码映射表 */
 static uint16_t kbd_e0_keycode(uint8_t sc)
 {
     switch (sc)
@@ -113,7 +109,6 @@ static uint16_t kbd_e0_keycode(uint8_t sc)
     }
 }
 
-/* 中断上下文入队，满则丢弃 */
 static void kbd_push_event(uint64_t now, uint16_t type, uint16_t code, int32_t value)
 {
     uint64_t flags = spin_lock_irqsave(&g_kbd_lock);
@@ -219,7 +214,6 @@ void handler_kbd(exception_frame_t *frame)
 
     sc = inb(KBD_DATA);
 
-    /* E0 前缀只记状态，不产生事件 */
     if (sc == 0xE0)
     {
         g_kbd_e0 = 1;
@@ -246,10 +240,8 @@ void handler_kbd(exception_frame_t *frame)
     if (code != 0)
     {
         now = uptime_ms();
-        /* KEY 事件后跟 SYN 分组 */
         kbd_push_event(now, INPUT_EV_KEY, code, press);
         kbd_push_event(now, INPUT_EV_SYN, INPUT_SYN_REPORT, 0);
-        /* 缓冲满丢弃，回显由用户态负责 */
         w = g_kbd_waiter;
         g_kbd_waiter = NULL;
         if (w != NULL)
@@ -263,14 +255,12 @@ void init_kbd()
 {
     uint8_t cfg;
 
-    /* 关端口并排空 */
     kbd_write_cmd(KBD_CMD_DISABLE_PORT1);
     kbd_write_cmd(KBD_CMD_DISABLE_PORT2);
     kbd_flush_output();
 
     kbd_write_cmd(KBD_CMD_READ_CFG);
     cfg = kbd_read_data();
-    /* 开端口中断，保持扫描码翻译 */
     cfg |= (1u << 0);
     cfg &= (uint8_t)~(1u << 1);
     kbd_write_cmd(KBD_CMD_WRITE_CFG);
@@ -295,7 +285,7 @@ static int64_t kbd0_read(vdev_t *dev, vfs_file_t *f, void *buf, uint64_t len)
     (void)f;
     if (len == 0)
         return 0;
-    len -= len % sizeof(input_event_t); /* 只给完整事件 */
+    len -= len % sizeof(input_event_t);
     if (len == 0)
         return VFS_ERR_INVAL;
 
@@ -340,12 +330,10 @@ int64_t kbd_read_blocking(void *buf, uint64_t len)
             return (int64_t)n;
         }
 
-        /* 单用户直接覆盖等待位 */
         g_kbd_waiter = sched_current();
         sched_block();
         spin_unlock_irqrestore(&g_kbd_lock, flags);
 
-        /* 被唤醒后重查 */
         yield();
     }
 }
@@ -356,7 +344,7 @@ static int64_t kbd0_write(vdev_t *dev, vfs_file_t *f, const void *buf, uint64_t 
     (void)f;
     (void)buf;
     (void)len;
-    return VFS_ERR_NOTSUP; /* 纯输入设备不可写 */
+    return VFS_ERR_NOTSUP;
 }
 
 static const vdev_char_ops_t g_kbd0_ops = {

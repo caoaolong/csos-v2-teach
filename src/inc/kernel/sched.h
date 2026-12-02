@@ -5,11 +5,8 @@
 #include <stdint.h>
 #include <kernel/fd.h>
 
-/* 协作式 yield：软件中断，与 timer 共用 exception_frame 切换路径 */
 #define SCHED_YIELD_VECTOR 34
 
-/* 用户任务内核栈：2 页连续（8KB）。 */
-/* TODO：加 guard 页或栈水位检查。 */
 #define USER_KSTACK_PAGES 2
 #define USER_KSTACK_SIZE (USER_KSTACK_PAGES * 4096ULL)
 
@@ -17,8 +14,8 @@ typedef enum task_state
 {
     TASK_READY = 0,
     TASK_SLEEPING,
-    TASK_BLOCKED, /* 等待外部事件（如键盘），由事件源显式唤醒 */
-    TASK_ZOMBIE,  /* 已退出，待父进程 wait 回收 */
+    TASK_BLOCKED,
+    TASK_ZOMBIE,
 } task_state_t;
 
 typedef struct task
@@ -49,11 +46,9 @@ typedef struct task
     fd_entry_t *fds[FD_MAX]; /* 本任务 fd 表（NULL=空闲；共享描述引用计数） */
 } task_t;
 
-/* 当前 CPU 正在运行的任务（per-CPU） */
 task_t *sched_current();
 #define current (sched_current())
 
-/* PID=1 的 init 任务：孤儿的 reparent 目标 */
 extern task_t *g_init_task;
 
 void sched_cpu_init();
@@ -79,7 +74,6 @@ void sched_unblock(task_t *t);
 /* 事件唤醒：兼容睡链驻留（wait 限期驻留）与 BLOCKED 两种等待形态 */
 void sched_wake_task(task_t *t);
 
-/* fork 子任务：复制父 trap 帧（子 rax=0），未入队，pgdir/fd 由调用方补齐 */
 task_t *task_alloc_fork(exception_frame_t *frame);
 
 /* fork 中途失败回滚（未入队）：释放 kstack + task */
@@ -103,4 +97,4 @@ void yield();
 
 void handler_yield(exception_frame_t *frame);
 
-#endif /* CSOS_SCHED_H */
+#endif

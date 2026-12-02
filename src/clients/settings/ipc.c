@@ -4,7 +4,6 @@
 #include <string.h>
 #include <unistd.h>
 
-/* 与 compositor 握手：照 term/fm 的 rendezvous 流程，标题取 "settings" */
 
 int g_cmdfd = -1;
 int g_evtfd = -1;

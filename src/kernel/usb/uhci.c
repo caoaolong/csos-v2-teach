@@ -9,10 +9,6 @@
 #include <kernel/string.h>
 #include <kernel/sched.h>
 
-/* UHCI 主机控制器驱动（第一阶段：复位启动 + 同步控制传输 + 中断轮询）。
- * 约定：identity 映射下物理地址 == 虚拟地址，DMA 缓冲直接用内核页。
- * 所有传输同步阻塞（轮询 TD Active 位），无中断、无热插拔处理。
- * 后续演进（hub/批量/等时/异步）在本文件内加，不碰调用方。 */
 
 typedef struct uhci_td
 {
@@ -21,35 +17,35 @@ typedef struct uhci_td
     volatile uint32_t token;
     volatile uint32_t buffer;
     uint32_t _r[4];
-} uhci_td_t; /* 32 字节，16 字节对齐 */
+} uhci_td_t;
 
 typedef struct uhci_qh
 {
     volatile uint32_t head;
     volatile uint32_t element;
     uint32_t _r[2];
-} uhci_qh_t; /* 16 字节 */
+} uhci_qh_t;
 
 #define UHCI_FRAMES 1024
-#define UHCI_TD_N 16 /* 单次控制传输上限：1 SETUP + 14 数据 + 1 状态 */
+#define UHCI_TD_N 16
 #define UHCI_XFER_TIMEOUT_MS 2000
 #define UHCI_PORTS 2
 
 static uint16_t g_iobase;
-static uint32_t *g_frames;  /* 1024 项，4KB 对齐 */
-static uhci_qh_t *g_qh_ctl; /* 常驻骨架：control -> int -> TERM */
+static uint32_t *g_frames;
+static uhci_qh_t *g_qh_ctl;
 static uhci_qh_t *g_qh_int;
-static uhci_td_t *g_tds;    /* 控制链 TD 池 */
-static uhci_td_t *g_td_int; /* 中断端点 TD（独立，避免被控制链覆盖） */
-static uint8_t *g_scratch;  /* 4KB：setup 包 + 控制数据 */
-static uint8_t *g_intbuf;   /* 4KB：中断 IN 缓冲（只用前 8 字节） */
+static uhci_td_t *g_tds;
+static uhci_td_t *g_td_int;
+static uint8_t *g_scratch;
+static uint8_t *g_intbuf;
 
-static int g_int_toggle;   /* 下一次中断 IN 用的 DATA 翻转 */
-static uint8_t g_int_ep;   /* 中断 IN 端点号（如 0x81） */
-static int g_int_mps;      /* 中断端点包长 */
-static int g_int_interval; /* 轮询间隔（毫秒，来自端点描述符） */
-static int g_int_low;      /* 低速设备 */
-static int g_addr;         /* 已分配地址（0=未分配） */
+static int g_int_toggle;
+static uint8_t g_int_ep;
+static int g_int_mps;
+static int g_int_interval;
+static int g_int_low;
+static int g_addr;
 
 static inline uint32_t uhci_phys(const void *p)
 {
@@ -82,7 +78,6 @@ static inline uint32_t uhci_link(const void *p, int is_qh, int depth)
     return v;
 }
 
-/* 等待条件（轮询函数返回非零即成立），超时返回 -1 */
 static int uhci_wait_ms(int (*cond)(void), uint64_t timeout_ms)
 {
     uint64_t t0 = uptime_ms();
@@ -102,15 +97,12 @@ static int uhci_not_halted(void)
     return (uhci_r16(UHCI_USBSTS) & UHCI_STS_HCHALTED) == 0;
 }
 
-/* ---- 控制器复位启动 ---- */
 
 static int uhci_reset(void)
 {
-    /* 主机控制器复位（自清） */
     uhci_w16(UHCI_USBCMD, UHCI_CMD_HCRESET);
     if (uhci_wait_ms(uhci_not_halted, 100) != 0)
     {
-        /* HCRESET 期间 halted 属正常：等自清位消失 */
         uint64_t t0 = uptime_ms();
 
         while (uhci_r16(UHCI_USBCMD) & UHCI_CMD_HCRESET)
@@ -120,7 +112,6 @@ static int uhci_reset(void)
             cpu_pause();
         }
     }
-    /* 全局复位：断言 50ms 后软件清除 */
     uhci_w16(UHCI_USBCMD, UHCI_CMD_GRESET);
     msleep(50);
     uhci_w16(UHCI_USBCMD, 0);
@@ -134,7 +125,6 @@ static int uhci_start(void)
 
     for (i = 0; i < UHCI_FRAMES; i++)
         g_frames[i] = UHCI_PTR_TERM;
-    /* 骨架链：每帧 control -> int -> TERM（vertical 初始为空） */
     g_qh_ctl->head = uhci_link(g_qh_int, 1, 0);
     g_qh_ctl->element = UHCI_PTR_TERM;
     g_qh_int->head = UHCI_PTR_TERM;
@@ -143,7 +133,7 @@ static int uhci_start(void)
         g_frames[i] = uhci_link(g_qh_ctl, 1, 0);
     uhci_w32(UHCI_FLBASEADD, uhci_phys(g_frames));
     uhci_w16(UHCI_FRNUM, 0);
-    uhci_w16(UHCI_USBSTS, 0xFFFF); /* 清状态位 */
+    uhci_w16(UHCI_USBSTS, 0xFFFF);
     uhci_w16(UHCI_USBCMD,
              (uint16_t)(UHCI_CMD_RS | UHCI_CMD_CF | UHCI_CMD_MAXP));
     if (uhci_wait_ms(uhci_not_halted, 100) != 0)
@@ -151,24 +141,19 @@ static int uhci_start(void)
     return 0;
 }
 
-/* ---- 根集线器端口 ---- */
 
-/* 复位并使能指定端口；*lowspeed 回填速度。成功返回 0 */
 static int uhci_port_reset(int port, int *lowspeed)
 {
     uint16_t s = uhci_r16((uint16_t)port);
     uint64_t t0;
 
     if ((s & UHCI_PORT_CONNECT) == 0)
-        return -1; /* 无设备 */
-    /* 清变化位（写 1 清，保留其它位） */
+        return -1;
     uhci_w16((uint16_t)port, (uint16_t)(s | UHCI_PORT_CSC | UHCI_PORT_EN_CHG));
-    /* 断言复位 50ms */
     uhci_w16((uint16_t)port, (uint16_t)(uhci_r16((uint16_t)port) | UHCI_PORT_RESET));
     msleep(50);
     uhci_w16((uint16_t)port, (uint16_t)(uhci_r16((uint16_t)port) & (uint16_t)~UHCI_PORT_RESET));
     msleep(20);
-    /* 使能端口（部分控制器复位后自使能，显式置位无害） */
     uhci_w16((uint16_t)port, (uint16_t)(uhci_r16((uint16_t)port) | UHCI_PORT_ENABLE));
     t0 = uptime_ms();
     while ((uhci_r16((uint16_t)port) & UHCI_PORT_ENABLE) == 0)
@@ -181,7 +166,6 @@ static int uhci_port_reset(int port, int *lowspeed)
     return 0;
 }
 
-/* ---- 同步控制传输引擎 ---- */
 
 static void uhci_td_fill(uhci_td_t *td, uint32_t link_next, int toggle,
                          uint8_t addr, uint8_t ep, uint8_t pid,
@@ -200,9 +184,6 @@ static void uhci_td_fill(uhci_td_t *td, uint32_t link_next, int toggle,
     td->buffer = uhci_phys(buf);
 }
 
-/* 控制传输：setup[8] + 可选数据阶段 + 状态阶段。
- * datalen>0 时 data_in 决定 DATA 方向；STATUS 恒为反方向 DATA1。
- * maxpacket 为端点 0 包长（首包固定用 8）。成功返回实际字节数。 */
 static int uhci_control(uint8_t addr, int lowspeed, const uint8_t setup[8],
                         void *data, int datalen, int data_in, int maxpacket)
 {
@@ -226,13 +207,11 @@ static int uhci_control(uint8_t addr, int lowspeed, const uint8_t setup[8],
         for (i = 0; i < datalen; i++)
             dp[i] = ((const uint8_t *)data)[i];
     }
-    /* SETUP TD：DATA0 */
     uhci_td_fill(&g_tds[0], uhci_link(&g_tds[1], 0, 1), 0, addr, 0,
                  UHCI_PID_SETUP, sp, 8, lowspeed);
-    /* DATA TDs：DATA1 起交替 */
     ndata = (datalen + maxpacket - 1) / maxpacket;
     if (ndata > UHCI_TD_N - 2)
-        return -1; /* 链长超出静态池 */
+        return -1;
     toggle = 1;
     for (i = 0; i < ndata; i++)
     {
@@ -247,13 +226,10 @@ static int uhci_control(uint8_t addr, int lowspeed, const uint8_t setup[8],
                      lowspeed);
         toggle ^= 1;
     }
-    /* STATUS TD：零长度，反方向，DATA1 */
     uhci_td_fill(&g_tds[1 + ndata], UHCI_PTR_TERM, 1, addr, 0,
                  data_in ? UHCI_PID_OUT : UHCI_PID_IN, dp, 0, lowspeed);
     ntd = 2 + ndata;
-    /* 发布：QH 垂直指针指向链首（单次 dword 写，无竞态） */
     g_qh_ctl->element = uhci_link(&g_tds[0], 0, 0);
-    /* 轮询最后一个 TD 的 Active 位 */
     t0 = uptime_ms();
     while (g_tds[ntd - 1].status & UHCI_TD_ACTIVE)
     {
@@ -263,13 +239,11 @@ static int uhci_control(uint8_t addr, int lowspeed, const uint8_t setup[8],
             return -1;
         cpu_pause();
     }
-    /* 查错（NAK 不算错：只是暂无数据） */
     for (i = 0; i < ntd; i++)
     {
         if (g_tds[i].status & UHCI_TD_ERRBITS)
             return -2;
     }
-    /* 实际长度：各 DATA TD 的 actlen+1 求和 */
     for (i = 0; i < ndata; i++)
         total += (int)(g_tds[1 + i].status & UHCI_TD_ACTLEN) + 1;
     if (total > datalen)
@@ -283,7 +257,6 @@ static int uhci_control(uint8_t addr, int lowspeed, const uint8_t setup[8],
     return total;
 }
 
-/* ---- USB 标准请求封装 ---- */
 
 static void uhci_setup_pkt(uint8_t *s, uint8_t type, uint8_t req, uint16_t val,
                            uint16_t idx, uint16_t len)
@@ -315,7 +288,6 @@ static int uhci_set_address(uint8_t addr)
     uint8_t setup[8];
 
     uhci_setup_pkt(setup, USB_REQTYPE_OUT_STD_DEV, 5, addr, 0, 0);
-    /* 地址在状态阶段完成后生效：STATUS 走旧地址 0 */
     return uhci_control(0, 0, setup, NULL, 0, 0, 8) < 0 ? -1 : 0;
 }
 
@@ -327,7 +299,6 @@ static int uhci_set_configuration(uint8_t addr, int lowspeed, uint8_t cfg)
     return uhci_control(addr, lowspeed, setup, NULL, 0, 0, 8) < 0 ? -1 : 0;
 }
 
-/* HID：切 boot 协议（wValue=0），再 SET_IDLE 免空闲上报 */
 static int uhci_set_protocol(uint8_t addr, int lowspeed, uint8_t iface)
 {
     uint8_t setup[8];
@@ -346,8 +317,6 @@ static int uhci_set_idle(uint8_t addr, int lowspeed, uint8_t iface)
     return uhci_control(addr, lowspeed, setup, NULL, 0, 0, 8) < 0 ? -1 : 0;
 }
 
-/* 在配置描述符块里找 HID boot 键盘接口 + 中断 IN 端点。
- * 成功填回 ep/interval/maxpacket，返回接口号；失败返回 -1。 */
 static int uhci_find_kbd_iface(const uint8_t *cfg, int len, uint8_t *ep_out,
                                int *mps_out, int *interval_out)
 {
@@ -363,7 +332,6 @@ static int uhci_find_kbd_iface(const uint8_t *cfg, int len, uint8_t *ep_out,
         if (dtype == USB_DESC_INTERFACE && dlen >= 9 && cfg[off + 5] == 3 &&
             cfg[off + 6] == 1 && cfg[off + 7] == 1)
         {
-            /* HID boot keyboard 接口：继续向后找它的端点 */
             int j = off + dlen;
 
             while (j + 2 <= len)
@@ -374,14 +342,14 @@ static int uhci_find_kbd_iface(const uint8_t *cfg, int len, uint8_t *ep_out,
                 if (jl < 2 || j + jl > len)
                     break;
                 if (jt == USB_DESC_INTERFACE)
-                    break; /* 下一个接口：本接口无可用端点 */
+                    break;
                 if (jt == USB_DESC_ENDPOINT && jl >= 7 &&
                     (cfg[j + 2] & 0x80) != 0 && (cfg[j + 3] & 3) == 3)
                 {
                     *ep_out = cfg[j + 2];
                     *mps_out = cfg[j + 4] | ((int)cfg[j + 5] << 8);
                     *interval_out = cfg[j + 6];
-                    return cfg[off + 2]; /* 接口号 */
+                    return cfg[off + 2];
                 }
                 j += jl;
             }
@@ -392,7 +360,6 @@ static int uhci_find_kbd_iface(const uint8_t *cfg, int len, uint8_t *ep_out,
     return -1;
 }
 
-/* 布防中断 IN 端点：TD 常驻骨架 QH，Active=1 等报告 */
 static void uhci_int_arm(void)
 {
     int chunk = g_int_mps < 8 ? g_int_mps : 8;
@@ -403,7 +370,6 @@ static void uhci_int_arm(void)
     g_qh_int->element = uhci_link(g_td_int, 0, 0);
 }
 
-/* 轮询一次：1=收到新报告（8 字节已拷入 out），0=无事，<0=硬错误 */
 static int uhci_int_poll(uint8_t out[8])
 {
     int i;
@@ -419,11 +385,9 @@ static int uhci_int_poll(uint8_t out[8])
     return 1;
 }
 
-/* ---- 控制器发现与初始化 ---- */
 
 static int uhci_pci_probe(const pci_dev_t *d)
 {
-    /* 匹配已由注册表按 class/subclass 做过；这里只验 prog-if 与 BAR */
     if (d->header != 0 || d->prog_if != 0)
         return -1;
     if (!d->bars[4].present || !d->bars[4].is_io || d->bars[4].addr == 0)
@@ -440,7 +404,6 @@ static const pci_driver_t uhci_driver = {
     uhci_pci_probe,
 };
 
-/* DMA 工作区 */
 static int uhci_alloc_mem()
 {
     uint64_t p;
@@ -480,10 +443,8 @@ static int uhci_init(const pci_dev_t *d)
         return -1;
     if (uhci_alloc_mem() != 0)
         return -1;
-    /* 关 BIOS 遗留 USB 模拟（无 SMI 环境下无害，真实硬件必需） */
     legsup = pci_cfg_read32(d->bus, d->slot, d->func, 0xC0);
     pci_cfg_write32(d->bus, d->slot, d->func, 0xC0, legsup | 0x2000u);
-    /* I/O 空间 + 总线主控（DMA 搬运 TD 数据），读回确认 */
     if ((pci_enable(d, (uint16_t)(PCI_CMD_IO_SPACE | PCI_CMD_BUS_MASTER)) &
          (PCI_CMD_IO_SPACE | PCI_CMD_BUS_MASTER)) !=
         (PCI_CMD_IO_SPACE | PCI_CMD_BUS_MASTER))
@@ -495,7 +456,6 @@ static int uhci_init(const pci_dev_t *d)
     return 0;
 }
 
-/* 内核 USB 任务 */
 void usb_bootstrap()
 {
     int i;
@@ -541,7 +501,6 @@ void usb_bootstrap()
         log_success("USB", "driver bound: %s\n",
                     uhci->bound != NULL ? uhci->bound->name : "-");
     }
-    /* 找带设备的端口并复位 */
     for (i = 0; i < 2; i++)
     {
         int ls = 0;
@@ -561,7 +520,6 @@ void usb_bootstrap()
     }
     log_success("USB", "device on port %d (%s-speed)\n", port == UHCI_PORTSC1 ? 1 : 2,
                 lowspeed ? "low" : "full");
-    /* 取设备描述符（先 8 字节拿 maxpacket，再取全） */
     kernel_memset(&devd, 0, sizeof(devd));
     r = uhci_get_desc(0, lowspeed, USB_DESC_DEVICE, 0, 0, (uint8_t *)&devd,
                       8, 8);
@@ -570,7 +528,6 @@ void usb_bootstrap()
         log_failure("USB", "GET_DESCRIPTOR(8) failed\n");
         return;
     }
-    /* 分配地址 1 */
     if (uhci_set_address(1) != 0)
     {
         log_failure("USB", "SET_ADDRESS failed\n");
@@ -588,7 +545,6 @@ void usb_bootstrap()
     }
     log_success("USB", "keyboard vid=%04x pid=%04x mps=%u\n", devd.vendor,
                 devd.product, devd.max_packet0);
-    /* 取配置描述符：先 9 字节拿总长，再取全 */
     kernel_memset(cfg9, 0, sizeof(cfg9));
     r = uhci_get_desc(1, lowspeed, USB_DESC_CONFIG, 0, 0, cfg9, 9,
                       devd.max_packet0);
@@ -629,8 +585,7 @@ void usb_bootstrap()
         log_failure("USB", "SET_PROTOCOL(boot) failed\n");
         return;
     }
-    uhci_set_idle(1, lowspeed, (uint8_t)iface); /* 失败不致命 */
-    /* 布防中断端点并轮询上报 */
+    uhci_set_idle(1, lowspeed, (uint8_t)iface);
     g_int_ep = ep;
     g_int_mps = mps;
     g_int_interval = interval;
@@ -643,11 +598,11 @@ void usb_bootstrap()
         uint8_t rep[8];
         int k;
 
-        msleep(10); /* 轮询节拍：复用端点 interval 量级 */
+        msleep(10);
         k = uhci_int_poll(rep);
         if (k > 0)
         {
-            hid_kbd_report(rep); /* 翻译 + 注入 /dev/kbd0 队列 */
+            hid_kbd_report(rep);
             continue;
         }
         if (k < 0)
