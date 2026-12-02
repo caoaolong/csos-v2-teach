@@ -2,7 +2,6 @@
 #include "cursor.h"
 #include "frame.h"
 #include "widget.h"
-#include "font.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -245,16 +244,18 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                      const comp_rect_t *clip)
 {
     const uint8_t *a;
-    const uint8_t *g;
     uint32_t r;
     uint32_t c;
-    uint32_t sx;
-    uint32_t sy;
 
     g_dirty = 1;
 
-    a = g_tfont_ok ? tfont_glyph_alpha(ch, g_scale) : NULL;
-    if (a != NULL)
+    a = tfont_glyph_alpha(ch, g_scale);
+    if (a == NULL)
+    {
+        log_failure("FONT", "glyph 0x%x unavailable, halting\n",
+                    (unsigned)(unsigned char)ch);
+        tfont_die();
+    }
     {
         uint32_t cw = COMP_FONT_W * g_scale;
         uint32_t chh = COMP_FONT_H * g_scale;
@@ -291,44 +292,13 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                     uint32_t na = 255 - av;
 
                     g_px[(unsigned long)py * g_stride + px] =
-                        (((fr * av + br * na + 127) / 255) << 16) |
-                        (((fg_ * av + bg_ * na + 127) / 255) << 8) |
-                        ((fb * av + bb * na + 127) / 255);
-                }
-            }
-        }
-        return;
-    }
-
-    g = comp_font_glyph(ch);
-
-    for (r = 0; r < COMP_FONT_H; r++)
-    {
-        uint8_t bits = g[r];
-
-        for (sy = 0; sy < g_scale; sy++)
-        {
-            uint32_t py = y + r * g_scale + sy;
-
-            if (py < clip->y || py >= clip->y + clip->h || py >= g_height)
-                continue;
-            for (c = 0; c < COMP_FONT_W; c++)
-            {
-                if ((bits & (0x80u >> c)) == 0)
-                    continue;
-
-                for (sx = 0; sx < g_scale; sx++)
-                {
-                    uint32_t px = x + c * g_scale + sx;
-
-                    if (px < clip->x || px >= clip->x + clip->w ||
-                        px >= g_width)
-                        continue;
-                    g_px[(unsigned long)py * g_stride + px] = fg;
-                }
+                    (((fr * av + br * na + 127) / 255) << 16) |
+                    (((fg_ * av + bg_ * na + 127) / 255) << 8) |
+                    ((fb * av + bb * na + 127) / 255);
             }
         }
     }
+}
 }
 
 void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
@@ -1047,13 +1017,16 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
     const uint8_t *a;
     uint32_t r;
     uint32_t c;
-    uint32_t sx;
-    uint32_t sy;
 
     if (buf == NULL)
         return;
-    a = g_tfont_ok ? tfont_glyph_alpha(ch, g_scale) : NULL;
-    if (a != NULL)
+    a = tfont_glyph_alpha(ch, g_scale);
+    if (a == NULL)
+    {
+        log_failure("FONT", "glyph 0x%x unavailable, halting\n",
+                    (unsigned)(unsigned char)ch);
+        tfont_die();
+    }
     {
         uint32_t cw = COMP_FONT_W * g_scale;
         uint32_t chh = COMP_FONT_H * g_scale;
@@ -1092,36 +1065,6 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
                         (((fr * av + br * na + 127) / 255) << 16) |
                         (((fg_ * av + bg_ * na + 127) / 255) << 8) |
                         ((fb * av + bb * na + 127) / 255);
-                }
-            }
-        }
-        return;
-    }
-    {
-        const uint8_t *g = comp_font_glyph(ch);
-
-        for (r = 0; r < COMP_FONT_H; r++)
-        {
-            uint8_t bits = g[r];
-
-            for (sy = 0; sy < g_scale; sy++)
-            {
-                uint32_t py = y + r * g_scale + sy;
-
-                if (py >= bh)
-                    continue;
-                for (c = 0; c < COMP_FONT_W; c++)
-                {
-                    if ((bits & (0x80u >> c)) == 0)
-                        continue;
-                    for (sx = 0; sx < g_scale; sx++)
-                    {
-                        uint32_t px = x + c * g_scale + sx;
-
-                        if (px >= bw)
-                            continue;
-                        buf[(unsigned long)py * stride + px] = fg;
-                    }
                 }
             }
         }

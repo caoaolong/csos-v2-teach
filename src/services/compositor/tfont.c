@@ -1132,6 +1132,13 @@ static void tf_unload(void)
     g_parsed = 0;
 }
 
+void tfont_die(void)
+{
+    log_failure("FONT", "vector font unavailable, halting\n");
+    for (;;)
+        sleep(1000);
+}
+
 void tfont_init(void)
 {
     long fd;
@@ -1145,30 +1152,30 @@ void tfont_init(void)
     fd = open(TFONT_PATH, O_RDONLY);
     if (fd < 0)
     {
-        log_failure("FONT", "%s missing (open rc=%ld), bitmap fallback\n",
+        log_failure("FONT", "%s missing (open rc=%ld), halting\n",
                     TFONT_PATH, fd);
-        return;
+        tfont_die();
     }
     size = lseek(fd, 0, SEEK_END);
     if (size <= 0 || size > (long)TFONT_MAX_BYTES)
     {
-        log_failure("FONT", "%s bad size %ld, bitmap fallback\n",
+        log_failure("FONT", "%s bad size %ld, halting\n",
                     TFONT_PATH, size);
         close((int)fd);
-        return;
+        tfont_die();
     }
     if (lseek(fd, 0, SEEK_SET) != 0)
     {
-        log_failure("FONT", "%s rewind failed, bitmap fallback\n",
+        log_failure("FONT", "%s rewind failed, halting\n",
                     TFONT_PATH);
         close((int)fd);
-        return;
+        tfont_die();
     }
     if (tf_load_file(fd, size) != 0)
     {
-        log_failure("FONT", "read %s failed, bitmap fallback\n", TFONT_PATH);
+        log_failure("FONT", "read %s failed, halting\n", TFONT_PATH);
         close((int)fd);
-        return;
+        tfont_die();
     }
     close((int)fd);
     log_success("FONT", "%s %ld bytes staged\n", TFONT_PATH, size);
@@ -1176,18 +1183,18 @@ void tfont_init(void)
     if (tf_parse_dir() != 0 || tf_parse_head_maxp_hhea() != 0 ||
         tf_parse_cmap() != 0)
     {
-        log_failure("FONT", "parse failed, bitmap fallback\n");
+        log_failure("FONT", "parse failed, halting\n");
         tf_unload();
-        return;
+        tfont_die();
     }
     gid_a = g_ascii_gid['A' - 32];
     pts_a = tf_glyph_npoints(gid_a);
     adv_a = tf_advance(gid_a);
     if (gid_a == 0xFFFFu)
     {
-        log_failure("FONT", "no 'A' glyph, bitmap fallback\n");
+        log_failure("FONT", "no 'A' glyph, halting\n");
         tf_unload();
-        return;
+        tfont_die();
     }
     g_parsed = 1;
     log_success("FONT", "upem=%u glyphs=%u adv=%u A: gid=%u pts=%d\n",
@@ -1203,8 +1210,8 @@ void tfont_init(void)
     }
     if (tfont_glyph_alpha('A', 1) == NULL)
     {
-        log_failure("FONT", "raster self-test failed, bitmap fallback\n");
-        return;
+        log_failure("FONT", "raster self-test failed, halting\n");
+        tfont_die();
     }
     g_tfont_ok = 1;
     log_success("FONT", "vector rendering on\n");

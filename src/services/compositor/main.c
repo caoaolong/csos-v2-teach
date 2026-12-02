@@ -57,6 +57,8 @@ int main()
     }
 
     tfont_init();
+    if (!g_tfont_ok)
+        tfont_die();
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
     if (ipc_handshake() != 0)
