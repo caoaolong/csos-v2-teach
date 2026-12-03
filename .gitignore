@@ -18,5 +18,16 @@ edk2/MdeModulePkg/Application/*
 /qemu/*.vhd
 /qemu/*.vdi
 /qemu/vbox/
+# OVMF 固件：make 拷到根目录供 QEMU -bios 引用的副本，构建产物不进仓库
+/OVMF.fd
 # ELF 二进制：构建产物，本地保留用于 QEMU 启动/gdb，不进仓库与历史
 *.elf
+# VS Code 配置：launch.json/gdbinit 已机器无关（路径变量化），可共享提交；
+# 其余本地配置（settings.json、c_cpp_properties.json 等路径因机器而异）不进仓库
+.vscode/*
+!.vscode/launch.json
+!.vscode/gdbinit
+
+node_modules/
+package.json
+package-lock.json

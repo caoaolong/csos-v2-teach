@@ -23,7 +23,7 @@ typedef struct boot_config
     int present; /* csos.cfg 是否有效（无效则全用内核默认值） */
 
     char pmm[16];                   /* 默认 "bitmap" */
-    char disk[16];                  /* 默认 "ata-pio" */
+    char disk[16];                  /* 默认 "ide" */
     char root[BOOT_CONFIG_DEV_MAX]; /* 根设备，如 "hd0p0"，可为空 */
 
     config_mount_t mounts[BOOT_CONFIG_MAX_MOUNTS];

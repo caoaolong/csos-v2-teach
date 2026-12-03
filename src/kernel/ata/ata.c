@@ -5,14 +5,14 @@
 #include <kernel/cpu.h>
 #include <kernel/string.h>
 
-extern const ata_ops_t ata_pio_ops;
+extern const ata_ops_t ata_ide_ops;
 
 static const ata_ops_t *current_ops;
 
 const ata_ops_t *ata_current(void)
 {
     if (current_ops == NULL)
-        return &ata_pio_ops;
+        return &ata_ide_ops;
     return current_ops;
 }
 

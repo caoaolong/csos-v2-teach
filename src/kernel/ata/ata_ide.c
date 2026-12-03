@@ -1,3 +1,6 @@
+/* IDE 兼容后端：经典 IDE 控制器接口（主 0x1F0 / 从 0x170 任务文件寄存器），
+ * 数据经 PIO 方式逐字搬运（ide_insw/ide_outsw）；与 ata_ahci.c 的 AHCI 后端
+ * 同为 ata_ops_t 实现，由 csos.cfg 的 disk=ide|ahci 选择，默认/回退为本后端。 */
 #include <kernel/ata/ata.h>
 #include <kernel/kernel.h>
 #include <kernel/serial.h>
@@ -5,10 +8,10 @@
 #include <kernel/cpu.h>
 #include <kernel/string.h>
 
-#define PIO_PRIMARY_IO 0x1F0u
-#define PIO_PRIMARY_CTRL 0x3F6u
-#define PIO_SECONDARY_IO 0x170u
-#define PIO_SECONDARY_CTRL 0x376u
+#define IDE_PRIMARY_IO 0x1F0u
+#define IDE_PRIMARY_CTRL 0x3F6u
+#define IDE_SECONDARY_IO 0x170u
+#define IDE_SECONDARY_CTRL 0x376u
 
 #define REG_DATA(io) ((uint16_t)((io) + 0))
 #define REG_ERR(io) ((uint16_t)((io) + 1))
@@ -37,14 +40,14 @@
 #define CMD_IDENTIFY 0xECu
 
 #define CLAMP_MAX_SECTORS 256u
-#define PIO_TIMEOUT 1000000
+#define IDE_TIMEOUT 1000000
 
 #define ATA_ERR_IO -1
 #define ATA_ERR_NODEV -2
 #define ATA_ERR_INVAL -3
 #define ATA_ERR_TIMEOUT -4
 
-typedef struct pio_drive
+typedef struct ide_drive
 {
     int present;
     int atapi;
@@ -54,14 +57,14 @@ typedef struct pio_drive
     uint16_t io;
     uint16_t ctrl;
     uint8_t slave;
-} pio_drive_t;
+} ide_drive_t;
 
-static pio_drive_t g_drives[ATA_MAX_DRIVES];
+static ide_drive_t g_drives[ATA_MAX_DRIVES];
 static uint8_t g_boot_drive = ATA_NO_BOOT_DRIVE;
-static int g_pio_ready;
-static spinlock_t g_pio_lock = SPINLOCK_INIT;
+static int g_ide_ready;
+static spinlock_t g_ide_lock = SPINLOCK_INIT;
 
-static inline void pio_insw(uint16_t port, uint16_t *buf, uint32_t words)
+static inline void ide_insw(uint16_t port, uint16_t *buf, uint32_t words)
 {
     __asm__ volatile("rep insw"
                      : "+D"(buf), "+c"(words)
@@ -69,7 +72,7 @@ static inline void pio_insw(uint16_t port, uint16_t *buf, uint32_t words)
                      : "memory");
 }
 
-static inline void pio_outsw(uint16_t port, const uint16_t *buf, uint32_t words)
+static inline void ide_outsw(uint16_t port, const uint16_t *buf, uint32_t words)
 {
     uint16_t *tmp = (uint16_t *)(uintptr_t)buf;
     __asm__ volatile("rep outsw"
@@ -78,7 +81,7 @@ static inline void pio_outsw(uint16_t port, const uint16_t *buf, uint32_t words)
                      : "memory");
 }
 
-static inline void pio_delay400ns(uint16_t ctrl)
+static inline void ide_delay400ns(uint16_t ctrl)
 {
     (void)inb(ctrl);
     (void)inb(ctrl);
@@ -86,17 +89,17 @@ static inline void pio_delay400ns(uint16_t ctrl)
     (void)inb(ctrl);
 }
 
-static void pio_select(uint16_t io, uint16_t ctrl, uint8_t slave)
+static void ide_select(uint16_t io, uint16_t ctrl, uint8_t slave)
 {
     outb(REG_DRIVE(io), (uint8_t)(0xA0 | (slave << 4)));
-    pio_delay400ns(ctrl);
+    ide_delay400ns(ctrl);
 }
 
-static int pio_wait_not_busy(uint16_t io)
+static int ide_wait_not_busy(uint16_t io)
 {
     int i;
 
-    for (i = 0; i < PIO_TIMEOUT; i++)
+    for (i = 0; i < IDE_TIMEOUT; i++)
     {
         if (!(inb(REG_STATUS(io)) & ST_BSY))
             return 0;
@@ -105,12 +108,12 @@ static int pio_wait_not_busy(uint16_t io)
     return ATA_ERR_TIMEOUT;
 }
 
-static int pio_wait_drq(uint16_t io)
+static int ide_wait_drq(uint16_t io)
 {
     int i;
     uint8_t st;
 
-    for (i = 0; i < PIO_TIMEOUT; i++)
+    for (i = 0; i < IDE_TIMEOUT; i++)
     {
         st = inb(REG_STATUS(io));
         if (!(st & ST_BSY))
@@ -127,9 +130,9 @@ static int pio_wait_drq(uint16_t io)
     return ATA_ERR_TIMEOUT;
 }
 
-static int pio_wait_ready(uint16_t io)
+static int ide_wait_ready(uint16_t io)
 {
-    int rc = pio_wait_not_busy(io);
+    int rc = ide_wait_not_busy(io);
 
     if (rc != 0)
         return rc;
@@ -138,8 +141,7 @@ static int pio_wait_ready(uint16_t io)
     return 0;
 }
 
-
-static int pio_read_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, void *buf)
+static int ide_read_chunk(ide_drive_t *d, uint64_t lba, uint32_t n, void *buf)
 {
     uint16_t io = d->io;
     uint16_t *p = (uint16_t *)buf;
@@ -151,7 +153,7 @@ static int pio_read_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, void *buf)
     if (d->lba48 && (lba + (uint64_t)n) > 0x0FFFFFFFULL)
         use48 = 1;
 
-    rc = pio_wait_not_busy(io);
+    rc = ide_wait_not_busy(io);
     if (rc != 0)
         return rc;
 
@@ -160,7 +162,7 @@ static int pio_read_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, void *buf)
         uint16_t count16 = (uint16_t)n;
 
         outb(REG_DRIVE(io), (uint8_t)(0x40 | (d->slave << 4)));
-        pio_delay400ns(d->ctrl);
+        ide_delay400ns(d->ctrl);
         outb(REG_FEAT(io), 0);
         outb(REG_COUNT(io), (uint8_t)(count16 >> 8));
         outb(REG_LBA_LO(io), (uint8_t)(lba >> 24));
@@ -189,16 +191,16 @@ static int pio_read_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, void *buf)
 
     for (i = 0; i < n; i++)
     {
-        rc = pio_wait_drq(io);
+        rc = ide_wait_drq(io);
         if (rc != 0)
             return rc;
-        pio_insw(REG_DATA(io), p, ATA_SECTOR_SIZE / 2);
+        ide_insw(REG_DATA(io), p, ATA_SECTOR_SIZE / 2);
         p += ATA_SECTOR_SIZE / 2;
     }
     return 0;
 }
 
-static int pio_write_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, const void *buf)
+static int ide_write_chunk(ide_drive_t *d, uint64_t lba, uint32_t n, const void *buf)
 {
     uint16_t io = d->io;
     const uint16_t *p = (const uint16_t *)buf;
@@ -210,7 +212,7 @@ static int pio_write_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, const void 
     if (d->lba48 && (lba + (uint64_t)n) > 0x0FFFFFFFULL)
         use48 = 1;
 
-    rc = pio_wait_not_busy(io);
+    rc = ide_wait_not_busy(io);
     if (rc != 0)
         return rc;
 
@@ -219,7 +221,7 @@ static int pio_write_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, const void 
         uint16_t count16 = (uint16_t)n;
 
         outb(REG_DRIVE(io), (uint8_t)(0x40 | (d->slave << 4)));
-        pio_delay400ns(d->ctrl);
+        ide_delay400ns(d->ctrl);
         outb(REG_FEAT(io), 0);
         outb(REG_COUNT(io), (uint8_t)(count16 >> 8));
         outb(REG_LBA_LO(io), (uint8_t)(lba >> 24));
@@ -248,30 +250,30 @@ static int pio_write_chunk(pio_drive_t *d, uint64_t lba, uint32_t n, const void 
 
     for (i = 0; i < n; i++)
     {
-        rc = pio_wait_drq(io);
+        rc = ide_wait_drq(io);
         if (rc != 0)
             return rc;
-        pio_outsw(REG_DATA(io), p, ATA_SECTOR_SIZE / 2);
+        ide_outsw(REG_DATA(io), p, ATA_SECTOR_SIZE / 2);
         p += ATA_SECTOR_SIZE / 2;
     }
     return 0;
 }
 
-static int pio_flush_drive(pio_drive_t *d)
+static int ide_flush_drive(ide_drive_t *d)
 {
     uint16_t io = d->io;
-    int rc = pio_wait_not_busy(io);
+    int rc = ide_wait_not_busy(io);
 
     if (rc != 0)
         return rc;
     outb(REG_DRIVE(io), (uint8_t)(0xA0 | (d->slave << 4)));
-    pio_delay400ns(d->ctrl);
+    ide_delay400ns(d->ctrl);
     outb(REG_CMD(io), d->lba48 ? CMD_FLUSH_EXT : CMD_FLUSH);
-    return pio_wait_not_busy(io);
+    return ide_wait_not_busy(io);
 }
 
 
-static void pio_save_model(pio_drive_t *d, const uint16_t *id)
+static void ide_save_model(ide_drive_t *d, const uint16_t *id)
 {
     int i;
     int end = 40;
@@ -287,7 +289,7 @@ static void pio_save_model(pio_drive_t *d, const uint16_t *id)
     d->model[end] = '\0';
 }
 
-static int pio_probe(uint16_t io, uint16_t ctrl, uint8_t slave, pio_drive_t *out)
+static int ide_probe(uint16_t io, uint16_t ctrl, uint8_t slave, ide_drive_t *out)
 {
     uint16_t id[256];
     uint8_t mid, hi, st;
@@ -299,7 +301,7 @@ static int pio_probe(uint16_t io, uint16_t ctrl, uint8_t slave, pio_drive_t *out
     out->ctrl = ctrl;
     out->slave = slave;
 
-    pio_select(io, ctrl, slave);
+    ide_select(io, ctrl, slave);
 
     st = inb(REG_STATUS(io));
     if (st == 0x00 || st == 0xFF)
@@ -307,7 +309,7 @@ static int pio_probe(uint16_t io, uint16_t ctrl, uint8_t slave, pio_drive_t *out
 
     if (st & ST_BSY)
     {
-        if (pio_wait_not_busy(io) != 0)
+        if (ide_wait_not_busy(io) != 0)
             return ATA_ERR_TIMEOUT;
     }
 
@@ -320,7 +322,7 @@ static int pio_probe(uint16_t io, uint16_t ctrl, uint8_t slave, pio_drive_t *out
     if (inb(REG_STATUS(io)) == 0)
         return ATA_ERR_NODEV;
 
-    if (pio_wait_not_busy(io) != 0)
+    if (ide_wait_not_busy(io) != 0)
         return ATA_ERR_TIMEOUT;
 
     mid = inb(REG_LBA_MID(io));
@@ -337,10 +339,10 @@ static int pio_probe(uint16_t io, uint16_t ctrl, uint8_t slave, pio_drive_t *out
     if (st & ST_ERR)
         return ATA_ERR_NODEV;
 
-    if (pio_wait_drq(io) != 0)
+    if (ide_wait_drq(io) != 0)
         return ATA_ERR_NODEV;
 
-    pio_insw(REG_DATA(io), id, 256);
+    ide_insw(REG_DATA(io), id, 256);
 
     out->present = 1;
     out->atapi = 0;
@@ -354,18 +356,18 @@ static int pio_probe(uint16_t io, uint16_t ctrl, uint8_t slave, pio_drive_t *out
         if (ext != 0)
             out->sectors = ext;
     }
-    pio_save_model(out, id);
+    ide_save_model(out, id);
     return 0;
 }
 
-static int pio_init()
+static int ide_init()
 {
-    static const uint16_t ios[2] = {PIO_PRIMARY_IO, PIO_SECONDARY_IO};
-    static const uint16_t ctrls[2] = {PIO_PRIMARY_CTRL, PIO_SECONDARY_CTRL};
+    static const uint16_t ios[2] = {IDE_PRIMARY_IO, IDE_SECONDARY_IO};
+    static const uint16_t ctrls[2] = {IDE_PRIMARY_CTRL, IDE_SECONDARY_CTRL};
     int bus, s;
     int found = 0;
 
-    if (g_pio_ready)
+    if (g_ide_ready)
         return 0;
 
     kernel_memset(g_drives, 0, (uint32_t)sizeof(g_drives));
@@ -375,12 +377,12 @@ static int pio_init()
     {
         for (s = 0; s < 2; s++)
         {
-            pio_drive_t *d = &g_drives[bus * 2 + s];
-            int rc = pio_probe(ios[bus], ctrls[bus], (uint8_t)s, d);
+            ide_drive_t *d = &g_drives[bus * 2 + s];
+            int rc = ide_probe(ios[bus], ctrls[bus], (uint8_t)s, d);
 
             if (rc == 0 && d->present && !d->atapi && d->sectors != 0)
             {
-                log_success("ATA-PIO", "drive=%d %s %s sectors=%llu model='%s'\n",
+                log_success("ATA-IDE", "drive=%d %s %s sectors=%llu model='%s'\n",
                             bus * 2 + s,
                             bus == 0 ? "primary" : "secondary",
                             s == 0 ? "master" : "slave",
@@ -391,33 +393,33 @@ static int pio_init()
             }
             else if (rc == 0 && d->present && d->atapi)
             {
-                log_failure("ATA-PIO", "drive=%d ATAPI skipped\n", bus * 2 + s);
+                log_failure("ATA-IDE", "drive=%d ATAPI skipped\n", bus * 2 + s);
             }
         }
     }
 
     if (!found)
     {
-        log_failure("ATA-PIO", "no ATA drives (QEMU: add -drive if=id,index=N)\n");
-        g_pio_ready = 1;
+        log_failure("ATA-IDE", "no ATA drives (QEMU: add -drive if=ide,index=N)\n");
+        g_ide_ready = 1;
         return -2;
     }
 
-    g_pio_ready = 1;
-    log_success("ATA-PIO", "ready boot=%d mode=PIO LBA28/48\n", g_boot_drive);
+    g_ide_ready = 1;
+    log_success("ATA-IDE", "ready boot=%d mode=PIO LBA28/48\n", g_boot_drive);
     return 0;
 }
 
-static int pio_check(uint8_t drive, uint64_t lba, uint32_t sectors, const void *buf, pio_drive_t **out)
+static int ide_check(uint8_t drive, uint64_t lba, uint32_t sectors, const void *buf, ide_drive_t **out)
 {
-    pio_drive_t *d;
+    ide_drive_t *d;
 
     if (sectors == 0 || buf == NULL)
         return ATA_ERR_INVAL;
     if (drive >= ATA_MAX_DRIVES)
         return ATA_ERR_INVAL;
     d = &g_drives[drive];
-    if (!g_pio_ready || !d->present || d->atapi)
+    if (!g_ide_ready || !d->present || d->atapi)
         return ATA_ERR_NODEV;
     if (lba >= d->sectors || (uint64_t)sectors > d->sectors - lba)
         return ATA_ERR_INVAL;
@@ -427,50 +429,50 @@ static int pio_check(uint8_t drive, uint64_t lba, uint32_t sectors, const void *
     return 0;
 }
 
-static int pio_read_sectors(uint8_t drive, uint64_t lba, uint32_t sectors, void *buf)
+static int ide_read_sectors(uint8_t drive, uint64_t lba, uint32_t sectors, void *buf)
 {
-    pio_drive_t *d;
+    ide_drive_t *d;
     uint8_t *p = (uint8_t *)buf;
     uint64_t flags;
     int rc;
 
-    rc = pio_check(drive, lba, sectors, buf, &d);
+    rc = ide_check(drive, lba, sectors, buf, &d);
     if (rc != 0)
         return rc;
 
-    flags = spin_lock_irqsave(&g_pio_lock);
+    flags = spin_lock_irqsave(&g_ide_lock);
     while (sectors > 0)
     {
         uint32_t n = sectors > CLAMP_MAX_SECTORS ? CLAMP_MAX_SECTORS : sectors;
 
-        rc = pio_read_chunk(d, lba, n, p);
+        rc = ide_read_chunk(d, lba, n, p);
         if (rc != 0)
             break;
         lba += n;
         p += (uint64_t)n * ATA_SECTOR_SIZE;
         sectors -= n;
     }
-    spin_unlock_irqrestore(&g_pio_lock, flags);
+    spin_unlock_irqrestore(&g_ide_lock, flags);
     return rc;
 }
 
-static int pio_write_sectors(uint8_t drive, uint64_t lba, uint32_t sectors, const void *buf)
+static int ide_write_sectors(uint8_t drive, uint64_t lba, uint32_t sectors, const void *buf)
 {
-    pio_drive_t *d;
+    ide_drive_t *d;
     const uint8_t *p = (const uint8_t *)buf;
     uint64_t flags;
     int rc;
 
-    rc = pio_check(drive, lba, sectors, buf, &d);
+    rc = ide_check(drive, lba, sectors, buf, &d);
     if (rc != 0)
         return rc;
 
-    flags = spin_lock_irqsave(&g_pio_lock);
+    flags = spin_lock_irqsave(&g_ide_lock);
     while (sectors > 0)
     {
         uint32_t n = sectors > CLAMP_MAX_SECTORS ? CLAMP_MAX_SECTORS : sectors;
 
-        rc = pio_write_chunk(d, lba, n, p);
+        rc = ide_write_chunk(d, lba, n, p);
         if (rc != 0)
             break;
         lba += n;
@@ -478,30 +480,30 @@ static int pio_write_sectors(uint8_t drive, uint64_t lba, uint32_t sectors, cons
         sectors -= n;
     }
     if (rc == 0)
-        rc = pio_flush_drive(d);
-    spin_unlock_irqrestore(&g_pio_lock, flags);
+        rc = ide_flush_drive(d);
+    spin_unlock_irqrestore(&g_ide_lock, flags);
     return rc;
 }
 
-static int pio_flush(uint8_t drive)
+static int ide_flush(uint8_t drive)
 {
-    pio_drive_t *d;
+    ide_drive_t *d;
     uint64_t flags;
     int rc;
 
     if (drive >= ATA_MAX_DRIVES)
         return ATA_ERR_INVAL;
     d = &g_drives[drive];
-    if (!g_pio_ready || !d->present || d->atapi)
+    if (!g_ide_ready || !d->present || d->atapi)
         return ATA_ERR_NODEV;
 
-    flags = spin_lock_irqsave(&g_pio_lock);
-    rc = pio_flush_drive(d);
-    spin_unlock_irqrestore(&g_pio_lock, flags);
+    flags = spin_lock_irqsave(&g_ide_lock);
+    rc = ide_flush_drive(d);
+    spin_unlock_irqrestore(&g_ide_lock, flags);
     return rc;
 }
 
-static uint64_t pio_drive_sectors(uint8_t drive)
+static uint64_t ide_drive_sectors(uint8_t drive)
 {
     if (drive >= ATA_MAX_DRIVES)
         return 0;
@@ -510,17 +512,17 @@ static uint64_t pio_drive_sectors(uint8_t drive)
     return g_drives[drive].sectors;
 }
 
-static uint8_t pio_boot_drive(void)
+static uint8_t ide_boot_drive(void)
 {
     return g_boot_drive;
 }
 
-const ata_ops_t ata_pio_ops = {
-    .name = "ata-pio",
-    .init = pio_init,
-    .read_sectors = pio_read_sectors,
-    .write_sectors = pio_write_sectors,
-    .flush = pio_flush,
-    .drive_sectors = pio_drive_sectors,
-    .boot_drive = pio_boot_drive,
+const ata_ops_t ata_ide_ops = {
+    .name = "ide",
+    .init = ide_init,
+    .read_sectors = ide_read_sectors,
+    .write_sectors = ide_write_sectors,
+    .flush = ide_flush,
+    .drive_sectors = ide_drive_sectors,
+    .boot_drive = ide_boot_drive,
 };

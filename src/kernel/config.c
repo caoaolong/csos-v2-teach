@@ -31,7 +31,7 @@ static void cfg_set_defaults(void)
 {
     kernel_memset(&g_boot_config, 0, (uint32_t)sizeof(g_boot_config));
     kernel_strncpy(g_boot_config.pmm, "bitmap", sizeof(g_boot_config.pmm));
-    kernel_strncpy(g_boot_config.disk, "ata-pio", sizeof(g_boot_config.disk));
+    kernel_strncpy(g_boot_config.disk, "ide", sizeof(g_boot_config.disk));
     kernel_strncpy(g_boot_config.init, "/sbin/init",
                    sizeof(g_boot_config.init));
     kernel_strncpy(g_boot_config.debug, "serial", sizeof(g_boot_config.debug));
@@ -234,7 +234,11 @@ void parse_apply_boot_config(boot_info_t *boot)
     }
 
     pmm_allocator_set(NULL);
-    ata_set(NULL);
+    /* 磁盘后端按 disk= 选择：ahci 走 AHCI 驱动，ide 及非法值回落 IDE */
+    if (kernel_strcmp(g_boot_config.disk, "ahci") == 0)
+        ata_set(&ata_ahci_ops);
+    else
+        ata_set(NULL);
 
     if (kernel_strcmp(g_boot_config.debug, "serial") == 0)
         serial_init();
@@ -270,6 +274,7 @@ void boot_config_summary()
     }
     if (kernel_strcmp(g_boot_config.pmm, "bitmap") != 0)
         log_success("CFG", "unknown pmm '%s', using bitmap\n", g_boot_config.pmm);
-    if (kernel_strcmp(g_boot_config.disk, "ata-pio") != 0)
-        log_success("CFG", "unknown disk '%s', using ata-pio\n", g_boot_config.disk);
+    if (kernel_strcmp(g_boot_config.disk, "ide") != 0 &&
+        kernel_strcmp(g_boot_config.disk, "ahci") != 0)
+        log_success("CFG", "unknown disk '%s', using ide\n", g_boot_config.disk);
 }

@@ -35,8 +35,14 @@ FONT_CJK_DST = /fonts/cjk.ttf
 LS_DST     = /bin/ls
 CAT_DST    = /bin/cat
 
-CFLAGS = -ffreestanding -mno-red-zone -g -O0 -mcmodel=large -fno-asynchronous-unwind-tables -I$(INC_DIR) -MMD -MP
-UFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O0 -I$(LIB_DIR) -I$(INC_DIR) -MMD -MP
+# 调试路径统一映射为虚拟前缀 /csos：各机器克隆目录不同，映射后调试路径一致，
+# .vscode/launch.json 的 sourceFileMap（/csos -> ${workspaceFolder}）才能跨机器通用。
+# 编译器为 Windows 原生版，路径记录为 D:\... 形式，故先用 cygpath 转成混合形式才匹配；
+# 非 Cygwin 环境无 cygpath 时回落 $(CURDIR)（Linux 下即为其原生绝对路径）
+ROOT_MIXED := $(shell cygpath -m "$(CURDIR)" 2>/dev/null || printf %s "$(CURDIR)")
+PREFIX_MAP = -fdebug-prefix-map=$(ROOT_MIXED)=/csos
+CFLAGS = -ffreestanding -mno-red-zone -g -O0 -mcmodel=large -fno-asynchronous-unwind-tables -I$(INC_DIR) -MMD -MP $(PREFIX_MAP)
+UFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O0 -I$(LIB_DIR) -I$(INC_DIR) -MMD -MP $(PREFIX_MAP)
 
 KERNEL_SRCS_C = $(wildcard $(KERNEL_DIR)/*.c) \
                 $(wildcard $(KERNEL_DIR)/*/*.c)
@@ -147,8 +153,11 @@ qemu: master
 		-smp 1 \
 		-bios OVMF.fd \
 		-drive format=raw,file=fat:rw:qemu/hda-contents \
-		-drive format=raw,file=qemu/DMBR.img,if=ide,index=2,media=disk \
-		-drive format=raw,file=qemu/DGPT.img,if=ide,index=3,media=disk \
+		-device ahci,id=ahci0 \
+		-drive format=raw,file=qemu/DMBR.img,if=none,id=hd0 \
+		-device ide-hd,drive=hd0,bus=ahci0.0 \
+		-drive format=raw,file=qemu/DGPT.img,if=none,id=hd1 \
+		-device ide-hd,drive=hd1,bus=ahci0.1 \
 		-net none \
 		$(VGA_ARGS) \
 		-device piix3-usb-uhci,id=uhci \
