@@ -121,6 +121,11 @@ void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     uint32_t color, const comp_rect_t *clip);
 void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                      const comp_rect_t *clip);
+/* UTF-8 文本按码点绘制（ASCII 1 格、CJK 2 格），返回像素宽 */
+uint32_t comp_text_clip(uint32_t x, uint32_t y, const char *s,
+                        unsigned long n, uint32_t fg,
+                        const comp_rect_t *clip);
+uint32_t comp_text_width(const char *s, unsigned long n);
 void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg);
 /* 块搬移（屏坐标）：拖动窗口时整体搬运客户区像素，重叠安全 */

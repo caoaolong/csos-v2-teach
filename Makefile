@@ -30,6 +30,8 @@ FM_DST     = /bin/fm
 SETTINGS_DST = /bin/settings
 FONT_SRC   = qemu/hda-contents/fonts/mono.ttf
 FONT_DST   = /fonts/mono.ttf
+FONT_CJK_SRC = qemu/hda-contents/fonts/cjk.ttf
+FONT_CJK_DST = /fonts/cjk.ttf
 LS_DST     = /bin/ls
 CAT_DST    = /bin/cat
 
@@ -72,7 +74,7 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) install-init install-compositor install-term install-fm install-settings install-font install-ls install-cat
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -105,7 +107,15 @@ install-font:
 ifneq ($(wildcard $(FONT_SRC)),)
 	$(CSFS) $(INIT_IMG) cp $(FONT_SRC) $(FONT_DST) --partition $(INIT_PART) --mkdirs --overwrite
 else
-	@echo "install-font: $(FONT_SRC) not staged, skip (bitmap fallback)"
+	@echo "install-font: $(FONT_SRC) not staged, skip (compositor will halt)"
+endif
+
+# 将 CJK 矢量字体写入根盘（Noto Sans SC，OFL 可分发；缺失则中文不可显示）
+install-cjk:
+ifneq ($(wildcard $(FONT_CJK_SRC)),)
+	$(CSFS) $(INIT_IMG) cp $(FONT_CJK_SRC) $(FONT_CJK_DST) --partition $(INIT_PART) --mkdirs --overwrite
+else
+	@echo "install-cjk: $(FONT_CJK_SRC) not staged, skip (CJK unavailable)"
 endif
 
 install-ls: $(LS_ELF)

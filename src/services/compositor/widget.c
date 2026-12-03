@@ -142,18 +142,40 @@ static void paint_label(const button_t *b, const comp_rect_t *clip)
     uint32_t pad = 6 * g_scale;
     uint32_t cw = COMP_FONT_W * g_scale;
     uint32_t ch = COMP_FONT_H * g_scale;
-    uint32_t maxch;
+    uint32_t maxw;
     uint32_t x;
     uint32_t y;
-    uint32_t i;
+    unsigned long bi = 0;
 
     if (b->label == NULL || cw == 0 || ch == 0)
         return;
-    maxch = b->r.w > 2 * pad ? (b->r.w - 2 * pad) / cw : 0;
+    maxw = b->r.w > 2 * pad ? b->r.w - 2 * pad : 0;
     x = b->r.x + pad;
     y = b->r.y + (b->r.h > ch ? (b->r.h - ch) / 2 : 0);
-    for (i = 0; i < maxch && b->label[i] != '\0'; i++)
-        comp_glyph_clip(x + i * cw, y, b->label[i], b->fg, clip);
+    while (maxw > 0 && b->label[bi] != '\0')
+    {
+        unsigned char b0 = (unsigned char)b->label[bi];
+        unsigned long nb = 1;
+        uint32_t wone;
+
+        if (b0 < 0x80)
+            nb = 1;
+        else if ((b0 & 0xE0) == 0xC0)
+            nb = 2;
+        else if ((b0 & 0xF0) == 0xE0)
+            nb = 3;
+        else if ((b0 & 0xF8) == 0xF0)
+            nb = 4;
+        else
+            nb = 1;
+        wone = comp_text_width(b->label + bi, nb);
+        if (wone == 0 || wone > maxw)
+            break;
+        comp_text_clip(x, y, b->label + bi, nb, b->fg, clip);
+        x += wone;
+        maxw -= wone;
+        bi += nb;
+    }
 }
 
 void btn_init(button_t *b, const comp_rect_t *r, uint8_t icon,

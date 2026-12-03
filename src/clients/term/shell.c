@@ -643,7 +643,7 @@ int shell_on_key(char ch)
         g_hist_idx = -1;
         return shell_redraw();
     }
-    if (ch == 0 || ch < 32)
+    if (ch == 0 || (unsigned char)ch < 32)
         return 0;
     if (g_line_len >= SHELL_MAX_LINE)
         return 0;

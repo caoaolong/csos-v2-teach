@@ -42,6 +42,11 @@ int main()
     }
     render_init(px, info.pitch / 4, info.width, info.height,
                 info.phys_w_mm);
+    /* 交接缝：清屏写的是后备缓冲，先搬一次上屏，别让内核 console
+       的末帧（INIT 日志行）挂屏到字体装填+握手之后 */
+    fbctl(FB_WAIT_VBLANK);
+    present_frame();
+    fbctl(FB_FLUSH);
 
     mfd = (int)open("/dev/mouse0", O_RDONLY | O_NONBLOCK);
     if (mfd < 0)

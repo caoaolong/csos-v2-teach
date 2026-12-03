@@ -107,10 +107,120 @@ uint32_t cell_y(uint32_t cy)
     return g_oy + cy * g_ch;
 }
 
+/* UTF-8 单字解码（term 显示用；失败回 '?'，耗 1 字节） */
+static unsigned long term_one(const char *s, unsigned long left,
+                              uint32_t *cp_out)
+{
+    unsigned char b0;
+    uint32_t cp;
+    unsigned long need;
+    unsigned long k;
+
+    if (s == NULL || left == 0 || cp_out == NULL)
+        return 1;
+    b0 = (unsigned char)s[0];
+    if (b0 < 0x80)
+    {
+        *cp_out = b0;
+        return 1;
+    }
+    if ((b0 & 0xE0) == 0xC0)
+    {
+        cp = b0 & 0x1F;
+        need = 2;
+    }
+    else if ((b0 & 0xF0) == 0xE0)
+    {
+        cp = b0 & 0x0F;
+        need = 3;
+    }
+    else if ((b0 & 0xF8) == 0xF0)
+    {
+        cp = b0 & 0x07;
+        need = 4;
+    }
+    else
+    {
+        *cp_out = '?';
+        return 1;
+    }
+    if (need > left)
+    {
+        *cp_out = '?';
+        return 1;
+    }
+    for (k = 1; k < need; k++)
+    {
+        if (((unsigned char)s[k] & 0xC0) != 0x80)
+        {
+            *cp_out = '?';
+            return 1;
+        }
+        cp = (cp << 6) | ((unsigned char)s[k] & 0x3F);
+    }
+    if ((need == 2 && cp < 0x80) || (need == 3 && cp < 0x800) ||
+        (need == 4 && cp < 0x10000) || cp > 0x10FFFF ||
+        (cp >= 0xD800 && cp <= 0xDFFF))
+    {
+        *cp_out = '?';
+        return 1;
+    }
+    *cp_out = cp;
+    return need;
+}
+
+static uint32_t term_cells(uint32_t cp)
+{
+    return cp < 0x80 ? 1 : 2;
+}
+
+/* 行内前 bcol 个字节的显示列数（CJK 按 2 列） */
+static uint32_t term_row_cells(uint32_t cy, uint32_t bcol)
+{
+    unsigned long i = 0;
+    uint32_t c = 0;
+
+    if (cy >= TERM_MAX_ROWS || bcol > g_cols)
+        bcol = g_cols;
+    while (i < bcol)
+    {
+        uint32_t cp;
+        unsigned long nb = term_one(&g_screen[cy][i], bcol - i, &cp);
+
+        c += term_cells(cp);
+        i += nb;
+    }
+    return c;
+}
+
+static uint32_t term_row_px(uint32_t cy, uint32_t bcol)
+{
+    return g_ox + term_row_cells(cy, bcol) * g_cw;
+}
+
+static int term_row_has_cjk(uint32_t cy)
+{
+    uint32_t x;
+
+    if (cy >= TERM_MAX_ROWS)
+        return 0;
+    for (x = 0; x < g_cols; x++)
+    {
+        if ((unsigned char)g_screen[cy][x] >= 0x80)
+            return 1;
+    }
+    return 0;
+}
+
+int draw_row(uint32_t cy);
+
 int draw_cell(uint32_t cx, uint32_t cy)
 {
     if (cx >= g_cols || cy + 1 >= g_rows)
         return 0;
+    /* CJK 行按整行重画：单字节重发会截断多字节序列 */
+    if (term_row_has_cjk(cy))
+        return draw_row(cy);
     if (send_fill(cell_x(cx), cell_y(cy), g_cw, g_ch, TERM_BG) != 0)
         return -1;
     return send_text(cell_x(cx), cell_y(cy), g_attr[cy][cx],
@@ -119,7 +229,8 @@ int draw_cell(uint32_t cx, uint32_t cy)
 
 int draw_row(uint32_t cy)
 {
-    uint32_t x = 0;
+    unsigned long x = 0;
+    uint32_t cells = 0;
 
     if (cy + 1 >= g_rows)
         return 0;
@@ -128,14 +239,41 @@ int draw_row(uint32_t cy)
     while (x < g_cols)
     {
         uint32_t c = g_attr[cy][x];
-        uint32_t n = 1;
+        unsigned long j = x;
+        uint32_t gcells = 0;
 
-        while (x + n < g_cols && g_attr[cy][x + n] == c)
-            n++;
-        if (send_text(cell_x(x), cell_y(cy), c,
-                      &g_screen[cy][x], n) != 0)
+        /* 按字符分组（不截断 UTF-8 序列），同属性合并发送 */
+        while (j < g_cols)
+        {
+            uint32_t cp;
+            unsigned long nb =
+                term_one(&g_screen[cy][j], g_cols - j, &cp);
+
+            if (g_attr[cy][j] != c)
+                break;
+            /* 序列跨越组边界时整体归入当前组，避免截断 */
+            gcells += term_cells(cp);
+            j += nb;
+            if (j < g_cols && g_attr[cy][j] != c)
+            {
+                /* 预读下一字符首字节：若为续字节则继续吞入 */
+                if ((unsigned char)g_screen[cy][j] >= 0x80 &&
+                    (unsigned char)g_screen[cy][j] < 0xC0)
+                    continue;
+                break;
+            }
+        }
+        if (j == x)
+        {
+            x++;
+            cells++;
+            continue;
+        }
+        if (send_text(g_ox + cells * g_cw, cell_y(cy), c,
+                      &g_screen[cy][x], j - x) != 0)
             return -1;
-        x += n;
+        cells += gcells;
+        x = j;
     }
     return 0;
 }
@@ -235,7 +373,8 @@ int cursor_show(void)
     if (h > g_ch)
         h = g_ch;
     y = cell_y(g_cy) + g_ch - h;
-    if (send_fill(cell_x(g_cx), y, g_cw, h, TERM_FG) != 0)
+    /* 光标 x 按显示列折算（CJK 行近似，文档注明） */
+    if (send_fill(term_row_px(g_cy, g_cx), y, g_cw, h, TERM_FG) != 0)
         return -1;
     g_cursor_on = 1;
     return 0;
@@ -470,7 +609,7 @@ int term_putc(char ch)
         }
         return 0;
     }
-    if (ch == 0 || ch < 32)
+    if (ch == 0 || (unsigned char)ch < 32)
         return 0;
     g_screen[g_cy][g_cx] = ch;
     g_attr[g_cy][g_cx] = g_ansi_fg;

@@ -6,10 +6,7 @@
 
 
 int g_tfont_ok;
-
-static uint8_t *g_file;
-static uint32_t g_fsize;
-static int g_parsed;
+int g_cjk_ok;
 
 typedef struct
 {
@@ -20,27 +17,57 @@ typedef struct
 
 #define TFONT_MAX_TABS 16
 
-static ttab_t g_tabs[TFONT_MAX_TABS];
-static int g_ntabs;
+/* 双字体面：0=ASCII 主面（Cascadia），1=CJK（Noto） */
+typedef struct
+{
+    uint8_t *file;
+    uint32_t fsize;
+    int parsed;
+    ttab_t tabs[TFONT_MAX_TABS];
+    int ntabs;
+    uint16_t upem;
+    uint16_t nglyphs;
+    int loca_long;
+    uint16_t nhmtx;
+    int16_t asc;
+    int16_t desc;
+    uint32_t cmap4_off;
+    uint32_t cmap4_len;
+    uint16_t ascii_gid[95];
+} tface_t;
 
-static uint16_t g_upem;
-static uint16_t g_nglyphs;
-static int g_loca_long;
-static uint16_t g_nhmtx;
-static int16_t g_asc;
-static int16_t g_desc;
-static uint16_t g_ascii_gid[95];
+static tface_t g_face[2];
+static int g_parsed;
+static int g_sel;
 
-static const uint8_t *tf_at(uint32_t off, uint32_t len)
+/* 兼容旧全局：全部转到当前选中面；ASCII 路径 g_sel=0 字节一致 */
+#define g_file (g_face[g_sel].file)
+#define g_fsize (g_face[g_sel].fsize)
+#define g_tabs (g_face[g_sel].tabs)
+#define g_ntabs (g_face[g_sel].ntabs)
+#define g_upem (g_face[g_sel].upem)
+#define g_nglyphs (g_face[g_sel].nglyphs)
+#define g_loca_long (g_face[g_sel].loca_long)
+#define g_nhmtx (g_face[g_sel].nhmtx)
+#define g_asc (g_face[g_sel].asc)
+#define g_desc (g_face[g_sel].desc)
+#define g_ascii_gid (g_face[g_sel].ascii_gid)
+
+static const uint8_t *tf_at_f(tface_t *f, uint32_t off, uint32_t len)
 {
     uint64_t end;
 
-    if (g_file == NULL)
+    if (f == NULL || f->file == NULL)
         return NULL;
     end = (uint64_t)off + (uint64_t)len;
-    if (end > (uint64_t)g_fsize)
+    if (end > (uint64_t)f->fsize)
         return NULL;
-    return g_file + off;
+    return f->file + off;
+}
+
+static const uint8_t *tf_at(uint32_t off, uint32_t len)
+{
+    return tf_at_f(&g_face[g_sel], off, len);
 }
 
 static uint16_t tf_u16(const uint8_t *p)
@@ -54,16 +81,23 @@ static uint32_t tf_u32(const uint8_t *p)
            ((uint32_t)p[2] << 8) | p[3];
 }
 
-static const ttab_t *tf_find(uint32_t tag)
+static const ttab_t *tf_find_f(tface_t *f, uint32_t tag)
 {
     int i;
 
-    for (i = 0; i < g_ntabs; i++)
+    if (f == NULL)
+        return NULL;
+    for (i = 0; i < f->ntabs; i++)
     {
-        if (g_tabs[i].tag == tag)
-            return &g_tabs[i];
+        if (f->tabs[i].tag == tag)
+            return &f->tabs[i];
     }
     return NULL;
+}
+
+static const ttab_t *tf_find(uint32_t tag)
+{
+    return tf_find_f(&g_face[g_sel], tag);
 }
 
 #define TAG4(a, b, c, d) \
@@ -194,7 +228,7 @@ static uint16_t tf_cmap4_lookup(const uint8_t *sub, uint32_t sublen,
     if (tf_u16(sub) != 4)
         return 0xFFFFu;
     seg_count = (uint16_t)(tf_u16(sub + 6) / 2);
-    if (seg_count == 0 || seg_count > 256)
+    if (seg_count == 0 || seg_count > 4096)
         return 0xFFFFu;
     if ((uint64_t)14 + (uint64_t)seg_count * 8 > (uint64_t)sublen)
         return 0xFFFFu;
@@ -301,6 +335,8 @@ static int tf_parse_cmap(void)
         sub = tf_at(t->off + best, sublen);
         if (sub == NULL)
             return -1;
+        g_face[g_sel].cmap4_off = t->off + best;
+        g_face[g_sel].cmap4_len = sublen;
         for (c = 0; c < 95; c++)
             g_ascii_gid[c] = tf_cmap4_lookup(sub, sublen,
                                              (uint16_t)(32 + c));
@@ -372,19 +408,27 @@ static int tf_glyph_npoints(uint16_t gid)
     }
 }
 
-static uint16_t tf_advance(uint16_t gid)
+static uint16_t tf_advance_f(tface_t *f, uint16_t gid)
 {
-    const ttab_t *t = tf_find(TAG4('h', 'm', 't', 'x'));
+    const ttab_t *t;
     const uint8_t *p;
     uint16_t row;
 
-    if (t == NULL || gid == 0xFFFFu)
+    if (f == NULL || gid == 0xFFFFu)
         return 0;
-    row = gid < g_nhmtx ? gid : (uint16_t)(g_nhmtx - 1);
-    p = tf_at(t->off + (uint32_t)row * 4, 4);
+    t = tf_find_f(f, TAG4('h', 'm', 't', 'x'));
+    if (t == NULL)
+        return 0;
+    row = gid < f->nhmtx ? gid : (uint16_t)(f->nhmtx - 1);
+    p = tf_at_f(f, t->off + (uint32_t)row * 4, 4);
     if (p == NULL)
         return 0;
     return tf_u16(p);
+}
+
+static uint16_t tf_advance(uint16_t gid)
+{
+    return tf_advance_f(&g_face[g_sel], gid);
 }
 
 
@@ -393,7 +437,7 @@ static uint16_t tf_advance(uint16_t gid)
 #define TF_MAX_PTS 1024
 #define TF_MAX_SEGS 2048
 #define TF_MAX_DEPTH 4
-#define TF_SS_W (8 * TF_MAX_SCALE * TF_SS)
+#define TF_SS_W (16 * TF_MAX_SCALE * TF_SS)
 #define TF_SS_H (16 * TF_MAX_SCALE * TF_SS)
 
 #define TF_CACHE_PITCH (32 * 64)
@@ -1079,6 +1123,7 @@ const uint8_t *tfont_glyph_alpha(char c, uint32_t scale)
     unsigned char u = (unsigned char)c;
     uint16_t gid;
 
+    g_sel = 0;
     if (!g_parsed || u < 32 || u > 126 || scale < 1 ||
         scale > TF_MAX_SCALE)
         return NULL;
@@ -1094,12 +1139,303 @@ const uint8_t *tfont_glyph_alpha(char c, uint32_t scale)
     return g_cache[scale - 1][u - 32];
 }
 
+/* ---- CJK：UTF-8 解码 + 按码点查字形 + LRU ---- */
+
+int tfont_utf8(const uint8_t *p, unsigned long len, uint32_t *cp_out,
+               unsigned long *nbytes)
+{
+    uint8_t b0;
+    uint32_t cp;
+    unsigned long need;
+    unsigned long i;
+
+    if (p == NULL || len == 0 || cp_out == NULL || nbytes == NULL)
+        return -1;
+    b0 = p[0];
+    if (b0 < 0x80)
+    {
+        *cp_out = b0;
+        *nbytes = 1;
+        return 0;
+    }
+    if ((b0 & 0xE0) == 0xC0)
+    {
+        cp = b0 & 0x1F;
+        need = 2;
+    }
+    else if ((b0 & 0xF0) == 0xE0)
+    {
+        cp = b0 & 0x0F;
+        need = 3;
+    }
+    else if ((b0 & 0xF8) == 0xF0)
+    {
+        cp = b0 & 0x07;
+        need = 4;
+    }
+    else
+        return -1;
+    if (need > len)
+        return -1;
+    for (i = 1; i < need; i++)
+    {
+        if ((p[i] & 0xC0) != 0x80)
+            return -1;
+        cp = (cp << 6) | (p[i] & 0x3F);
+    }
+    /* 过短编码 / 越界 / 代理区拒绝 */
+    if ((need == 2 && cp < 0x80) || (need == 3 && cp < 0x800) ||
+        (need == 4 && cp < 0x10000) || cp > 0x10FFFF ||
+        (cp >= 0xD800 && cp <= 0xDFFF))
+        return -1;
+    *cp_out = cp;
+    *nbytes = need;
+    return 0;
+}
+
+#define TF_CJK_SLOTS 128
+#define TF_CJK_PITCH (64 * 64)
+
+static uint8_t g_cjk_cache[TF_CJK_SLOTS][TF_CJK_PITCH];
+static uint32_t g_cjk_cp[TF_CJK_SLOTS];
+static uint32_t g_cjk_scale[TF_CJK_SLOTS];
+static int g_cjk_cells[TF_CJK_SLOTS];
+static int g_cjk_valid[TF_CJK_SLOTS];
+static unsigned long g_cjk_tick[TF_CJK_SLOTS];
+static unsigned long g_cjk_clock;
+
+static uint16_t tf_cjk_lookup(uint32_t cp)
+{
+    tface_t *f1 = &g_face[1];
+    const uint8_t *sub;
+
+    if (!f1->parsed || f1->cmap4_len == 0 || cp > 0xFFFFu)
+        return 0xFFFFu;
+    sub = tf_at_f(f1, f1->cmap4_off, f1->cmap4_len);
+    if (sub == NULL)
+        return 0xFFFFu;
+    return tf_cmap4_lookup(sub, f1->cmap4_len, (uint16_t)cp);
+}
+
+static int tf_rasterize_cjk(uint16_t gid, uint32_t scale, uint8_t *out,
+                            int *cells_out)
+{
+    tface_t *f0 = &g_face[0];
+    tface_t *f1 = &g_face[1];
+    uint16_t adv0;
+    uint16_t adv1;
+    int64_t s16_0;
+    int64_t em_px;
+    int64_t s16_1;
+    int64_t adv_px;
+    int64_t cell_px;
+    int64_t cells;
+    int wpx;
+    int hpx;
+    int32_t top_px;
+    int32_t base_px;
+    uint32_t i;
+    int cont_offs[64];
+    int ncont = 0;
+    int saved = g_sel;
+
+    if (gid == 0xFFFFu || gid >= f1->nglyphs || scale < 1 ||
+        scale > TF_MAX_SCALE || out == NULL)
+    {
+        log_failure("FONT", "cjk bad args gid=%u scale=%u\n", gid, scale);
+        return -1;
+    }
+    /* 主面 'A' advance 求像素 em，保证中英同高 */
+    adv0 = f0->ascii_gid['A' - 32];
+    if (adv0 == 0xFFFFu)
+    {
+        log_failure("FONT", "cjk no A gid\n");
+        return -1;
+    }
+    {
+        const ttab_t *t = tf_find_f(f0, TAG4('h', 'm', 't', 'x'));
+        const uint8_t *p;
+        uint16_t row;
+
+        if (t == NULL)
+            return -1;
+        row = adv0 < f0->nhmtx ? adv0 : (uint16_t)(f0->nhmtx - 1);
+        p = tf_at_f(f0, t->off + (uint32_t)row * 4, 4);
+        if (p == NULL)
+            return -1;
+        adv0 = tf_u16(p);
+    }
+    adv1 = tf_advance_f(f1, gid);
+    if (adv0 == 0 || adv1 == 0)
+    {
+        log_failure("FONT", "cjk bad adv %u %u\n", adv0, adv1);
+        return -1;
+    }
+    s16_0 = ((int64_t)(8 * scale) << 16) / (int64_t)adv0;
+    em_px = ((int64_t)(f0->asc - f0->desc) * s16_0) >> 16;
+    if (em_px <= 0)
+    {
+        log_failure("FONT", "cjk bad em %d\n", (int)em_px);
+        return -1;
+    }
+    s16_1 = (em_px << 16) / (int64_t)(f1->asc - f1->desc);
+    if (s16_1 <= 0)
+    {
+        log_failure("FONT", "cjk bad s16\n");
+        return -1;
+    }
+    adv_px = ((int64_t)adv1 * s16_1) >> 16;
+    cell_px = (int64_t)8 * (int64_t)scale;
+    cells = (adv_px + cell_px / 2) / cell_px;
+    if (cells < 1)
+        cells = 1;
+    if (cells > 2)
+        cells = 2;
+    if (cells_out != NULL)
+        *cells_out = (int)cells;
+    wpx = (int)(16 * scale);
+    hpx = (int)(16 * scale);
+    top_px = (int32_t)(((int64_t)hpx - em_px) / 2);
+    base_px = top_px + (int32_t)(((int64_t)f1->asc * s16_1) >> 16);
+    g_sel = 1;
+    g_s16 = s16_1;
+    g_base4 = base_px * TF_SS;
+    g_ox4 = 0;
+    g_pn = 0;
+    g_sn = 0;
+    if (tf_extract(gid, 0, (int64_t)1 << 16, 0, 0, (int64_t)1 << 16,
+                   0, 0, cont_offs, &ncont) < 0)
+    {
+        log_failure("FONT", "cjk extract failed gid=%u\n", gid);
+        g_sel = saved;
+        return -1;
+    }
+    g_sel = saved;
+    if (ncont == 0)
+    {
+        for (i = 0; i < (uint32_t)(wpx * hpx); i++)
+            out[i] = 0;
+        return 0;
+    }
+    if (tf_flatten_all(cont_offs, ncont, g_pn) != 0)
+    {
+        log_failure("FONT", "cjk flatten failed n=%d pn=%d\n", ncont, g_pn);
+        return -1;
+    }
+    for (i = 0; i < (uint32_t)(TF_SS_W * TF_SS_H); i++)
+        g_ssbuf[i] = 0;
+    tf_scanline(wpx * TF_SS, hpx * TF_SS);
+    {
+        int oy;
+        int ox;
+
+        for (oy = 0; oy < hpx; oy++)
+        {
+            for (ox = 0; ox < wpx; ox++)
+            {
+                int sum = 0;
+                int sy;
+                int sx;
+
+                for (sy = 0; sy < TF_SS; sy++)
+                {
+                    for (sx = 0; sx < TF_SS; sx++)
+                    {
+                        sum += g_ssbuf[(unsigned long)(oy * TF_SS + sy) *
+                                           (unsigned long)TF_SS_W +
+                                       (unsigned long)(ox * TF_SS + sx)];
+                    }
+                }
+                out[(unsigned long)oy * (unsigned long)wpx +
+                    (unsigned long)ox] =
+                    (uint8_t)((sum * 255 + 8) / 16);
+            }
+        }
+    }
+    return 0;
+}
+
+const uint8_t *tfont_glyph_cp(uint32_t cp, uint32_t scale, int *cells_out)
+{
+    uint16_t gid;
+    int i;
+    int free_i = -1;
+    unsigned long oldest = 0xFFFFFFFFu;
+    int old_i = -1;
+
+    if (scale < 1 || scale > TF_MAX_SCALE)
+        return NULL;
+    if (cells_out != NULL)
+        *cells_out = 1;
+    if (cp < 32)
+        cp = '?';
+    if (cp <= 0x7Eu)
+    {
+        const uint8_t *a;
+
+        if (cp > 126)
+            cp = '?';
+        if (cells_out != NULL)
+            *cells_out = 1;
+        /* 主面：g_sel 必须为 0 */
+        g_sel = 0;
+        a = tfont_glyph_alpha((char)cp, scale);
+        return a;
+    }
+    if (!g_cjk_ok)
+        return NULL;
+    for (i = 0; i < TF_CJK_SLOTS; i++)
+    {
+        if (g_cjk_valid[i] && g_cjk_cp[i] == cp &&
+            g_cjk_scale[i] == scale)
+        {
+            g_cjk_tick[i] = ++g_cjk_clock;
+            if (cells_out != NULL)
+                *cells_out = g_cjk_cells[i];
+            return g_cjk_cache[i];
+        }
+        if (!g_cjk_valid[i] && free_i < 0)
+            free_i = i;
+        if (g_cjk_valid[i] && g_cjk_tick[i] < oldest)
+        {
+            oldest = g_cjk_tick[i];
+            old_i = i;
+        }
+    }
+    gid = tf_cjk_lookup(cp);
+    if (gid == 0xFFFFu)
+        return NULL;
+    i = free_i >= 0 ? free_i : old_i;
+    if (i < 0)
+        return NULL;
+    {
+        int cells = 2;
+
+        if (tf_rasterize_cjk(gid, scale, g_cjk_cache[i], &cells) != 0)
+            return NULL;
+        g_cjk_cp[i] = cp;
+        g_cjk_scale[i] = scale;
+        g_cjk_cells[i] = cells;
+        g_cjk_valid[i] = 1;
+        g_cjk_tick[i] = ++g_cjk_clock;
+        if (cells_out != NULL)
+            *cells_out = cells;
+        return g_cjk_cache[i];
+    }
+}
+
+int tfont_cjk_ok(void)
+{
+    return g_cjk_ok;
+}
+
 static int tf_load_file(long fd, long size)
 {
     uint8_t *buf;
     long off = 0;
+    uint64_t lim = g_sel == 1 ? TFONT_CJK_MAX_BYTES : TFONT_MAX_BYTES;
 
-    if (size <= 0 || (uint64_t)size > TFONT_MAX_BYTES)
+    if (size <= 0 || (uint64_t)size > lim)
         return -1;
     buf = (uint8_t *)malloc((unsigned long)size);
     if (buf == NULL)
@@ -1129,7 +1465,11 @@ static void tf_unload(void)
     }
     g_fsize = 0;
     g_ntabs = 0;
-    g_parsed = 0;
+    g_face[g_sel].parsed = 0;
+    g_face[g_sel].cmap4_off = 0;
+    g_face[g_sel].cmap4_len = 0;
+    if (g_sel == 0)
+        g_parsed = 0;
 }
 
 void tfont_die(void)
@@ -1149,6 +1489,8 @@ void tfont_init(void)
 
     g_tfont_ok = 0;
     g_parsed = 0;
+    g_cjk_ok = 0;
+    g_sel = 0;
     fd = open(TFONT_PATH, O_RDONLY);
     if (fd < 0)
     {
@@ -1214,7 +1556,85 @@ void tfont_init(void)
         tfont_die();
     }
     g_tfont_ok = 1;
+    g_face[0].parsed = 1;
     log_success("FONT", "vector rendering on\n");
+    /* ---- CJK 面：缺失不断 ASCII，只记不可用（中文出现即按政策 halt） ---- */
+    g_cjk_ok = 0;
+    g_sel = 1;
+    fd = open(TFONT_CJK_PATH, O_RDONLY);
+    if (fd < 0)
+    {
+        log_failure("FONT", "%s missing, CJK unavailable\n",
+                    TFONT_CJK_PATH);
+        g_sel = 0;
+        return;
+    }
+    size = lseek(fd, 0, SEEK_END);
+    if (size <= 0 || size > (long)TFONT_CJK_MAX_BYTES)
+    {
+        log_failure("FONT", "%s bad size %ld, CJK unavailable\n",
+                    TFONT_CJK_PATH, size);
+        close((int)fd);
+        g_sel = 0;
+        return;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0)
+    {
+        log_failure("FONT", "%s rewind failed, CJK unavailable\n",
+                    TFONT_CJK_PATH);
+        close((int)fd);
+        g_sel = 0;
+        return;
+    }
+    if (tf_load_file(fd, size) != 0)
+    {
+        log_failure("FONT", "read %s failed, CJK unavailable\n",
+                    TFONT_CJK_PATH);
+        close((int)fd);
+        g_sel = 0;
+        return;
+    }
+    close((int)fd);
+    log_success("FONT", "%s %ld bytes staged\n", TFONT_CJK_PATH, size);
+    if (tf_parse_dir() != 0 || tf_parse_head_maxp_hhea() != 0 ||
+        tf_parse_cmap() != 0)
+    {
+        log_failure("FONT", "CJK parse failed, CJK unavailable\n");
+        tf_unload();
+        g_sel = 0;
+        return;
+    }
+    g_face[1].parsed = 1;
+    {
+        uint16_t gid_z = tf_cjk_lookup(0x4E2Du);
+        uint16_t adv_z;
+        int cells_z = 0;
+
+        if (gid_z == 0xFFFFu)
+        {
+            log_failure("FONT", "no CJK glyph, CJK unavailable\n");
+            tf_unload();
+            g_sel = 0;
+            return;
+        }
+        adv_z = tf_advance_f(&g_face[1], gid_z);
+        log_success("FONT",
+                    "cjk upem=%u glyphs=%u adv=%u zhong: gid=%u\n",
+                    g_face[1].upem, g_face[1].nglyphs, adv_z, gid_z);
+        g_sel = 0;
+        g_cjk_ok = 1; /* 先开门，自检失败再关闭 */
+        if (tfont_glyph_cp(0x4E2Du, 1, &cells_z) == NULL || cells_z != 2)
+        {
+            log_failure("FONT",
+                        "CJK raster self-test failed, CJK unavailable\n");
+            g_cjk_ok = 0;
+            g_sel = 1;
+            tf_unload();
+            g_sel = 0;
+            return;
+        }
+        log_success("FONT", "CJK rendering on (cells=%d)\n", cells_z);
+    }
 }
 
 int tfont_parsed(void)

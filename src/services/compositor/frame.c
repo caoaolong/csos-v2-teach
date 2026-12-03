@@ -157,16 +157,44 @@ static void paint_caption_body(struct win *w)
     frame_caption_rect(w, CAP_MIN, &mb);
     text_right = mb.w != 0 ? mb.x - 4 * g_scale
                            : w->frame.x + w->frame.w - 4 * g_scale;
-    for (i = 0; i < 31 && w->title[i] != '\0'; i++)
     {
-        uint32_t tx = w->frame.x + 2 + 8 * g_scale +
-                      i * COMP_FONT_W * g_scale;
+        unsigned long bi = 0;
+        uint32_t dx = 0;
+        uint32_t base = w->frame.x + 2 + 8 * g_scale;
 
-        if (tx + COMP_FONT_W * g_scale > text_right)
-            break;
-        comp_glyph_clip(tx, w->frame.y + 1 + 6 * g_scale, w->title[i],
-                        w->focused ? COMP_FG_RGB : 0x00D0D0D0u,
-                        &clip);
+        while (bi < 31 && w->title[bi] != '\0')
+        {
+            unsigned long left = 31 - bi;
+            unsigned long nb = 1;
+            uint32_t cw_one;
+
+            /* 单字宽：按首字节判 UTF-8 长度，不截断多字节序列 */
+            {
+                unsigned char b0 = (unsigned char)w->title[bi];
+
+                if (b0 < 0x80)
+                    nb = 1;
+                else if ((b0 & 0xE0) == 0xC0)
+                    nb = 2;
+                else if ((b0 & 0xF0) == 0xE0)
+                    nb = 3;
+                else if ((b0 & 0xF8) == 0xF0)
+                    nb = 4;
+                else
+                    nb = 1;
+                if (nb > left)
+                    nb = left;
+            }
+            cw_one = comp_text_width(w->title + bi, nb);
+            if (base + dx + cw_one > text_right)
+                break;
+            comp_text_clip(base + dx, w->frame.y + 1 + 6 * g_scale,
+                           w->title + bi, nb,
+                           w->focused ? COMP_FG_RGB : 0x00D0D0D0u,
+                           &clip);
+            dx += cw_one;
+            bi += nb;
+        }
     }
 
     for (i = 0; i < 3; i++)

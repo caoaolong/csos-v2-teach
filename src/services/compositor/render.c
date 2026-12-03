@@ -292,13 +292,156 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                     uint32_t na = 255 - av;
 
                     g_px[(unsigned long)py * g_stride + px] =
-                    (((fr * av + br * na + 127) / 255) << 16) |
-                    (((fg_ * av + bg_ * na + 127) / 255) << 8) |
-                    ((fb * av + bb * na + 127) / 255);
+                        (((fr * av + br * na + 127) / 255) << 16) |
+                        (((fg_ * av + bg_ * na + 127) / 255) << 8) |
+                        ((fb * av + bb * na + 127) / 255);
             }
         }
     }
 }
+}
+
+/* 按码点绘制：cells=1 ASCII，cells=2 CJK；无效字节由调用方转 '?'，
+   有效码点无字形则 halt（政策） */
+static void comp_glyph_cp_clip(uint32_t x, uint32_t y, uint32_t cp,
+                               uint32_t fg, const comp_rect_t *clip)
+{
+    const uint8_t *a;
+    uint32_t r;
+    uint32_t c;
+    int cells = 1;
+
+    g_dirty = 1;
+    a = tfont_glyph_cp(cp, g_scale, &cells);
+    if (a == NULL)
+    {
+        log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
+        tfont_die();
+    }
+    if (cells < 1)
+        cells = 1;
+    if (cells > 2)
+        cells = 2;
+    {
+        uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_scale;
+        uint32_t chh = COMP_FONT_H * g_scale;
+
+        for (r = 0; r < chh; r++)
+        {
+            uint32_t py = y + r;
+
+            if (py < clip->y || py >= clip->y + clip->h || py >= g_height)
+                continue;
+            for (c = 0; c < cw; c++)
+            {
+                uint32_t px = x + c;
+                uint32_t av;
+                uint32_t dst;
+
+                if (px < clip->x || px >= clip->x + clip->w ||
+                    px >= g_width)
+                    continue;
+                av = a[(unsigned long)r * cw + c];
+                if (av == 0)
+                    continue;
+                dst = g_px[(unsigned long)py * g_stride + px];
+                if (av == 255)
+                    g_px[(unsigned long)py * g_stride + px] = fg;
+                else
+                {
+                    uint32_t fr = (fg >> 16) & 0xFFu;
+                    uint32_t fg_ = (fg >> 8) & 0xFFu;
+                    uint32_t fb = fg & 0xFFu;
+                    uint32_t br = (dst >> 16) & 0xFFu;
+                    uint32_t bg_ = (dst >> 8) & 0xFFu;
+                    uint32_t bb = dst & 0xFFu;
+                    uint32_t na = 255 - av;
+
+                    g_px[(unsigned long)py * g_stride + px] =
+                        (((fr * av + br * na + 127) / 255) << 16) |
+                        (((fg_ * av + bg_ * na + 127) / 255) << 8) |
+                        ((fb * av + bb * na + 127) / 255);
+                }
+            }
+        }
+    }
+}
+
+/* UTF-8 文本按码点绘制，返回像素宽 */
+static uint32_t comp_text_run_clip(uint32_t x, uint32_t y,
+                                   const uint8_t *s, unsigned long n,
+                                   uint32_t fg, const comp_rect_t *clip)
+{
+    unsigned long i = 0;
+    uint32_t dx = 0;
+
+    while (i < n)
+    {
+        uint32_t cp;
+        unsigned long nb;
+        int cells = 1;
+
+        if (tfont_utf8(s + i, n - i, &cp, &nb) != 0)
+        {
+            cp = '?';
+            nb = 1;
+        }
+        if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+        {
+            log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
+            tfont_die();
+        }
+        if (cells < 1)
+            cells = 1;
+        if (cells > 2)
+            cells = 2;
+        comp_glyph_cp_clip(x + dx, y, cp, fg, clip);
+        dx += (uint32_t)cells * COMP_FONT_W * g_scale;
+        i += nb;
+    }
+    return dx;
+}
+
+uint32_t comp_text_clip(uint32_t x, uint32_t y, const char *s,
+                        unsigned long n, uint32_t fg,
+                        const comp_rect_t *clip)
+{
+    if (s == NULL || n == 0 || clip == NULL)
+        return 0;
+    return comp_text_run_clip(x, y, (const uint8_t *)s, n, fg, clip);
+}
+
+uint32_t comp_text_width(const char *s, unsigned long n)
+{
+    unsigned long i = 0;
+    uint32_t dx = 0;
+
+    if (s == NULL)
+        return 0;
+    while (i < n && s[i] != '\0')
+    {
+        uint32_t cp;
+        unsigned long nb;
+        int cells = 1;
+
+        if (tfont_utf8((const uint8_t *)s + i, n - i, &cp, &nb) != 0)
+        {
+            cp = '?';
+            nb = 1;
+        }
+        if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+        {
+            log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
+            tfont_die();
+        }
+        if (cells < 1)
+            cells = 1;
+        if (cells > 2)
+            cells = 2;
+        dx += (uint32_t)cells * COMP_FONT_W * g_scale;
+        i += nb;
+    }
+    return dx;
 }
 
 void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
@@ -1010,25 +1153,29 @@ static void buf_fill_rect(uint32_t *buf, uint32_t stride, uint32_t bw,
     }
 }
 
-static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
-                      uint32_t bh, uint32_t x, uint32_t y, char ch,
-                      uint32_t fg)
+static void buf_glyph_cp(uint32_t *buf, uint32_t stride, uint32_t bw,
+                         uint32_t bh, uint32_t x, uint32_t y, uint32_t cp,
+                         uint32_t fg)
 {
     const uint8_t *a;
     uint32_t r;
     uint32_t c;
+    int cells = 1;
 
     if (buf == NULL)
         return;
-    a = tfont_glyph_alpha(ch, g_scale);
+    a = tfont_glyph_cp(cp, g_scale, &cells);
     if (a == NULL)
     {
-        log_failure("FONT", "glyph 0x%x unavailable, halting\n",
-                    (unsigned)(unsigned char)ch);
+        log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
         tfont_die();
     }
+    if (cells < 1)
+        cells = 1;
+    if (cells > 2)
+        cells = 2;
     {
-        uint32_t cw = COMP_FONT_W * g_scale;
+        uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_scale;
         uint32_t chh = COMP_FONT_H * g_scale;
 
         for (r = 0; r < chh; r++)
@@ -1069,6 +1216,13 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
             }
         }
     }
+}
+
+static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
+                      uint32_t bh, uint32_t x, uint32_t y, char ch,
+                      uint32_t fg)
+{
+    buf_glyph_cp(buf, stride, bw, bh, x, y, (uint8_t)ch, fg);
 }
 
 void win_dirty_rect(struct win *w, uint32_t x, uint32_t y,
@@ -1144,7 +1298,6 @@ void exec_text(const uint8_t *p, unsigned long len)
     uint32_t cw;
     uint32_t chh;
     unsigned long n;
-    unsigned long i;
     struct win *w = g_curw;
     uint32_t x0;
     uint32_t y0;
@@ -1166,18 +1319,43 @@ void exec_text(const uint8_t *p, unsigned long len)
         return;
     cw = COMP_FONT_W * g_scale;
     chh = COMP_FONT_H * g_scale;
-    for (i = 0; i < n; i++)
     {
-        buf_glyph(w->buf, w->bw, w->bw, w->bh,
-                  x + (uint32_t)(i * COMP_FONT_W * g_scale), y,
-                  (char)p[14 + i], color);
+        unsigned long i = 0;
+        uint32_t dx = 0;
+
+        while (i < n)
+        {
+            uint32_t cp;
+            unsigned long nb;
+            int cells = 1;
+
+            if (tfont_utf8(p + 14 + i, n - i, &cp, &nb) != 0)
+            {
+                cp = '?';
+                nb = 1;
+            }
+            if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+            {
+                log_failure("FONT", "glyph U+%x unavailable, halting\n",
+                            cp);
+                tfont_die();
+            }
+            if (cells < 1)
+                cells = 1;
+            if (cells > 2)
+                cells = 2;
+            buf_glyph_cp(w->buf, w->bw, w->bw, w->bh, x + dx, y, cp,
+                         color);
+            dx += (uint32_t)cells * cw;
+            i += nb;
+        }
+        x0 = x < w->bw ? x : w->bw;
+        y0 = y < w->bh ? y : w->bh;
+        x1 = x + dx > w->bw ? w->bw : x + dx;
+        y1 = y + chh > w->bh ? w->bh : y + chh;
+        if (x1 > x0 && y1 > y0)
+            win_dirty_rect(w, x0, y0, x1 - x0, y1 - y0);
     }
-    x0 = x < w->bw ? x : w->bw;
-    y0 = y < w->bh ? y : w->bh;
-    x1 = x + (uint32_t)n * cw > w->bw ? w->bw : x + (uint32_t)n * cw;
-    y1 = y + chh > w->bh ? w->bh : y + chh;
-    if (x1 > x0 && y1 > y0)
-        win_dirty_rect(w, x0, y0, x1 - x0, y1 - y0);
 }
 
 static void composite_win(struct win *w)

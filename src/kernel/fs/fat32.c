@@ -546,7 +546,29 @@ static void fat32_lfn_name(const uint16_t *units, uint32_t max_seq, char *out, u
             break;
         if (u == 0xffff)
             continue;
-        out[j++] = (u < 0x80) ? (char)u : '?';
+        if (u < 0x80)
+        {
+            out[j++] = (char)u;
+        }
+        else if (u < 0x800)
+        {
+            if (j + 2 >= outsz)
+                break;
+            out[j++] = (char)(0xC0 | (u >> 6));
+            out[j++] = (char)(0x80 | (u & 0x3F));
+        }
+        else if (u >= 0xD800 && u <= 0xDFFF)
+        {
+            out[j++] = '?';
+        }
+        else
+        {
+            if (j + 3 >= outsz)
+                break;
+            out[j++] = (char)(0xE0 | (u >> 12));
+            out[j++] = (char)(0x80 | ((u >> 6) & 0x3F));
+            out[j++] = (char)(0x80 | (u & 0x3F));
+        }
     }
     out[j] = '\0';
 }

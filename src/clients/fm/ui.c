@@ -21,6 +21,84 @@ uint32_t g_seg_x1[FM_MAX_SEGS];
 unsigned long g_seg_len[FM_MAX_SEGS];
 int g_side_rows = 0;
 
+/* UTF-8 单字解码（fm 显示用；失败回 '?'，耗 1 字节） */
+static unsigned long fm_one(const char *s, unsigned long left,
+                            uint32_t *cp_out)
+{
+    unsigned char b0;
+    uint32_t cp;
+    unsigned long need;
+    unsigned long k;
+
+    if (s == NULL || left == 0 || cp_out == NULL)
+        return 1;
+    b0 = (unsigned char)s[0];
+    if (b0 < 0x80)
+    {
+        *cp_out = b0;
+        return 1;
+    }
+    if ((b0 & 0xE0) == 0xC0)
+    {
+        cp = b0 & 0x1F;
+        need = 2;
+    }
+    else if ((b0 & 0xF0) == 0xE0)
+    {
+        cp = b0 & 0x0F;
+        need = 3;
+    }
+    else if ((b0 & 0xF8) == 0xF0)
+    {
+        cp = b0 & 0x07;
+        need = 4;
+    }
+    else
+    {
+        *cp_out = '?';
+        return 1;
+    }
+    if (need > left)
+    {
+        *cp_out = '?';
+        return 1;
+    }
+    for (k = 1; k < need; k++)
+    {
+        if (((unsigned char)s[k] & 0xC0) != 0x80)
+        {
+            *cp_out = '?';
+            return 1;
+        }
+        cp = (cp << 6) | ((unsigned char)s[k] & 0x3F);
+    }
+    *cp_out = cp;
+    return need;
+}
+
+static uint32_t fm_cells(uint32_t cp)
+{
+    return cp < 0x80 ? 1 : 2;
+}
+
+static uint32_t fm_disp_cells(const char *s, unsigned long n)
+{
+    unsigned long i = 0;
+    uint32_t c = 0;
+
+    if (s == NULL)
+        return 0;
+    while (i < n && s[i] != '\0')
+    {
+        uint32_t cp;
+        unsigned long nb = fm_one(s + i, n - i, &cp);
+
+        c += fm_cells(cp);
+        i += nb;
+    }
+    return c;
+}
+
 
 void cw_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
@@ -201,7 +279,7 @@ static int draw_toolbar(void)
             x += 3 * g_cw;
             g_seg_x0[g_nsegs] = x;
             cw_text(x, 0, end == plen ? 0x00FFFFFFu : FM_DIM, seg, n);
-            x += n * g_cw;
+            x += fm_disp_cells(seg, n) * g_cw;
             g_seg_x1[g_nsegs] = x;
             g_seg_len[g_nsegs] = end;
             g_nsegs++;
@@ -389,9 +467,22 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
                 mid[n++] = *mp++;
             {
                 uint32_t maxc = (x0 + w - mx) / g_cw;
+                unsigned long bi = 0;
+                uint32_t cc = 0;
 
-                if (n > maxc)
-                    n = maxc;
+                /* 按显示列截断，永不拆 UTF-8 序列 */
+                while (bi < n)
+                {
+                    uint32_t cp;
+                    unsigned long nb = fm_one(mid + bi, n - bi, &cp);
+                    uint32_t wone = fm_cells(cp);
+
+                    if (cc + wone > maxc)
+                        break;
+                    cc += wone;
+                    bi += nb;
+                }
+                n = bi;
             }
             cw_text(mx, y0 + (uint32_t)(k + 1) * g_ch, FM_DIM, mid, n);
         }
@@ -449,12 +540,25 @@ int draw_status_row(void)
         const char *s =
             g_is_root ? g_parts[g_sel].name : g_ents[g_sel].name;
         unsigned long sn = strlen(s);
-        uint32_t maxc = (g_ww - n * g_cw) / g_cw;
+        uint32_t maxc = (g_ww - fm_disp_cells(buf, n) * g_cw) / g_cw;
+        unsigned long bi = 0;
+        uint32_t cc = 0;
 
-        if (sn > 40)
-            sn = 40;
-        if ((unsigned long)maxc > sn + 4 && sn > 0)
-            cw_text(g_ww - (sn + 4) * g_cw, y, FM_DIM, s, sn);
+        /* 最多 40 列显示宽，且不拆 UTF-8 序列 */
+        while (bi < sn && cc < 40)
+        {
+            uint32_t cp;
+            unsigned long nb = fm_one(s + bi, sn - bi, &cp);
+            uint32_t wone = fm_cells(cp);
+
+            if (cc + wone > 40)
+                break;
+            cc += wone;
+            bi += nb;
+        }
+        sn = bi;
+        if ((unsigned long)maxc > cc + 4 && sn > 0)
+            cw_text(g_ww - (cc + 4) * g_cw, y, FM_DIM, s, sn);
     }
     cw_text(4, y, FM_DIM, buf, n);
     return 0;
