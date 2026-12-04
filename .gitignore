@@ -28,6 +28,8 @@ edk2/MdeModulePkg/Application/*
 !.vscode/launch.json
 !.vscode/gdbinit
 
+qemu\hda-contents
+
 node_modules/
 package.json
 package-lock.json
