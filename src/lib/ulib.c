@@ -109,6 +109,19 @@ long wait(int *status)
     return r;
 }
 
+/* 无阻塞收割：收割到僵尸返回其 pid；有子进程但无可收时返回 0；无子进程返回 -1(ECHILD) */
+long wait_nohang(int *status)
+{
+    long r = syscall3(SYS_WAIT, (long)status, 1, 0);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
+}
+
 long getpid(void)
 {
     return syscall1(SYS_GETPID, 0);

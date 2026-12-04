@@ -473,6 +473,8 @@ static void do_sys_fork(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
+
+    vmm_flush_tlb_all();
     child->pgdir = pgdir;
     child->heap_base = cur->heap_base;
     child->heap_brk = cur->heap_brk;
@@ -486,8 +488,10 @@ static void do_sys_wait(exception_frame_t *frame)
     uint64_t ustatus = frame->rdi;
     int pid;
     int code;
+    /* rsi 是标志位：bit0 = WNOHANG（有子进程但无僵尸可收时立即返回 0，不睡眠） */
+    int nohang = (frame->rsi & 1) != 0;
 
-    if (frame->rsi != 0)
+    if ((frame->rsi & ~1ULL) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -499,7 +503,7 @@ static void do_sys_wait(exception_frame_t *frame)
     }
     for (;;)
     {
-        int r = sched_wait_reap(&pid, &code);
+        int r = sched_wait_reap(&pid, &code, nohang);
 
         if (r < 0)
         {
@@ -511,6 +515,11 @@ static void do_sys_wait(exception_frame_t *frame)
             if (ustatus != 0)
                 *(int *)(uintptr_t)ustatus = code;
             frame->rax = (uint64_t)pid;
+            return;
+        }
+        if (nohang)
+        {
+            frame->rax = 0;
             return;
         }
         yield();

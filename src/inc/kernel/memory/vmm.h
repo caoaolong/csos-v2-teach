@@ -12,6 +12,7 @@
 #define PTE_DIRTY (1ULL << 6)
 #define PTE_HUGE (1ULL << 7)
 #define PTE_GLOBAL (1ULL << 8)
+#define PTE_COW (1ULL << 9) /* 软件位：写时复制共享页（配合 PMM 引用计数） */
 #define PTE_NX (1ULL << 63)
 
 #define PTE_ADDR_MASK 0x000FFFFFFFFFF000ULL
@@ -30,10 +31,17 @@ void vmm_switch_active(uint64_t *root);
 
 uint64_t *vmm_new_user_pml4(uint64_t start, uint64_t end);
 
-/* 把源用户区已映射页拷贝到目标。 */
+/* 把源用户区已映射页克隆到目标：物理页共享（写时复制），不实拷数据。 */
 /* 失败返回 -1。 */
 int vmm_clone_user_range(uint64_t *dst_pml4, uint64_t *src_pml4,
                          uint64_t start, uint64_t end);
+
+/* 处理一次缺页：若是 COW 页写访问则就地解决（独占恢复可写 / 共享复制一页）。
+ * 已处理返回 0；与 COW 无关返回 -1（调用方走原有异常路径）。 */
+int vmm_handle_cow_fault(uint64_t cr2, uint64_t err);
+
+/* 全量刷 TLB（fork 把父页降级为 COW 只读后，父进程恢复运行前调用） */
+void vmm_flush_tlb_all(void);
 
 /* 释放任务私有子树：USER 叶子归还物理页，页表页全部回收（共享表不动）。 */
 void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end);

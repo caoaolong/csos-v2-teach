@@ -618,7 +618,7 @@ static task_t *wait_take_zombie(task_t *cur, int *has_child_out)
     return z;
 }
 
-int sched_wait_reap(int *pid_out, int *code_out)
+int sched_wait_reap(int *pid_out, int *code_out, int nohang)
 {
     task_t *cur = sched_current();
     task_t *z;
@@ -635,6 +635,12 @@ int sched_wait_reap(int *pid_out, int *code_out)
         {
             spin_unlock_irqrestore(&g_sched_lock, flags);
             return -1;
+        }
+        if (nohang)
+        {
+            /* 无阻塞模式：有子进程但暂无僵尸可收，不睡眠直接返回 0 */
+            spin_unlock_irqrestore(&g_sched_lock, flags);
+            return 0;
         }
         cur->wait_child = 1;
         cur->wake_jiffies = jiffies + 1;

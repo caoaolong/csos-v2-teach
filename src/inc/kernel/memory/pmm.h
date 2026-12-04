@@ -87,4 +87,11 @@ void free_pages(uint64_t addr, uint64_t n);
 uint64_t pmm_total_pages();
 uint64_t pmm_free_pages();
 
+/* 页引用计数（fork 写时复制用）：alloc 出的页计数为 1，
+ * pmm_ref_inc 增加一次引用；pmm_put_page 释放一次引用、归零才真正归还。
+ * PMM 管理范围之外的物理页（设备映射等）不计数，三个函数对其均为 no-op。 */
+void pmm_ref_inc(uint64_t phys);
+uint32_t pmm_ref_count(uint64_t phys);
+void pmm_put_page(uint64_t phys);
+
 #endif

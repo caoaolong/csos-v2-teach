@@ -86,7 +86,7 @@ void task_enqueue(task_t *t);
 void task_exit_current(int code) __attribute__((noreturn));
 
 /* 回收一个已退出子任务：>0=pid；0=有子但无僵尸（调用方 yield 重试）；-1=无子 */
-int sched_wait_reap(int *pid_out, int *code_out);
+int sched_wait_reap(int *pid_out, int *code_out, int nohang);
 
 /* 标记 init 任务（pid 固定 1，孤儿的 reparent 目标） */
 void sched_set_init_task(task_t *t);

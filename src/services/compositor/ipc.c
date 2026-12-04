@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <errno.h>
 #include <unistd.h>
+#include <string.h>
 
 static int g_cmdfd = -1;
 static int g_evtfd = -1;
@@ -334,40 +335,40 @@ void spawn_settings(void)
     spawn_prog("/bin/settings", "settings");
 }
 
+static int g_spawnfd = -1;
+
 void spawn_prog(const char *path, const char *name)
 {
-    long pid = fork();
+    spawn_req_t req;
+    unsigned long off = 0;
 
-    if (pid < 0)
+    /* 只投递启动请求，实际 fork+exec 由 init 统一执行：init 体积小、fork 便宜，
+       compositor 不再背双 fork 全量克隆自身地址空间的成本（通道由 init
+       在拉起 compositor 之前建好，见 init.c 的 SPAWN_FIFO 服务）。 */
+    if (g_spawnfd < 0)
     {
-        log_failure("COMP", "fork %s failed\n", name);
-        return;
-    }
-    if (pid == 0)
-    {
-        long pid2;
-        int fd;
-
-        for (fd = 3; fd < 256; fd++)
-            close(fd);
-        pid2 = fork();
-        if (pid2 < 0)
-            exit(1);
-        if (pid2 == 0)
+        g_spawnfd = (int)open(SPAWN_FIFO, O_WRONLY);
+        if (g_spawnfd < 0)
         {
-            char *const argv[] = {(char *)name, NULL};
-
-            execve(path, argv, NULL);
-            log_failure("COMP", "execve %s failed\n", path);
-            exit(1);
+            log_failure("COMP", "open spawn fifo failed\n");
+            return;
         }
-        exit(0);
     }
-    log_success("COMP", "spawn wait pid=%ld\n", pid);
+    memset(&req, 0, sizeof(req));
+    strncpy(req.path, path, sizeof(req.path) - 1);
+    strncpy(req.name, name, sizeof(req.name) - 1);
+    while (off < sizeof(req))
     {
-        int st;
+        long w = write(g_spawnfd, (const char *)&req + off, sizeof(req) - off);
 
-        wait(&st);
+        if (w <= 0)
+        {
+            log_failure("COMP", "spawn request write failed\n");
+            close(g_spawnfd);
+            g_spawnfd = -1;
+            return;
+        }
+        off += (unsigned long)w;
     }
     g_spawn_pending = 1;
     g_spawn_ttl = 400;

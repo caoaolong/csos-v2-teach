@@ -24,6 +24,7 @@ long fork(void);
 /* 阻塞回收已退出子进程：成功返回子 pid，status 回填 exit 码，可传 0 */
 /* 无子返回 -1（errno=ECHILD） */
 long wait(int *status);
+long wait_nohang(int *status);
 
 /* 取当前任务 pid；失败返回 -1 */
 long getpid(void);

@@ -1,8 +1,10 @@
 #include <kernel/kernel_layout.h>
 #include <kernel/memory/vmm.h>
 #include <kernel/apic.h>
+#include <kernel/sched.h>
 #include <kernel/serial.h>
 #include <kernel/string.h>
+#include <kernel/user.h>
 
 #define ENTRIES_PER_TABLE 512
 
@@ -21,6 +23,7 @@ static inline uint64_t pte_addr(uint64_t entry)
     return entry & PTE_ADDR_MASK;
 }
 
+/* x86手册规定执行写CR3寄存器操作就会导致TLB刷新 */
 static void flush_tlb_all()
 {
     uint64_t cr3;
@@ -317,7 +320,7 @@ void unmap_user_range(uint64_t start, uint64_t end)
         if (!(e & PTE_PRESENT) || !(e & PTE_USER) || (e & PTE_HUGE))
             continue;
         if (!(e & PTE_GLOBAL))
-            free_page(e & PTE_ADDR_MASK);
+            pmm_put_page(e & PTE_ADDR_MASK);
         pt[(va >> 12) & 0x1FF] = 0;
         invlpg(va);
     }
@@ -497,16 +500,88 @@ int vmm_clone_user_range(uint64_t *dst_pml4, uint64_t *src_pml4,
                 continue;
             }
             {
-                void *np = (void *)alloc_page();
+                uint64_t phys = le & PTE_ADDR_MASK;
 
-                if (np == NULL)
-                    return -1;
-                kernel_memcpy(np, (void *)(uintptr_t)(le & PTE_ADDR_MASK),
-                              (uint32_t)PAGE_SIZE);
-                dpt[li] = (le & ~PTE_ADDR_MASK) | ((uint64_t)(uintptr_t)np & PTE_ADDR_MASK);
+                if (phys < pmm_total_pages() * PAGE_SIZE)
+                {
+                    pmm_ref_inc(phys);
+                    if ((le & PTE_WRITABLE) || (le & PTE_COW))
+                    {
+                        uint64_t shared = (le & ~PTE_WRITABLE) | PTE_COW;
+
+                        spt[li] = shared;
+                        dpt[li] = shared;
+                    }
+                    else
+                        dpt[li] = le;
+                }
+                else
+                    dpt[li] = le; /* 管理范围外（设备映射）：原样共享、不计数 */
             }
         }
     }
+    return 0;
+}
+
+void vmm_flush_tlb_all()
+{
+    flush_tlb_all();
+}
+
+int vmm_handle_cow_fault(uint64_t cr2, uint64_t err)
+{
+    task_t *cur = sched_current();
+    uint64_t *root;
+    uint64_t *pdpt;
+    uint64_t *pd;
+    uint64_t *pt;
+    uint64_t *ptep;
+    uint64_t e;
+    uint64_t phys;
+
+    if (cur == NULL || cur->pgdir == NULL)
+        return -1;
+    if (cr2 < USER_IMAGE_BASE || cr2 >= USER_IMAGE_END)
+        return -1;
+    /* 只接管"已映射页上的写访问"（P=1 且 W=1）；其余交给原有异常路径 */
+    if ((err & 0x3) != 0x3)
+        return -1;
+
+    root = cur->pgdir;
+    if (!(root[(cr2 >> 39) & 0x1FF] & PTE_PRESENT))
+        return -1;
+    pdpt = table_from_entry(root[(cr2 >> 39) & 0x1FF]);
+    if (pdpt == NULL || !(pdpt[(cr2 >> 30) & 0x1FF] & PTE_PRESENT))
+        return -1;
+    pd = table_from_entry(pdpt[(cr2 >> 30) & 0x1FF]);
+    if (pd == NULL || !(pd[(cr2 >> 21) & 0x1FF] & PTE_PRESENT))
+        return -1;
+    pt = table_from_entry(pd[(cr2 >> 21) & 0x1FF]);
+    if (pt == NULL)
+        return -1;
+    ptep = &pt[(cr2 >> 12) & 0x1FF];
+    e = *ptep;
+    if (!(e & PTE_PRESENT) || !(e & PTE_COW))
+        return -1;
+
+    phys = e & PTE_ADDR_MASK;
+    if (pmm_ref_count(phys) <= 1)
+    {
+        /* 已是独占（对方都已退出/解除共享）：免拷贝，直接恢复可写 */
+        *ptep = (e | PTE_WRITABLE) & ~PTE_COW;
+    }
+    else
+    {
+        uint64_t np = alloc_page();
+
+        if (np == PMM_INVALID_ADDR)
+            return -1;
+        kernel_memcpy((void *)(uintptr_t)np, (void *)(uintptr_t)phys,
+                      (uint32_t)PAGE_SIZE);
+        *ptep = (e & ~PTE_ADDR_MASK & ~PTE_COW) | PTE_WRITABLE | np;
+        pmm_put_page(phys);
+    }
+    invlpg(cr2);
     return 0;
 }
 
@@ -550,7 +625,7 @@ void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end)
 
                             if ((le & PTE_PRESENT) && (le & PTE_USER) &&
                                 !(le & PTE_HUGE) && !(le & PTE_GLOBAL))
-                                free_page(le & PTE_ADDR_MASK);
+                                pmm_put_page(le & PTE_ADDR_MASK);
                         }
                         free_page((uint64_t)(uintptr_t)pt);
                     }

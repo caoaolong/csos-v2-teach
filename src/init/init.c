@@ -2,6 +2,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
+#include <abi.h>
+#include <comp_ipc.h>
 
 static long start_compositor()
 {
@@ -45,26 +47,109 @@ static long start_term()
     return pid;
 }
 
+/* ---- 应用启动服务：compositor 把启动请求写入 SPAWN_FIFO，init 在此统一
+ * fork+exec。init 本身体积小，fork 成本低；应用成为 init 的子进程，
+ * 退出后由下面主循环的收割逻辑回收（与此前过继给 init 的行为一致）。 ---- */
+static int g_spawnfd = -1;
+static uint8_t g_reqbuf[sizeof(spawn_req_t) * 4];
+static unsigned long g_reqlen;
+
+static void handle_spawn(const spawn_req_t *req)
+{
+    long pid = fork();
+
+    if (pid < 0)
+    {
+        log_failure("INIT", "spawn %s fork failed\n", req->path);
+        return;
+    }
+    if (pid == 0)
+    {
+        int fd;
+        char *const argv[] = {(char *)req->name, NULL};
+
+        for (fd = 3; fd < 256; fd++)
+            close(fd);
+        execve(req->path, argv, NULL);
+        log_failure("INIT", "execve %s failed\n", req->path);
+        exit(1);
+    }
+    log_success("INIT", "spawn %s pid=%ld\n", req->path, pid);
+}
+
+/* 读一轮启动请求（非阻塞），返回本轮处理条数 */
+static int spawn_service_poll(void)
+{
+    long n;
+    int handled = 0;
+
+    if (g_spawnfd < 0)
+        return 0;
+    n = read(g_spawnfd, g_reqbuf + g_reqlen, sizeof(g_reqbuf) - g_reqlen);
+    if (n <= 0)
+        return 0;
+    g_reqlen += (unsigned long)n;
+    while (g_reqlen >= sizeof(spawn_req_t))
+    {
+        spawn_req_t req;
+        unsigned long rest;
+
+        memcpy(&req, g_reqbuf, sizeof(req));
+        rest = g_reqlen - sizeof(spawn_req_t);
+        if (rest > 0)
+        {
+            /* 无 memmove，手写前移（源在后、非重叠方向安全） */
+            unsigned long i;
+
+            for (i = 0; i < rest; i++)
+                g_reqbuf[i] = g_reqbuf[sizeof(spawn_req_t) + i];
+        }
+        g_reqlen = rest;
+        req.path[sizeof(req.path) - 1] = '\0';
+        req.name[sizeof(req.name) - 1] = '\0';
+        handle_spawn(&req);
+        handled++;
+    }
+    return handled;
+}
+
 int main()
 {
-    long compositor_pid = start_compositor();
+    long compositor_pid;
     long term_pid = -1;
+
+    if (mkfifo(SPAWN_FIFO, 0) != 0 && errno != EEXIST)
+        log_failure("INIT", "mkfifo spawn fifo failed\n");
+    g_spawnfd = (int)open(SPAWN_FIFO, O_RDONLY | O_NONBLOCK);
+    if (g_spawnfd < 0)
+        log_failure("INIT", "open spawn fifo failed\n");
+
+    compositor_pid = start_compositor();
 
     for (;;)
     {
         int status;
-        long pid = wait(&status);
+        long pid = wait_nohang(&status);
+        int busy = 0;
 
-        if (pid < 0)
+        if (pid > 0)
+        {
+            busy = 1;
+        }
+        else if (pid < 0)
         {
             if (errno == EINTR)
                 continue;
 
-            if (errno == ECHILD)
+            if (errno == ECHILD && compositor_pid < 0)
                 break;
 
-            continue;
+            if (errno != ECHILD)
+                continue;
         }
+
+        if (pid > 0)
+        {
 
         if (status == 0)
             log_success("INIT", "reaped pid=%ld exit=%d\n", pid, status);
@@ -90,5 +175,12 @@ int main()
             else
                 term_pid = start_term();
         }
+        }
+
+        if (spawn_service_poll() > 0)
+            busy = 1;
+        if (!busy)
+            sleep(10);
     }
+    return 0;
 }

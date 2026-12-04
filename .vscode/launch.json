@@ -28,6 +28,9 @@
       },
       "customLaunchSetupCommands": [
         {
+          "text": "cd ${workspaceFolder}"
+        },
+        {
           "text": "source ${workspaceFolder}/.vscode/gdbinit"
         }
       ],
@@ -47,6 +50,9 @@
         "/csos": "${workspaceFolder}/examples/long-mode"
       },
       "customLaunchSetupCommands": [
+        {
+          "text": "cd ${workspaceFolder}/examples/long-mode"
+        },
         {
           "text": "source ${workspaceFolder}/.vscode/gdbinit"
         }

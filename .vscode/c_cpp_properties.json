@@ -1,6 +1,20 @@
 {
   "configurations": [
     {
+      "name": "csos-kernel",
+      "compilerPath": "D:/devtools/x86_64-elf/bin/x86_64-elf-gcc.exe",
+      "compilerArgs": [
+        "-ffreestanding"
+      ],
+      "includePath": [
+        "${workspaceFolder}/src/inc",
+        "${workspaceFolder}/src/lib"
+      ],
+      "cStandard": "gnu17",
+      "cppStandard": "gnu++17",
+      "intelliSenseMode": "linux-x64"
+    },
+    {
       "name": "edk2",
       "includePath": [
         "${workspaceFolder}/src/inc",
