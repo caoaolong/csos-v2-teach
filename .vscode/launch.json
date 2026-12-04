@@ -1,0 +1,63 @@
+{
+  // 使用 IntelliSense 了解相关属性。
+  // 悬停以查看现有属性的描述。
+  // 欲了解更多信息，请访问: https://go.microsoft.com/fwlink/?linkid=830387
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "UEFI Emulator (MSVC)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/edk2/Build/EmulatorX64/DEBUG_VS2026/X64/WinHost.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}/edk2/Build/EmulatorX64/DEBUG_VS2026/X64/",
+      "symbolSearchPath": "${workspaceFolder}/edk2/Build"
+    },
+    {
+      "name": "QEMU Kernel (gdb)",
+      "type": "cppdbg",
+      "request": "launch",
+      "internalConsoleOptions": "neverOpen",
+      "program": "${workspaceFolder}/build/kernel.elf",
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "${env:CYGWIN_HOME}/bin/gdb.exe",
+      "targetArchitecture": "x64",
+      "sourceFileMap": {
+        "/csos": "${workspaceFolder}"
+      },
+      "customLaunchSetupCommands": [
+        {
+          "text": "cd ${workspaceFolder}"
+        },
+        {
+          "text": "source ${workspaceFolder}/.vscode/gdbinit"
+        }
+      ],
+      "launchCompleteCommand": "exec-continue"
+    },
+    {
+      "name": "Example: Long Mode",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/examples/long-mode/build/kernel.elf",
+      "cwd": "${workspaceFolder}/examples/long-mode",
+      "MIMode": "gdb",
+      "miDebuggerPath": "${env:CYGWIN_HOME}/bin/gdb.exe",
+      "targetArchitecture": "x86",
+      "internalConsoleOptions": "neverOpen",
+      "sourceFileMap": {
+        "/csos": "${workspaceFolder}/examples/long-mode"
+      },
+      "customLaunchSetupCommands": [
+        {
+          "text": "cd ${workspaceFolder}/examples/long-mode"
+        },
+        {
+          "text": "source ${workspaceFolder}/.vscode/gdbinit"
+        }
+      ],
+      "launchCompleteCommand": "exec-continue"
+    }
+  ]
+}

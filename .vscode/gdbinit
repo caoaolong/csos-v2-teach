@@ -1,0 +1,11 @@
+set osabi none
+set architecture i386:x86-64
+# 调试路径已由 Makefile 的 -fdebug-prefix-map 统一为虚拟前缀 /csos，
+# 这里映射回工作区根（gdb 启动时 cwd 即工作区根，见 launch.json 的 "cwd"）
+set substitute-path /csos .
+directory .
+
+file build/kernel.elf
+add-symbol-file build/init.elf
+add-symbol-file build/compositor.elf
+target remote 127.0.0.1:1234
