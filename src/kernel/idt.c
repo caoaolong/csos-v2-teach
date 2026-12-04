@@ -159,9 +159,9 @@ void handler_page(exception_frame_t *frame)
 {
     uint64_t cr2 = read_cr2();
 
-    /* 写时复制缺页是正常事件，就地解决后直接返回重试该指令；
-       其余缺页维持原有 panic 行为。 */
     if (vmm_handle_cow_fault(cr2, frame->error_code) == 0)
+        return;
+    if (vmm_handle_demand_fault(cr2, frame->error_code) == 0)
         return;
     panic("Exception page vector=%d error=0x%x rip=0x%llx cr2=0x%llx\n",
           (int)frame->vector,

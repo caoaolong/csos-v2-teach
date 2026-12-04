@@ -474,6 +474,14 @@ static void do_sys_fork(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
+    if (user_img_inherit(child, cur) != 0)
+    {
+        /* 段表拷贝失败：页面都已共享，撤子需连同新页目录一起回滚 */
+        vmm_free_user_pml4(pgdir, USER_IMAGE_BASE, USER_IMAGE_END);
+        task_abort_fork(child);
+        frame->rax = (uint64_t)-1;
+        return;
+    }
 
     vmm_flush_tlb_all();
     child->pgdir = pgdir;

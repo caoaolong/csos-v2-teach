@@ -5,6 +5,7 @@
 #include <kernel/serial.h>
 #include <kernel/string.h>
 #include <kernel/user.h>
+#include <kernel/fs/vfs.h>
 
 #define ENTRIES_PER_TABLE 512
 
@@ -582,6 +583,86 @@ int vmm_handle_cow_fault(uint64_t cr2, uint64_t err)
         pmm_put_page(phys);
     }
     invlpg(cr2);
+    return 0;
+}
+
+/* 需求分页缺页处理：cr2 命中的页还从没驻留过（exec 只登记了段表）。
+ * 在当前任务的段表里找覆盖本页的段，后者覆盖前者时以靠后段为准（与
+ * 装载时逐段覆盖的语义一致）；算出文件偏移后从影像句柄现读一份，剩余
+ * 部分保持零（BSS 与段尾），按段的可写性写好 PTE 后让指令重试。
+ * 句柄是 fork 出来的子任务时为空：第一次缺页按保存的路径自开一支，
+ * 不与父进程共享带读位置的句柄。地址不属于任何段就不是本处理器该管的。 */
+int vmm_handle_demand_fault(uint64_t cr2, uint64_t err)
+{
+    task_t *cur = sched_current();
+    const img_seg_t *seg = NULL;
+    uint64_t page_va;
+    uint64_t flags;
+
+    if (cur == NULL || cur->pgdir == NULL)
+        return -1;
+    if (cur->img_segs == NULL || cur->img_seg_count == 0)
+        return -1;
+    if (cr2 < USER_IMAGE_BASE || cr2 >= USER_IMAGE_END)
+        return -1;
+    /* 只接管"页不在场"（error 的 P 位为 0）；权限型缺页原样外抛 */
+    if (err & 0x1)
+        return -1;
+
+    page_va = cr2 & ~(PAGE_SIZE - 1);
+    {
+        uint32_t i;
+
+        for (i = 0; i < cur->img_seg_count; i++)
+        {
+            const img_seg_t *s = &cur->img_segs[i];
+            uint64_t seg_end = s->vaddr + ((s->memsz + PAGE_SIZE - 1) &
+                                           ~(PAGE_SIZE - 1));
+
+            if (page_va >= s->vaddr && page_va < seg_end)
+                seg = s;
+        }
+    }
+    if (seg == NULL)
+        return -1;
+
+    if (cur->img_file == NULL)
+    {
+        if (cur->img_path == NULL ||
+            vfs_open(cur->img_path, VFS_O_RDONLY, &cur->img_file) != VFS_OK)
+            return -1;
+    }
+
+    {
+        uint64_t np = alloc_page();
+        uint64_t in_seg;
+        uint64_t nread = 0;
+
+        if (np == PMM_INVALID_ADDR)
+            return -1;
+        kernel_memset((void *)(uintptr_t)np, 0, (uint32_t)PAGE_SIZE);
+        in_seg = page_va - seg->vaddr;
+        if (in_seg < seg->filesz)
+        {
+            nread = seg->filesz - in_seg;
+            if (nread > PAGE_SIZE)
+                nread = PAGE_SIZE;
+            if (vfs_seek(cur->img_file,
+                         (int64_t)(seg->off + in_seg), VFS_SEEK_SET) < 0 ||
+                vfs_read(cur->img_file, (void *)(uintptr_t)np, nread) !=
+                    (int64_t)nread)
+            {
+                free_page(np);
+                return -1;
+            }
+        }
+        flags = PTE_PRESENT | PTE_USER | (seg->writable ? PTE_WRITABLE : 0);
+        if (map_page_in(cur->pgdir, page_va, np, flags) != 0)
+        {
+            free_page(np);
+            return -1;
+        }
+    }
     return 0;
 }
 

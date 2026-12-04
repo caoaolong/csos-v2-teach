@@ -30,6 +30,11 @@ typedef struct task
     int pid;          /* 0=idle，1=init 起 */
     struct task *parent;     /* fork 父任务；init/内核任务为 NULL */
     uint64_t *pgdir;         /* 用户地址空间顶级表；内核任务为 NULL（用 master） */
+    /* ---- 需求分页的映像资源（定义与管理函数见 kernel/user.h） ---- */
+    struct img_seg *img_segs; /* ELF LOAD 段表（执行期间常驻）；NULL=未装需求分页映像 */
+    uint32_t img_seg_count;   /* 段表项数 */
+    char *img_path;           /* 映像路径（kmalloc 副本）；缺页时据此懒打开句柄 */
+    struct vfs_file *img_file; /* 打开的映像句柄；fork 时不传子（子为 NULL，待自开） */
     uint64_t heap_base;      /* 用户堆下界（映像+固定栈页之上，按页对齐，只增不减直到 exec） */
     uint64_t heap_brk;       /* 用户堆当前顶；已映射 == [heap_base, ALIGN_UP(heap_brk)) */
     void *kstack_page;       /* 用户任务的内核栈页（含 trap 帧） */

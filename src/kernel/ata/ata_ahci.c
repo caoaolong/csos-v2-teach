@@ -282,10 +282,13 @@ static int ahci_port_init(ahci_drive_t *drv, ahci_port_t *port)
     uint32_t ssts;
 
     ssts = port->ssts;
+    if ((ssts & AHCI_SSTS_DET_MASK) == 0)
+    {
+        return ATA_ERR_NODEV;
+    }
     if ((ssts & AHCI_SSTS_DET_MASK) != AHCI_SSTS_DET_PRESENT ||
         (ssts & AHCI_SSTS_IPM_MASK) != AHCI_SSTS_IPM_ACTIVE)
     {
-        /* 设备不在位时尝试一次 Phy 复位再看（热插拔/固件未拉起的情形） */
         port->sctl = (port->sctl & ~0xFu) | 1u;
         {
             uint32_t i;
