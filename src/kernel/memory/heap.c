@@ -1,6 +1,7 @@
 #include <kernel/memory/heap.h>
 #include <kernel/memory/pmm.h>
 #include <kernel/serial.h>
+#include <kernel/spinlock.h>
 #include <stdint.h>
 
 #define HEAP_MAGIC 0x48454150u
@@ -19,6 +20,10 @@ typedef struct heap_block
 } heap_block_t;
 
 static heap_block_t *free_head;
+
+/* 空闲链表是全局单例：多核下 kmalloc/kfree 必须整体串行，否则两核会
+ * 把同一块空闲块同时翻出来（锁只包链表操作，块内数据不归它管） */
+static spinlock_t g_heap_lock = SPINLOCK_INIT;
 
 static size_t align_up(size_t value, size_t align)
 {
@@ -202,6 +207,8 @@ void *kmalloc(size_t size)
 {
     size_t need_total;
     heap_block_t *block;
+    uint64_t flags;
+    void *ret = NULL;
 
     if (size == 0)
         return NULL;
@@ -210,37 +217,44 @@ void *kmalloc(size_t size)
     if (need_total < HEAP_MIN_TOTAL)
         need_total = HEAP_MIN_TOTAL;
 
+    flags = spin_lock_irqsave(&g_heap_lock);
     block = freelist_find_fit(need_total);
     if (block == NULL)
     {
         if (heap_expand(need_total) != 0)
-            return NULL;
+            goto out;
         block = freelist_find_fit(need_total);
         if (block == NULL)
-            return NULL;
+            goto out;
     }
 
     freelist_remove(block);
     block = block_split(block, need_total);
     block->used = 1;
     block->next_free = NULL;
-
-    return block_payload(block);
+    ret = block_payload(block);
+out:
+    spin_unlock_irqrestore(&g_heap_lock, flags);
+    return ret;
 }
 
 void kfree(void *ptr)
 {
     heap_block_t *block;
+    uint64_t flags;
 
     if (ptr == NULL)
         return;
 
     block = payload_to_block(ptr);
+    flags = spin_lock_irqsave(&g_heap_lock);
     if (!block_valid(block) || !block->used)
     {
+        spin_unlock_irqrestore(&g_heap_lock, flags);
         log_failure("HEAP", "kfree: invalid pointer\n");
         return;
     }
 
     freelist_insert(block);
+    spin_unlock_irqrestore(&g_heap_lock, flags);
 }

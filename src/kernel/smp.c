@@ -7,12 +7,12 @@
 #include <kernel/string.h>
 #include <kernel/memory/vmm.h>
 #include <kernel/gdt.h>
+#include <kernel/tss.h>
 #include <kernel/idt.h>
 #include <kernel/sched.h>
 #include <kernel/syscall.h>
 
 #define ACPI_LAPIC_ENABLED (1u << 0)
-#define SMP_TRAMPOLINE_PHYS 0x8000ULL
 #define SMP_TRAMPOLINE_PAGE (SMP_TRAMPOLINE_PHYS >> 12)
 
 extern char smp_trampoline_start[];
@@ -130,6 +130,7 @@ void ap_main()
     idt_reload();
     init_syscall();
     lapic_ap_init();
+    tss_load();
     sched_cpu_init();
     apic_timer_start_calibrated();
 

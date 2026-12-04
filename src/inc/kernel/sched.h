@@ -98,6 +98,9 @@ void sched_set_init_task(task_t *t);
 
 uint64_t schedule_from_irq(exception_frame_t *frame);
 
+/* 切到 next 栈之后调用：释放 prev（on_cpu=0 / 就绪入队） */
+void schedule_tail(void);
+
 void yield();
 
 void handler_yield(exception_frame_t *frame);

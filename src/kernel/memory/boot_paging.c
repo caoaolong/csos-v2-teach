@@ -4,7 +4,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define BOOT_IDENTITY_BYTES (512ULL * 1024 * 1024)
+/* 启动恒等映射须覆盖固件可能交到内核手里的指针所在区域（UEFI 内存
+ * 映射表、csos.cfg 文本等都由固件分配，位置不受内核控制）；只映射
+ * 512MB 时它们一旦落到高处，init_pmm 读表就会缺页。扩到低 4GB，
+ * 代价是多三张静态页目录表。 */
+#define BOOT_IDENTITY_BYTES (4ULL * 1024 * 1024 * 1024)
 #define BOOT_PT_POOL_PAGES 16u
 
 #define BOOT_SECTION __attribute__((section(".text.boot_paging")))
@@ -18,7 +22,7 @@ static uint64_t boot_pml4[512]
     __attribute__((section(".bss.boot_paging"), aligned(4096)));
 static uint64_t boot_pdpt_low[512]
     __attribute__((section(".bss.boot_paging"), aligned(4096)));
-static uint64_t boot_pd_low[512]
+static uint64_t boot_pd_low[4][512]
     __attribute__((section(".bss.boot_paging"), aligned(4096)));
 static uint64_t boot_pt_pool[BOOT_PT_POOL_PAGES][512]
     __attribute__((section(".bss.boot_paging"), aligned(4096)));
@@ -107,20 +111,27 @@ static BOOT_SECTION int boot_map_identity_huge()
     uint64_t pa;
     uint64_t pml4_phys = (uint64_t)(uintptr_t)boot_pml4;
     uint64_t pdpt_phys = (uint64_t)(uintptr_t)boot_pdpt_low;
-    uint64_t pd_phys = (uint64_t)(uintptr_t)boot_pd_low;
+    unsigned seg;
 
     boot_memset(boot_pml4, 0, PAGE_SIZE);
     boot_memset(boot_pdpt_low, 0, PAGE_SIZE);
-    boot_memset(boot_pd_low, 0, PAGE_SIZE);
+    boot_memset(boot_pd_low, 0, sizeof(boot_pd_low));
     boot_pt_used = 0;
 
     boot_pml4[0] = pdpt_phys | PTE_PRESENT | PTE_WRITABLE;
-    boot_pdpt_low[0] = pd_phys | PTE_PRESENT | PTE_WRITABLE;
-
-    for (pa = 0; pa < BOOT_IDENTITY_BYTES; pa += (2ULL * 1024 * 1024))
+    for (seg = 0; seg < 4; seg++)
     {
-        uint64_t idx = (pa >> 21) & 0x1FF;
-        boot_pd_low[idx] = (pa & PTE_ADDR_MASK) | PTE_PRESENT | PTE_WRITABLE | PTE_HUGE;
+        uint64_t pd_phys = (uint64_t)(uintptr_t)boot_pd_low[seg];
+
+        boot_pdpt_low[seg] = pd_phys | PTE_PRESENT | PTE_WRITABLE;
+        for (pa = 0; pa < (1ULL << 30); pa += (2ULL * 1024 * 1024))
+        {
+            uint64_t idx = (pa >> 21) & 0x1FF;
+            uint64_t base = (uint64_t)seg * (1ULL << 30) + pa;
+
+            boot_pd_low[seg][idx] = (base & PTE_ADDR_MASK) |
+                                    PTE_PRESENT | PTE_WRITABLE | PTE_HUGE;
+        }
     }
 
     (void)pml4_phys;

@@ -4,6 +4,7 @@
 .extern handler_\func
 .if \sched
 .extern schedule_from_irq
+.extern schedule_tail
 .endif
 interrupt_handler_\func:
   .if \code == 0
@@ -36,6 +37,8 @@ interrupt_handler_\func:
     mov %rsp, %rdi
     call schedule_from_irq
     mov %rax, %rsp
+    /* 栈已切到 next：此刻才能让 prev 入队，避免与 steal 共栈 */
+    call schedule_tail
   .endif
   
   pop %r15

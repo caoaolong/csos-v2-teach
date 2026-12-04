@@ -7,7 +7,9 @@
 boot_config_t g_boot_config;
 
 #define CFG_MAX_SIZE 16384ULL
-#define CFG_IDENTITY_LIMIT (512ULL * 1024 * 1024)
+/* 配置文本的可读上限须与启动恒等映射的覆盖范围一致（见 boot_paging.c）：
+ * 固件把 csos.cfg 文本页放到高地址时，超过此限会被整份丢弃走默认配置 */
+#define CFG_IDENTITY_LIMIT (4ULL * 1024 * 1024 * 1024)
 
 static int cfg_is_ws(char c)
 {

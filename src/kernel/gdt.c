@@ -1,11 +1,21 @@
 #include <kernel/tss.h>
 #include <kernel/gdt.h>
 #include <kernel/string.h>
+#include <kernel/apic.h>
 
-static tss64_t g_tss;
+static tss64_t g_tss[GDT_TSS_MAX_CPUS];
 
 static gdt_entry_t gdt[GDT_SIZE] = {
     {0, 0, 0, 0}};
+
+/* 本核在 GDT 的 TSS 槽序号：描述符区已为每核预留两项（见 gdt.h）；
+ * LAPIC 未映射前按 0 号槽避让（早期只有 BSP 在跑） */
+static unsigned tss_cpu_index(void)
+{
+    if (!lapic_ready())
+        return 0;
+    return (unsigned)(lapic_id() & 0xFFu);
+}
 
 void set_gdt_entry(int selector, uint32_t base, uint32_t limit, uint16_t attr)
 {
@@ -77,7 +87,18 @@ static void load_tss()
 
 void tss_set_rsp0(uint64_t rsp0)
 {
-    g_tss.rsp0 = rsp0;
+    g_tss[tss_cpu_index()].rsp0 = rsp0;
+}
+
+void tss_load(void)
+{
+    unsigned idx = tss_cpu_index();
+    uint16_t sel = (uint16_t)(TSS_SEG + idx * 16u);
+
+    kernel_memset(&g_tss[idx], 0, sizeof(g_tss[idx]));
+    g_tss[idx].iomap_base = sizeof(tss64_t);
+    set_tss_entry(sel, (uint64_t)(uintptr_t)&g_tss[idx], sizeof(tss64_t) - 1);
+    __asm__ volatile("ltr %0" : : "r"(sel) : "memory");
 }
 
 void init_gdt()
@@ -107,9 +128,9 @@ void init_gdt()
                   SEG_ATTR_P | SEG_ATTR_DPL3 | SEG_NORMAL | SEG_TYPE_CODE | SEG_TYPE_RW |
                       SEG_ATTR_L | SEG_ATTR_G);
 
-    kernel_memset(&g_tss, 0, sizeof(g_tss));
-    g_tss.iomap_base = sizeof(g_tss);
-    set_tss_entry(TSS_SEG, (uint64_t)(uintptr_t)&g_tss, sizeof(g_tss) - 1);
+    kernel_memset(&g_tss[0], 0, sizeof(g_tss[0]));
+    g_tss[0].iomap_base = sizeof(tss64_t);
+    set_tss_entry(TSS_SEG, (uint64_t)(uintptr_t)&g_tss[0], sizeof(tss64_t) - 1);
 
     load_gdt();
     load_tss();

@@ -2,7 +2,8 @@
 #include <kernel/memory/bitmap.h>
 #include <kernel/memory/pmm.h>
 
-#define PMM_MAX_PHYS (512ULL * 1024 * 1024)
+/* 与 pmm.c 的 PMM_MAX_PHYS 保持一致：位图按此上限静态预留 */
+#define PMM_MAX_PHYS (4ULL * 1024 * 1024 * 1024)
 #define PMM_MAX_PAGES (PMM_MAX_PHYS / PAGE_SIZE)
 #define PMM_BITMAP_BYTES ((PMM_MAX_PAGES + 7) / 8)
 

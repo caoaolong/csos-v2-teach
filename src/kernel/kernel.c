@@ -22,6 +22,7 @@
 #include <kernel/mouse.h>
 #include <kernel/usb/uhci.h>
 #include <kernel/timer.h>
+#include <kernel/tss.h>
 #include <kernel/sched.h>
 #include <kernel/smp.h>
 #include <kernel/panic.h>
@@ -73,6 +74,7 @@ void kernel_main(boot_info_t *boot_info)
 
     init_acpi(boot_info);
     init_lapic();
+    tss_load();
     init_ioapic();
     init_kbd();
     init_mouse();

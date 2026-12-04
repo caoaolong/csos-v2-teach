@@ -29,6 +29,9 @@ static int g_sched_on;
 static task_t *g_sleep_head;
 static spinlock_t g_sched_lock = SPINLOCK_INIT;
 static unsigned g_rr_create;
+/* 换栈前暂存的 prev：必须等 RSP 切到 next 之后才能 on_cpu=0/入队，
+ * 否则另一核 steal 会与本核共用同一内核栈（双跑 → 野 RIP / #UD） */
+static task_t *g_switch_prev[SCHED_MAX_CPUS];
 
 task_t *g_init_task = NULL;
 static int g_next_pid = 1;
@@ -53,6 +56,10 @@ static void all_unlink_locked(task_t *t)
 
 static unsigned cpu_index()
 {
+    /* LAPIC 未映射前一律按 BSP 槽位（与 vmm_cpu_slot 同策略）：早期
+     * 缺页处理会经 sched_current 走到这里，不能让它先撞上 lapic_halt */
+    if (!lapic_ready())
+        return 0;
     return (unsigned)(lapic_id() & 0xFFu);
 }
 
@@ -207,6 +214,7 @@ void init_sched()
     for (i = 0; i < SCHED_MAX_CPUS; i++)
     {
         g_current[i] = NULL;
+        g_switch_prev[i] = NULL;
         rq_init(i);
     }
 
@@ -434,44 +442,63 @@ uint64_t schedule_from_irq(exception_frame_t *frame)
 
     irqf = irq_save();
     cur->rsp = (uint64_t)(uintptr_t)frame;
+    g_switch_prev[cpu] = NULL;
 
-    if (!cur->is_idle)
-    {
-        uint64_t sflags;
-        int requeue;
-
-        sflags = spin_lock_irqsave(&g_sched_lock);
-        cur->on_cpu = 0;
-        requeue = (cur->state == TASK_READY);
-        spin_unlock_irqrestore(&g_sched_lock, sflags);
-        if (requeue)
-            ready_enqueue(cpu, cur);
-    }
-
+    /* 先选 next，不把仍在本栈上的 cur 入队——入队窗口内会被 steal 双跑 */
     next = ready_dequeue_local(cpu);
     if (next == NULL)
         next = rq_steal_one(cpu);
-
     if (next == NULL)
-        next = &g_idle[cpu];
-    else
     {
-        next->on_cpu = 1;
-        next->cpu = (uint8_t)cpu;
+        if (!cur->is_idle && cur->state == TASK_READY)
+            next = cur;
+        else
+            next = &g_idle[cpu];
     }
 
+    if (next != cur)
     {
-        uint64_t *root = next->pgdir != NULL ? next->pgdir : vmm_master_pml4();
+        g_switch_prev[cpu] = cur;
+        if (!next->is_idle)
+        {
+            next->on_cpu = 1;
+            next->cpu = (uint8_t)cpu;
+        }
 
-        vmm_switch_active(root);
-        if (next->kstack_top != 0)
-            tss_set_rsp0(next->kstack_top);
+        {
+            uint64_t *root = next->pgdir != NULL ? next->pgdir
+                                                : vmm_master_pml4();
+
+            vmm_switch_active(root);
+            if (next->kstack_top != 0)
+                tss_set_rsp0(next->kstack_top);
+        }
+        g_current[cpu] = next;
     }
 
-    g_current[cpu] = next;
     next_rsp = next->rsp;
     irq_restore(irqf);
     return next_rsp;
+}
+
+void schedule_tail(void)
+{
+    unsigned cpu = cpu_index();
+    task_t *prev = g_switch_prev[cpu];
+    uint64_t flags;
+    int requeue;
+
+    g_switch_prev[cpu] = NULL;
+    if (prev == NULL || prev->is_idle)
+        return;
+
+    /* 此刻已在 next 的内核栈上，放开 prev 供其他核steal 才安全 */
+    flags = spin_lock_irqsave(&g_sched_lock);
+    prev->on_cpu = 0;
+    requeue = (prev->state == TASK_READY);
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    if (requeue)
+        ready_enqueue(cpu, prev);
 }
 
 void yield()
@@ -514,7 +541,9 @@ task_t *task_alloc_fork(exception_frame_t *frame)
     t->pid = __sync_fetch_and_add(&g_next_pid, 1);
     t->parent = parent;
     t->state = TASK_READY;
-    t->pinned = parent->pinned;
+    /* pinned 不世袭：钉核只是创建者的落点要求，不是 fork 子进程的
+     * 遗传属性；否则以 init 为根的整棵进程树会被永远钉死在 BSP 上 */
+    t->pinned = 0;
     t->cpu = parent->cpu;
     return t;
 }
@@ -538,6 +567,10 @@ void task_enqueue(task_t *t)
     flags = spin_lock_irqsave(&g_sched_lock);
     all_link_locked(t);
     spin_unlock_irqrestore(&g_sched_lock, flags);
+    /* 新进程入队落点：未钉核者按轮询挑一核（与 task_create 同策略），
+     * 让 fork 出的负载能真正分散到 AP 上去 */
+    if (!t->pinned)
+        t->cpu = (uint8_t)pick_create_cpu();
     ready_enqueue((unsigned)t->cpu, t);
 }
 

@@ -149,8 +149,8 @@ endif
 
 qemu: master
 	qemu-system-x86_64 \
-		-s -S -m 512M \
-		-smp 1 \
+		-s -S -m 2G \
+		-smp 4 \
 		-bios OVMF.fd \
 		-drive format=raw,file=fat:rw:qemu/hda-contents \
 		-device ahci,id=ahci0 \

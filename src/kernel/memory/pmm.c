@@ -1,12 +1,18 @@
 #include <kernel/memory/pmm.h>
 #include <kernel/memory/pmm_allocator.h>
 #include <kernel/serial.h>
+#include <kernel/smp.h>
+#include <kernel/spinlock.h>
 #include <kernel/string.h>
 
 /* 页引用计数表（COW 共享用）：每物理帧一个计数，init_pmm 末尾建表。
  * 表本身占的页在建表前分配，故其计数保持 0、永不归还。 */
 static uint32_t *g_page_refs;
 static uint64_t g_refs_frames;
+
+/* 多核下页分配与引用计数必须成组操作：一把锁护住分配器位图与引用表，
+ * 避免两核同时把同一物理页分出去、或计数增减中途被打断 */
+static spinlock_t g_pmm_lock = SPINLOCK_INIT;
 
 static void refs_set(uint64_t phys, uint64_t n, uint32_t v)
 {
@@ -19,50 +25,73 @@ static void refs_set(uint64_t phys, uint64_t n, uint32_t v)
         g_page_refs[f + i] = v;
 }
 
+/* 持锁版归还：pmm_put_page 在同一临界区内调，避免重复抢锁 */
+static void free_page_locked(uint64_t page)
+{
+    const pmm_allocator_ops_t *alloc = pmm_allocator_current();
+
+    if (alloc == NULL || alloc->free_page == NULL)
+        return;
+
+    alloc->free_page(page);
+}
+
 void pmm_ref_inc(uint64_t phys)
 {
     uint64_t f = phys / PAGE_SIZE;
+    uint64_t flags;
 
-    if (g_page_refs == NULL || f >= g_refs_frames)
-        return;
-    g_page_refs[f]++;
+    flags = spin_lock_irqsave(&g_pmm_lock);
+    if (g_page_refs != NULL && f < g_refs_frames)
+        g_page_refs[f]++;
+    spin_unlock_irqrestore(&g_pmm_lock, flags);
 }
 
 uint32_t pmm_ref_count(uint64_t phys)
 {
     uint64_t f = phys / PAGE_SIZE;
+    uint64_t flags;
+    uint32_t v = 0;
 
-    if (g_page_refs == NULL || f >= g_refs_frames)
-        return 0;
-    return g_page_refs[f];
+    flags = spin_lock_irqsave(&g_pmm_lock);
+    if (g_page_refs != NULL && f < g_refs_frames)
+        v = g_page_refs[f];
+    spin_unlock_irqrestore(&g_pmm_lock, flags);
+    return v;
 }
 
 void pmm_put_page(uint64_t phys)
 {
     uint64_t f = phys / PAGE_SIZE;
+    uint64_t flags;
 
+    flags = spin_lock_irqsave(&g_pmm_lock);
     if (g_page_refs == NULL)
     {
-        free_page(phys);
-        return;
+        free_page_locked(phys);
     }
-    if (f >= g_refs_frames)
-        return; /* 设备映射等管理范围外的帧：从不归还 */
-    if (g_page_refs[f] > 1)
+    else if (f >= g_refs_frames)
+    {
+        /* 设备映射等管理范围外的帧：从不归还 */
+    }
+    else if (g_page_refs[f] > 1)
         g_page_refs[f]--;
     else if (g_page_refs[f] == 1)
     {
         g_page_refs[f] = 0;
-        free_page(phys);
+        free_page_locked(phys);
     }
     else
-        free_page(phys); /* 未计数的早期帧：维持原有直接归还语义 */
+        free_page_locked(phys); /* 未计数的早期帧：维持原有直接归还语义 */
+    spin_unlock_irqrestore(&g_pmm_lock, flags);
 }
 
 extern uint8_t __bootstrap_start[];
 extern uint8_t __kernel_phys_end[];
 
-#define PMM_MAX_PHYS (512ULL * 1024 * 1024)
+/* PMM 管理与恒等映射的覆盖上限：须盖住固件数据（ACPI 表等）可能
+ * 出现的整个低地址区，否则内存大于此值时 init_acpi 读表会缺页 */
+#define PMM_MAX_PHYS (4ULL * 1024 * 1024 * 1024)
 
 static inline uint64_t page_align_up(uint64_t addr)
 {
@@ -101,6 +130,21 @@ void init_pmm(boot_info_t *boot)
         boot->descriptor_size == 0)
     {
         log_failure("PMM", "init failed: bad boot_info\n");
+        return;
+    }
+
+    /* 固件交来的映射表三字段先验明再走：任一异常都明确报错停住，
+     * 避免顺着坏指针一路读进未映射区最后只剩一条缺页 panic */
+    log_success("PMM", "uefi map=0x%llx bytes=%llu desc_size=%llu\n",
+                (unsigned long long)boot->memory_map,
+                (unsigned long long)boot->memory_map_size,
+                (unsigned long long)boot->descriptor_size);
+    if (boot->memory_map == 0 || boot->memory_map_size == 0 ||
+        boot->memory_map_size > (16ULL << 20) ||
+        boot->descriptor_size < sizeof(memory_descriptor_t) ||
+        boot->descriptor_size > 256)
+    {
+        log_failure("PMM", "init failed: bad uefi memory map fields\n");
         return;
     }
 
@@ -151,6 +195,10 @@ void init_pmm(boot_info_t *boot)
 
     alloc->mark_used(0, PAGE_SIZE);
 
+    /* AP 启动跳板页：低内存中的页表页曾在此被分配，AP 启动写入跳板
+     * 代码时把该页的页表项覆写掉。整页预留给跳板独占。 */
+    alloc->mark_used(SMP_TRAMPOLINE_PHYS, SMP_TRAMPOLINE_PHYS + PAGE_SIZE);
+
     kernel_start = page_align_down((uint64_t)(uintptr_t)__bootstrap_start);
     kernel_end = page_align_up((uint64_t)(uintptr_t)__kernel_phys_end);
     alloc->mark_used(kernel_start, kernel_end);
@@ -183,48 +231,56 @@ uint64_t alloc_page()
 {
     const pmm_allocator_ops_t *alloc = pmm_allocator_current();
     uint64_t r;
+    uint64_t flags;
 
     if (alloc == NULL || alloc->alloc_page == NULL)
         return PMM_INVALID_ADDR;
 
+    flags = spin_lock_irqsave(&g_pmm_lock);
     r = alloc->alloc_page();
     if (r != PMM_INVALID_ADDR)
         refs_set(r, 1, 1);
+    spin_unlock_irqrestore(&g_pmm_lock, flags);
     return r;
 }
 
 void free_page(uint64_t page)
 {
-    const pmm_allocator_ops_t *alloc = pmm_allocator_current();
+    uint64_t flags;
 
-    if (alloc == NULL || alloc->free_page == NULL)
-        return;
-
-    alloc->free_page(page);
+    flags = spin_lock_irqsave(&g_pmm_lock);
+    free_page_locked(page);
+    spin_unlock_irqrestore(&g_pmm_lock, flags);
 }
 
 uint64_t alloc_pages(uint64_t n)
 {
     const pmm_allocator_ops_t *alloc = pmm_allocator_current();
     uint64_t r;
+    uint64_t flags;
 
     if (alloc == NULL || alloc->alloc_pages == NULL || n == 0)
         return PMM_INVALID_ADDR;
 
+    flags = spin_lock_irqsave(&g_pmm_lock);
     r = alloc->alloc_pages(n);
     if (r != PMM_INVALID_ADDR)
         refs_set(r, n, 1);
+    spin_unlock_irqrestore(&g_pmm_lock, flags);
     return r;
 }
 
 void free_pages(uint64_t page, uint64_t n)
 {
     const pmm_allocator_ops_t *alloc = pmm_allocator_current();
+    uint64_t flags;
 
     if (alloc == NULL || alloc->free_range == NULL || n == 0)
         return;
 
+    flags = spin_lock_irqsave(&g_pmm_lock);
     alloc->free_range(page, n);
+    spin_unlock_irqrestore(&g_pmm_lock, flags);
 }
 
 uint64_t pmm_total_pages()
