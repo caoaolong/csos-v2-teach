@@ -16,6 +16,7 @@ typedef struct
 } ttab_t;
 
 #define TFONT_MAX_TABS 16
+#define TF_GLYPHBUF_BYTES (64u * 1024u)
 
 /* 双字体面：0=ASCII 主面（Cascadia），1=CJK（Noto） */
 typedef struct
@@ -34,9 +35,17 @@ typedef struct
     uint32_t cmap4_off;
     uint32_t cmap4_len;
     uint16_t ascii_gid[95];
+    long fd;
+    uint8_t *loca;
+    uint8_t *hmtx;
+    uint8_t *cmap4_buf;
+    uint8_t scratch[1024]; /* 元数据等零碎小段的现读缓冲 */
+    uint8_t glyph[TF_GLYPHBUF_BYTES];
+    uint32_t glyph_off; /* glyph 缓冲当前覆盖的文件偏移与长度 */
+    uint32_t glyph_len;
 } tface_t;
 
-static tface_t g_face[2];
+static tface_t g_face[2] = {{.fd = -1}, {.fd = -1}};
 static int g_parsed;
 static int g_sel;
 
@@ -53,16 +62,145 @@ static int g_sel;
 #define g_desc (g_face[g_sel].desc)
 #define g_ascii_gid (g_face[g_sel].ascii_gid)
 
+/* 按需面的底层现读：从保持打开的 fd 把 [off, off+len) 读满进 dst */
+static int tf_read_at(tface_t *f, uint32_t off, uint8_t *dst, uint32_t len)
+{
+    uint32_t got = 0;
+
+    if (f == NULL || f->fd < 0)
+        return -1;
+    if (lseek((int)f->fd, (long)off, SEEK_SET) != (long)off)
+        return -1;
+    while (got < len)
+    {
+        long r = read((int)f->fd, dst + got, (unsigned long)(len - got));
+
+        if (r <= 0)
+            return -1;
+        got += (uint32_t)r;
+    }
+    return 0;
+}
+
+/* 全模块唯一的内存访问入口：成功返回指向 [off, off+len) 的指针，
+ * 越界或读失败返回 NULL（与驻留面时语义完全一致，上层调用点不感知）。
+ * 驻留面直接给整文件缓冲；按需面按区间派发：
+ *   cmap format4 子表 / loca / hmtx 三张小表驻留，glyf 字形数据现读
+ *   进 glyph 缓冲，其余零碎元数据限长现读进 scratch。 */
 static const uint8_t *tf_at_f(tface_t *f, uint32_t off, uint32_t len)
 {
     uint64_t end;
 
-    if (f == NULL || f->file == NULL)
+    if (f == NULL)
         return NULL;
     end = (uint64_t)off + (uint64_t)len;
     if (end > (uint64_t)f->fsize)
         return NULL;
-    return f->file + off;
+    if (f->fd < 0)
+    {
+        if (f->file == NULL)
+            return NULL;
+        return f->file + off;
+    }
+    /* ---- 以下为按需面 ---- */
+    if (len == 0)
+        return f->scratch;
+    /* 1) cmap format4 子表：解析期首次命中时整段读入并驻留，此后直供 */
+    if (f->cmap4_len != 0 && off >= f->cmap4_off &&
+        end <= (uint64_t)f->cmap4_off + f->cmap4_len)
+    {
+        if (f->cmap4_buf == NULL)
+        {
+            f->cmap4_buf = (uint8_t *)malloc(f->cmap4_len);
+            if (f->cmap4_buf == NULL)
+                return NULL;
+            if (tf_read_at(f, f->cmap4_off, f->cmap4_buf,
+                           f->cmap4_len) != 0)
+            {
+                free(f->cmap4_buf);
+                f->cmap4_buf = NULL;
+                return NULL;
+            }
+        }
+        return f->cmap4_buf + (off - f->cmap4_off);
+    }
+    /* 2) loca / hmtx 两张驻留小表（初始化时由 tf_stage_small_tables 填好，
+     *    没填上就说明本面不可用，直接判失败） */
+    {
+        int i;
+
+        for (i = 0; i < f->ntabs; i++)
+        {
+            uint8_t *staged;
+
+            if (f->tabs[i].tag == 0x6c6f6361u) /* 'loca' */
+                staged = f->loca;
+            else if (f->tabs[i].tag == 0x686d7478u) /* 'hmtx' */
+                staged = f->hmtx;
+            else
+                continue;
+            if (off >= f->tabs[i].off &&
+                end <= (uint64_t)f->tabs[i].off + f->tabs[i].len)
+            {
+                if (staged == NULL)
+                    return NULL;
+                return staged + (off - f->tabs[i].off);
+            }
+        }
+    }
+    /* 3) glyf 字形数据：现读进 glyph 缓冲（已覆盖的区间复用不重读） */
+    {
+        int i;
+
+        for (i = 0; i < f->ntabs; i++)
+        {
+            if (f->tabs[i].tag != 0x676c7966u) /* 'glyf' */
+                continue;
+            if (off >= f->tabs[i].off &&
+                end <= (uint64_t)f->tabs[i].off + f->tabs[i].len)
+            {
+                if (off < f->glyph_off ||
+                    end > (uint64_t)f->glyph_off + f->glyph_len)
+                {
+                    if (len > TF_GLYPHBUF_BYTES)
+                        return NULL;
+                    if (tf_read_at(f, off, f->glyph, len) != 0)
+                        return NULL;
+                    f->glyph_off = off;
+                    f->glyph_len = len;
+                }
+                return f->glyph + (off - f->glyph_off);
+            }
+            break;
+        }
+    }
+    /* 4) 其余零碎元数据（文件头、各表头、cmap 记录等解析期小段） */
+    if (len <= sizeof(f->scratch))
+    {
+        if (tf_read_at(f, off, f->scratch, len) != 0)
+            return NULL;
+        return f->scratch;
+    }
+    /* 5) 超出小缓冲、又不属于上面各驻留区间的整段读：整个解析流程里
+     * 只会发生在 tf_parse_cmap 首次整段取 format4 子表——它在取指针之后
+     * 才把区间记进 cmap4_off/len，因此这里在读入的同时顺手登记，
+     * 运行期再访问同区间即命中分支 1 的驻留。 */
+    if (len > 128u * 1024u)
+        return NULL;
+    free(f->cmap4_buf);
+    f->cmap4_buf = (uint8_t *)malloc(len);
+    if (f->cmap4_buf == NULL)
+        return NULL;
+    f->cmap4_off = off;
+    f->cmap4_len = len;
+    if (tf_read_at(f, off, f->cmap4_buf, len) != 0)
+    {
+        free(f->cmap4_buf);
+        f->cmap4_buf = NULL;
+        f->cmap4_len = 0;
+        return NULL;
+    }
+    return f->cmap4_buf;
 }
 
 static const uint8_t *tf_at(uint32_t off, uint32_t len)
@@ -98,6 +236,29 @@ static const ttab_t *tf_find_f(tface_t *f, uint32_t tag)
 static const ttab_t *tf_find(uint32_t tag)
 {
     return tf_find_f(&g_face[g_sel], tag);
+}
+
+/* 按需面：目录解析（tf_parse_dir）摸清各表位置后，把运行期高频随机
+ * 访问的 loca、hmtx 两张小表整段读入驻留（合计约百 KB 量级，一次读完）。
+ * cmap format4 子表的位置要等 tf_parse_cmap 选出最优子表后才定，
+ * 由 tf_at_f 在首次命中其区间时整段读入，不在此处处理。 */
+static int tf_stage_small_tables(tface_t *f)
+{
+    const ttab_t *t;
+
+    t = tf_find_f(f, 0x6c6f6361u); /* 'loca' */
+    if (t == NULL || t->len == 0)
+        return -1;
+    f->loca = (uint8_t *)malloc(t->len);
+    if (f->loca == NULL || tf_read_at(f, t->off, f->loca, t->len) != 0)
+        return -1;
+    t = tf_find_f(f, 0x686d7478u); /* 'hmtx' */
+    if (t == NULL || t->len == 0)
+        return -1;
+    f->hmtx = (uint8_t *)malloc(t->len);
+    if (f->hmtx == NULL || tf_read_at(f, t->off, f->hmtx, t->len) != 0)
+        return -1;
+    return 0;
 }
 
 #define TAG4(a, b, c, d) \
@@ -1463,6 +1624,30 @@ static void tf_unload(void)
         free(g_file);
         g_file = NULL;
     }
+    /* 按需面的驻留小表与保持打开的 fd 一并收尾
+     * （驻留面这些恒为 NULL/-1，无副作用） */
+    if (g_face[g_sel].loca != NULL)
+    {
+        free(g_face[g_sel].loca);
+        g_face[g_sel].loca = NULL;
+    }
+    if (g_face[g_sel].hmtx != NULL)
+    {
+        free(g_face[g_sel].hmtx);
+        g_face[g_sel].hmtx = NULL;
+    }
+    if (g_face[g_sel].cmap4_buf != NULL)
+    {
+        free(g_face[g_sel].cmap4_buf);
+        g_face[g_sel].cmap4_buf = NULL;
+    }
+    if (g_face[g_sel].fd >= 0)
+    {
+        close((int)g_face[g_sel].fd);
+        g_face[g_sel].fd = -1;
+    }
+    g_face[g_sel].glyph_off = 0;
+    g_face[g_sel].glyph_len = 0;
     g_fsize = 0;
     g_ntabs = 0;
     g_face[g_sel].parsed = 0;
@@ -1586,24 +1771,22 @@ void tfont_init(void)
         g_sel = 0;
         return;
     }
-    if (tf_load_file(fd, size) != 0)
-    {
-        log_failure("FONT", "read %s failed, CJK unavailable\n",
-                    TFONT_CJK_PATH);
-        close((int)fd);
-        g_sel = 0;
-        return;
-    }
-    close((int)fd);
-    log_success("FONT", "%s %ld bytes staged\n", TFONT_CJK_PATH, size);
-    if (tf_parse_dir() != 0 || tf_parse_head_maxp_hhea() != 0 ||
-        tf_parse_cmap() != 0)
+    /* 按需面：不再整文件读入（17MB 级整读是启动慢的主因之一）。
+     * fd 保持打开并记到面上——这是与驻留面最大的区别，成功路径不 close；
+     * 文件大小记入 fsize 供 tf_at_f 做边界检查。此后目录/表头经 scratch
+     * 现读解析，loca/hmtx 与 cmap 子表驻留，glyf 字形数据渲染时才现读。 */
+    g_face[1].fd = fd;
+    g_face[1].fsize = (uint32_t)size;
+    if (tf_parse_dir() != 0 || tf_stage_small_tables(&g_face[1]) != 0 ||
+        tf_parse_head_maxp_hhea() != 0 || tf_parse_cmap() != 0)
     {
         log_failure("FONT", "CJK parse failed, CJK unavailable\n");
         tf_unload();
         g_sel = 0;
         return;
     }
+    log_success("FONT", "%s %ld bytes on-demand (glyphs lazy)\n",
+                TFONT_CJK_PATH, size);
     g_face[1].parsed = 1;
     {
         uint16_t gid_z = tf_cjk_lookup(0x4E2Du);

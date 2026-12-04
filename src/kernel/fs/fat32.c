@@ -19,6 +19,7 @@
 #define FAT32_BAD 0x0ffffff7u
 
 #define FAT32_SECTOR 512u
+#define FAT32_RUN_MAX_SECS 256u
 #define FAT32_DATE 0x5c21u
 #define FAT32_TIME 0x0000u
 
@@ -68,6 +69,9 @@ typedef struct fat32_sb
     uint32_t data_start_lba; /* 数据区起始扇区 */
     uint32_t cluster_count;
     uint32_t clus_bytes;
+    uint32_t fat_cache_lba; /* 缓存覆盖的 FAT 扇区（相对卷首 LBA） */
+    int fat_cache_ok;
+    uint8_t fat_cache[FAT32_SECTOR];
     uint32_t next_free; /* 空闲簇提示 */
     uint32_t free_count;
     int free_known;
@@ -115,18 +119,35 @@ static void fat32_free_chain(fat32_sb_t *sb, uint32_t first);
 static uint32_t fat32_chain_count(fat32_chain_t *ch);
 static int fat32_chain_at2(fat32_chain_t *ch, uint32_t index, uint32_t *out);
 
+static int fat32_read_secs(fat32_sb_t *sb, uint32_t lba, uint32_t secs,
+                           void *buf)
+{
+    if (!sb->dev || !sb->dev->bops || !sb->dev->bops->read_blocks ||
+        secs == 0)
+        return FAT32_ERR_IO;
+    return sb->dev->bops->read_blocks(sb->dev, (uint64_t)sb->base_lba + lba,
+                                      secs, buf);
+}
+
+static int fat32_write_secs(fat32_sb_t *sb, uint32_t lba, uint32_t secs,
+                            const void *buf)
+{
+    if (!sb->dev || !sb->dev->bops || !sb->dev->bops->write_blocks ||
+        secs == 0)
+        return FAT32_ERR_IO;
+    return sb->dev->bops->write_blocks(sb->dev,
+                                       (uint64_t)sb->base_lba + lba, secs,
+                                       buf);
+}
+
 static int fat32_read_sec(fat32_sb_t *sb, uint32_t lba, void *buf)
 {
-    if (!sb->dev || !sb->dev->bops || !sb->dev->bops->read_blocks)
-        return FAT32_ERR_IO;
-    return sb->dev->bops->read_blocks(sb->dev, (uint64_t)sb->base_lba + lba, 1, buf);
+    return fat32_read_secs(sb, lba, 1, buf);
 }
 
 static int fat32_write_sec(fat32_sb_t *sb, uint32_t lba, const void *buf)
 {
-    if (!sb->dev || !sb->dev->bops || !sb->dev->bops->write_blocks)
-        return FAT32_ERR_IO;
-    return sb->dev->bops->write_blocks(sb->dev, (uint64_t)sb->base_lba + lba, 1, buf);
+    return fat32_write_secs(sb, lba, 1, buf);
 }
 
 static uint32_t fat32_clus_lba(fat32_sb_t *sb, uint32_t clus)
@@ -141,16 +162,20 @@ static int fat32_clus_valid(fat32_sb_t *sb, uint32_t c)
 
 static uint32_t fat32_fat_get(fat32_sb_t *sb, uint32_t clus)
 {
-    uint8_t sec[FAT32_SECTOR];
     uint32_t off = clus * 4;
     uint32_t secno = off / FAT32_SECTOR;
     uint32_t so = off % FAT32_SECTOR;
     uint32_t fatno = sb->mirror ? 0 : sb->active_fat;
     uint32_t lba = sb->fat_start_lba + fatno * sb->fat_secs + secno;
 
-    if (fat32_read_sec(sb, lba, sec) != 0)
-        return FAT32_EOC;
-    return rd32(sec + so) & FAT32_FAT_MASK;
+    if (!sb->fat_cache_ok || sb->fat_cache_lba != lba)
+    {
+        if (fat32_read_sec(sb, lba, sb->fat_cache) != 0)
+            return FAT32_EOC;
+        sb->fat_cache_lba = lba;
+        sb->fat_cache_ok = 1;
+    }
+    return rd32(sb->fat_cache + so) & FAT32_FAT_MASK;
 }
 
 static int fat32_fat_set(fat32_sb_t *sb, uint32_t clus, uint32_t val)
@@ -175,6 +200,8 @@ static int fat32_fat_set(fat32_sb_t *sb, uint32_t clus, uint32_t val)
         if (fat32_write_sec(sb, lba, sec) != 0)
             return FAT32_ERR_IO;
     }
+    /* FAT 表刚被改过：让读缓存整体失效，下次 fat_get 重新填充，防读旧值 */
+    sb->fat_cache_ok = 0;
     return FAT32_OK;
 }
 
@@ -334,28 +361,70 @@ static int fat32_chain_read(fat32_chain_t *ch, uint64_t off, void *buf, uint32_t
     fat32_sb_t *sb = ch->sb;
     uint8_t *p = (uint8_t *)buf;
     uint8_t sec[FAT32_SECTOR];
+    uint32_t clus;
+    uint32_t within;
+
+    /* 首簇按链定位一次，之后靠本地顺链推进，避免逐扇区重查 */
+    clus = fat32_chain_at(ch, (uint32_t)(off / sb->clus_bytes));
+    if (!fat32_clus_valid(sb, clus))
+        return FAT32_ERR_IO;
+    within = (uint32_t)(off % sb->clus_bytes);
 
     while (len)
     {
-        uint32_t ci = (uint32_t)(off / sb->clus_bytes);
-        uint32_t within = (uint32_t)(off % sb->clus_bytes);
-        uint32_t clus = fat32_chain_at(ch, ci);
-        uint32_t sec_in, so, lba, n;
+        uint32_t sec_in = within / FAT32_SECTOR;
+        uint32_t so = within % FAT32_SECTOR;
+        uint32_t n;
 
-        if (!fat32_clus_valid(sb, clus))
-            return FAT32_ERR_IO;
-        sec_in = within / FAT32_SECTOR;
-        so = within % FAT32_SECTOR;
-        lba = fat32_clus_lba(sb, clus) + sec_in;
-        n = FAT32_SECTOR - so;
-        if (n > len)
-            n = len;
-        if (fat32_read_sec(sb, lba, sec) != 0)
-            return FAT32_ERR_IO;
-        kernel_memcpy(p, sec + so, n);
+        if (so != 0 || len < FAT32_SECTOR)
+        {
+            /* 段首未对齐扇区边界、或只剩不足一扇区的尾巴：
+             * 单扇区经中转缓冲拷出需要的部分 */
+            n = FAT32_SECTOR - so;
+            if (n > len)
+                n = len;
+            if (fat32_read_sec(sb, fat32_clus_lba(sb, clus) + sec_in, sec) != 0)
+                return FAT32_ERR_IO;
+            kernel_memcpy(p, sec + so, n);
+        }
+        else
+        {
+            /* 已对齐：从当前簇剩余扇区起，沿链并入物理连续的后续簇，
+             * 整段一次读进目标缓冲（上限见 FAT32_RUN_MAX_SECS） */
+            uint32_t secs = sb->sec_per_clus - sec_in;
+            uint32_t cur = clus;
+
+            while (secs < FAT32_RUN_MAX_SECS)
+            {
+                uint32_t next = fat32_fat_get(sb, cur);
+
+                if (next != cur + 1)
+                    break;
+                secs += sb->sec_per_clus;
+                cur = next;
+            }
+            if (secs > FAT32_RUN_MAX_SECS)
+                secs = FAT32_RUN_MAX_SECS;
+            if (secs > len / FAT32_SECTOR)
+                secs = len / FAT32_SECTOR;
+            if (fat32_read_secs(sb, fat32_clus_lba(sb, clus) + sec_in, secs, p) != 0)
+                return FAT32_ERR_IO;
+            n = secs * FAT32_SECTOR;
+        }
         off += n;
         p += n;
         len -= n;
+        if (len == 0)
+            break;
+        /* 仍有数据待读才跨簇推进（避免在文件尾把正常 EOC 当 I/O 错） */
+        within += n;
+        while (within >= sb->clus_bytes)
+        {
+            within -= sb->clus_bytes;
+            clus = fat32_fat_get(sb, clus);
+            if (!fat32_clus_valid(sb, clus))
+                return FAT32_ERR_IO;
+        }
     }
     return FAT32_OK;
 }
@@ -401,17 +470,24 @@ static int fat32_chain_write(fat32_chain_t *ch, uint64_t off, const void *buf, u
         sec_in = within / FAT32_SECTOR;
         so = within % FAT32_SECTOR;
         lba = fat32_clus_lba(sb, clus) + sec_in;
-        n = FAT32_SECTOR - so;
-        if (n > len)
-            n = len;
 
-        if (so == 0 && n == FAT32_SECTOR)
+        if (so == 0 && len >= FAT32_SECTOR)
         {
-            if (fat32_write_sec(sb, lba, p) != 0)
+            uint32_t secs = sb->sec_per_clus - sec_in;
+
+            if (secs > FAT32_RUN_MAX_SECS)
+                secs = FAT32_RUN_MAX_SECS;
+            if (secs > len / FAT32_SECTOR)
+                secs = len / FAT32_SECTOR;
+            if (fat32_write_secs(sb, lba, secs, p) != 0)
                 return FAT32_ERR_IO;
+            n = secs * FAT32_SECTOR;
         }
         else
         {
+            n = FAT32_SECTOR - so;
+            if (n > len)
+                n = len;
             if (fat32_read_sec(sb, lba, sec) != 0)
                 return FAT32_ERR_IO;
             kernel_memcpy(sec + so, (void *)p, n);
@@ -1341,6 +1417,7 @@ static int fat32_mount(vfs_mount_t *m, const char *dev)
     sb->data_start_lba = sb->fat_start_lba + sb->num_fats * sb->fat_secs;
     sb->next_free = 2;
     sb->free_known = 0;
+    sb->fat_cache_ok = 0;
 
     if (sb->fs_info_sec)
     {

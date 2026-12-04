@@ -28,6 +28,8 @@ static uint32_t s_cx;
 static uint32_t s_cy;
 static int s_ready;
 static int s_detached;
+
+static int s_splash_hold;
 static spinlock_t s_lock = SPINLOCK_INIT;
 
 static char *s_text;
@@ -422,6 +424,10 @@ void fb_console_init_boot(boot_info_t *boot)
     con_text_alloc_locked(s_cols, s_rows);
     con_fill(s_top, s_height, s_bg);
     s_ready = 1;
+    /* LOGO 已在屏上：自此刻起进入闪屏保持，直到 attach/clear_full 把
+     * 控制台召回前台，期间的屏幕交给 LOGO 静态停留，再由 compositor
+     * 的第一帧桌面直接覆盖 */
+    s_splash_hold = 1;
     s_cursor_enabled = 1;
     s_cursor_phase = 0;
     con_cursor_restart_locked();
@@ -439,7 +445,7 @@ void fb_console_write(const void *buf, uint64_t len)
         return;
 
     flags = spin_lock_irqsave(&s_lock);
-    if (!s_ready || s_detached)
+    if (!s_ready || s_detached || s_splash_hold)
     {
         spin_unlock_irqrestore(&s_lock, flags);
         return;
@@ -459,7 +465,7 @@ void fb_console_tick()
     int painted = 0;
 
     flags = spin_lock_irqsave(&s_lock);
-    if (!s_ready || s_detached)
+    if (!s_ready || s_detached || s_splash_hold)
     {
         spin_unlock_irqrestore(&s_lock, flags);
         return;
@@ -500,8 +506,11 @@ void fb_console_clear_full()
     uint64_t flags;
 
     flags = spin_lock_irqsave(&s_lock);
-    if (!s_ready || s_detached)
+    if (!s_ready || s_detached || s_splash_hold)
     {
+        /* 闪屏保持期（新用户程序即将进场、桌面尚未接管的启动交接）不清屏：
+         * 保持 LOGO 停留到 compositor 首帧桌面直接覆盖，这里清屏只会
+         * 在中间留一截没有 LOGO 也没有桌面的纯黑窗口期 */
         spin_unlock_irqrestore(&s_lock, flags);
         return;
     }
@@ -563,6 +572,9 @@ void fb_console_attach()
         spin_unlock_irqrestore(&s_lock, flags);
         return;
     }
+    /* 控制台被召回前台（compositor 释放帧缓冲）：解除闪屏保持，
+     * 把文本缓冲已有的内容重绘上屏，新日志自此恢复上行显示 */
+    s_splash_hold = 0;
     s_detached = 0;
     con_repaint_locked();
     con_cursor_restart_locked();
@@ -635,6 +647,7 @@ void fb_console_panic_page(const char *title, const char *msg)
         return;
     }
     s_detached = 0;
+    s_splash_hold = 0;
 
     con_reset_full_locked(fb_pack_pixel(PANIC_BG_RGB, s_format));
     s_cursor_enabled = 0;
@@ -688,7 +701,7 @@ void fb_console_puts(const char *s)
         return;
 
     flags = spin_lock_irqsave(&s_lock);
-    if (!s_ready || s_detached)
+    if (!s_ready || s_detached || s_splash_hold)
     {
         spin_unlock_irqrestore(&s_lock, flags);
         return;

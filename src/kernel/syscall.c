@@ -12,6 +12,7 @@
 #include <kernel/sched.h>
 #include <kernel/fs/vfs.h>
 #include <kernel/gfx/console.h>
+#include <kernel/gpu/display.h>
 #include <kernel/gpu/bochs.h>
 #include <kernel/gpu/virtio_gpu.h>
 #include <kernel/user.h>
