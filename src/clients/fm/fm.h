@@ -64,6 +64,24 @@ int fm_goto_prefix(unsigned long len);
 int fm_enter_mount(int k);
 int fm_mount_at(int k);
 
+/* ---- 增删改（nav.c + main.c） ---- */
+#define FM_PROMPT_NONE 0
+#define FM_PROMPT_MKDIR 1
+#define FM_PROMPT_RENAME 2
+#define FM_PROMPT_DELETE 3
+#define FM_PROMPT_MAX 64
+
+extern int g_prompt_kind;
+extern char g_prompt_buf[FM_PROMPT_MAX];
+extern unsigned long g_prompt_len;
+extern int g_shift;
+
+int fm_reload(void);
+int fm_sel_path(char *out, unsigned long cap, int *is_dir);
+void fm_status_set(const char *msg);
+int fm_prompt_begin(int kind);
+int fm_prompt_key(uint16_t code);
+
 /* ---- 绘制（ui.c） ---- */
 int send_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
 int send_text(uint32_t x, uint32_t y, uint32_t color,

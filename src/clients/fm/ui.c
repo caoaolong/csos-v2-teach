@@ -505,6 +505,42 @@ int draw_status_row(void)
     p.border = 0x00111118u;
     p.surround = FM_BG;
     cw_panel_paint(&p);
+    if (g_prompt_kind != FM_PROMPT_NONE)
+    {
+        /* 模态输入行：前缀 + 编辑缓冲 + 光标；删除项只认 Enter/Esc */
+        const char *pre = "mkdir: ";
+        const char *suffix = "_";
+        unsigned long i;
+
+        if (g_prompt_kind == FM_PROMPT_RENAME)
+            pre = "rename: ";
+        else if (g_prompt_kind == FM_PROMPT_DELETE)
+        {
+            pre = "delete ";
+            suffix = "? Enter=yes Esc=no";
+        }
+        for (i = 0; pre[i] != '\0' && n + 1 < sizeof(buf); i++)
+            buf[n++] = pre[i];
+        if (g_prompt_kind == FM_PROMPT_DELETE)
+        {
+            if (g_sel >= 0 && g_sel < g_nents)
+            {
+                const char *nm = g_ents[g_sel].name;
+
+                for (i = 0; nm[i] != '\0' && n + 1 < sizeof(buf); i++)
+                    buf[n++] = nm[i];
+            }
+        }
+        else
+        {
+            for (i = 0; i < g_prompt_len && n + 1 < sizeof(buf); i++)
+                buf[n++] = g_prompt_buf[i];
+        }
+        for (i = 0; suffix[i] != '\0' && n + 1 < sizeof(buf); i++)
+            buf[n++] = suffix[i];
+        cw_text(4, y, FM_FG, buf, n);
+        return 0;
+    }
     if (g_status[0] != '\0')
     {
         while (g_status[n] != '\0' && n + 1 < sizeof(buf))

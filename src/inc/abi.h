@@ -26,6 +26,11 @@
 #define SYS_GETDENTS 21
 #define SYS_PARTS 22
 #define SYS_MODESET 23
+#define SYS_UNLINK 24
+#define SYS_RENAME 25
+#define SYS_MKDIR 26
+#define SYS_RMDIR 27
+#define SYS_STAT 28
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1
@@ -61,5 +66,9 @@
 #define ERANGE 34
 #define EIO 5
 #define ENODEV 19
+#define EBUSY 16
+#define ENOSPC 28
+#define ENOTEMPTY 39
+#define ENOTSUP 95
 
 #endif

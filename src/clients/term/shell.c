@@ -528,7 +528,7 @@ static int shell_run_line(void)
         return shell_prompt();
     if (strcmp(g_argv[0], "help") == 0)
     {
-        if (term_puts("builtins: help echo clear pid cd pwd exit\nrun: ls cat (/bin/…), abs path\nkeys: up/down hist, left/right, ctrl+a/e/u, tab complete\n") != 0)
+        if (term_puts("builtins: help echo clear pid cd pwd exit\nrun: ls cat rm mkdir mv (/bin/…), abs path\nkeys: up/down hist, left/right, ctrl+a/e/u, tab complete\n") != 0)
             return -1;
         return shell_prompt();
     }
@@ -550,7 +550,7 @@ static int shell_run_line(void)
     if (strcmp(g_argv[0], "clear") == 0)
     {
         term_reset();
-        if (full_redraw() != 0)
+        if (screen_clear() != 0)
             return -1;
         return shell_prompt();
     }

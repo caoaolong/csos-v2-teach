@@ -33,3 +33,5 @@ qemu\hda-contents
 node_modules/
 package.json
 package-lock.json
+
+.workbuddy/

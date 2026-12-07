@@ -69,6 +69,7 @@ static const uint16_t g_hid_to_key[256] = {
     [0x43] = INPUT_KEY_F10,
     [0x44] = INPUT_KEY_F11,
     [0x45] = INPUT_KEY_F12,
+    [0x4C] = INPUT_KEY_DELETE,
     [0x4F] = INPUT_KEY_RIGHT,
     [0x50] = INPUT_KEY_LEFT,
     [0x51] = INPUT_KEY_DOWN,

@@ -286,6 +286,52 @@ int fm_enter_mount(int k)
     return 0;
 }
 
+void fm_status_set(const char *msg)
+{
+    unsigned long i;
+
+    for (i = 0; i + 1 < FM_PATH_MAX && msg[i] != '\0'; i++)
+        g_status[i] = msg[i];
+    g_status[i] = '\0';
+}
+
+/* 重读当前目录：原地刷新（改名/删除/新建后调用），挂载根盘则重取分区表 */
+int fm_reload(void)
+{
+    if (g_is_root)
+    {
+        fm_to_root();
+        return 0;
+    }
+    return list_current();
+}
+
+/* 取当前选中项的完整路径；根视图（分区列表）没有文件路径，回 -1 */
+int fm_sel_path(char *out, unsigned long cap, int *is_dir)
+{
+    unsigned long pl;
+    unsigned long nl;
+    unsigned long i;
+    const char *name;
+
+    if (g_is_root || g_sel < 0 || g_sel >= g_nents)
+        return -1;
+    name = g_ents[g_sel].name;
+    pl = strlen(g_path);
+    nl = strlen(name);
+    if (pl + 1 + nl + 1 > cap)
+        return -1;
+    for (i = 0; i < pl; i++)
+        out[i] = g_path[i];
+    if (pl == 0 || out[pl - 1] != '/')
+        out[pl++] = '/';
+    for (i = 0; i <= nl; i++)
+        out[pl + i] = name[i];
+    if (is_dir)
+        *is_dir = g_ents[g_sel].is_dir ? 1 : 0;
+    return 0;
+}
+
 int fm_goto_prefix(unsigned long len)
 {
     unsigned long l = strlen(g_path);

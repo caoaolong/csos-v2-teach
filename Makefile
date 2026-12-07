@@ -34,6 +34,11 @@ FONT_CJK_SRC = qemu/hda-contents/fonts/cjk.ttf
 FONT_CJK_DST = /fonts/cjk.ttf
 LS_DST     = /bin/ls
 CAT_DST    = /bin/cat
+RM_DST     = /bin/rm
+MKDIR_DST  = /bin/mkdir
+MV_DST     = /bin/mv
+RMDIR_DST  = /bin/rmdir
+TOUCH_DST  = /bin/touch
 
 # 调试路径统一映射为虚拟前缀 /csos：各机器克隆目录不同，映射后调试路径一致，
 # .vscode/launch.json 的 sourceFileMap（/csos -> ${workspaceFolder}）才能跨机器通用。
@@ -52,7 +57,7 @@ KERNEL_OBJS   = $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_S)) \
                 $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_C))
 KERNEL_DEPS   = $(KERNEL_OBJS:.o=.d)
 
-all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF)
+all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF)
 
 -include $(KERNEL_DEPS)
 -include $(INIT_DEPS)
@@ -80,7 +85,7 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -92,6 +97,11 @@ master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) 
 	cp -f $(SETTINGS_ELF) qemu/hda-contents/settings.elf
 	cp -f $(LS_ELF) qemu/hda-contents/ls.elf
 	cp -f $(CAT_ELF) qemu/hda-contents/cat.elf
+	cp -f $(RM_ELF) qemu/hda-contents/rm.elf
+	cp -f $(MKDIR_ELF) qemu/hda-contents/mkdir.elf
+	cp -f $(MV_ELF) qemu/hda-contents/mv.elf
+	cp -f $(RMDIR_ELF) qemu/hda-contents/rmdir.elf
+	cp -f $(TOUCH_ELF) qemu/hda-contents/touch.elf
 
 install-init: $(INIT_ELF)
 	$(CSFS) $(INIT_IMG) cp $(INIT_ELF) $(INIT_DST) --partition $(INIT_PART) --mkdirs --overwrite
@@ -129,6 +139,21 @@ install-ls: $(LS_ELF)
 
 install-cat: $(CAT_ELF)
 	$(CSFS) $(INIT_IMG) cp $(CAT_ELF) $(CAT_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+install-rm: $(RM_ELF)
+	$(CSFS) $(INIT_IMG) cp $(RM_ELF) $(RM_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+install-mkdir: $(MKDIR_ELF)
+	$(CSFS) $(INIT_IMG) cp $(MKDIR_ELF) $(MKDIR_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+install-mv: $(MV_ELF)
+	$(CSFS) $(INIT_IMG) cp $(MV_ELF) $(MV_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+install-rmdir: $(RMDIR_ELF)
+	$(CSFS) $(INIT_IMG) cp $(RMDIR_ELF) $(RMDIR_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+install-touch: $(TOUCH_ELF)
+	$(CSFS) $(INIT_IMG) cp $(TOUCH_ELF) $(TOUCH_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
 VBOX_OUT = qemu/vbox
 VM_NAME ?= CSOS

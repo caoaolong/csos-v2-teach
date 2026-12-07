@@ -192,6 +192,67 @@ long getcwd(char *buf, unsigned long size)
     return 0;
 }
 
+long unlink(const char *path)
+{
+    long r = syscall1(SYS_UNLINK, (long)path);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+long rename(const char *from, const char *to)
+{
+    long r = syscall2(SYS_RENAME, (long)from, (long)to);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+long mkdir(const char *path, int mode)
+{
+    long r = syscall1(SYS_MKDIR, (long)path);
+
+    (void)mode;
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+long rmdir(const char *path)
+{
+    long r = syscall1(SYS_RMDIR, (long)path);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+long stat(const char *path, csos_stat_t *out)
+{
+    long r = syscall2(SYS_STAT, (long)path, (long)out);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
 long getdents(const char *path, void *buf, unsigned long cap)
 {
     long r = syscall3(SYS_GETDENTS, (long)path, (long)buf, (long)cap);

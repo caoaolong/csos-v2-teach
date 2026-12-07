@@ -61,6 +61,10 @@ typedef struct fs_driver
     int (*stat)(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint32_t *is_dir_out);
     int (*mkdir)(vfs_mount_t *m, const char *rel);
     int (*rmdir)(vfs_mount_t *m, const char *rel);
+    /* 删普通文件 / 改名（含跨目录移动）：两者都作用在同一挂载点内。
+     * NULL=不支持，vfs 层统一回 VFS_ERR_NOTSUP */
+    int (*unlink)(vfs_mount_t *m, const char *rel);
+    int (*rename)(vfs_mount_t *m, const char *from, const char *to);
     int (*mkfifo)(vfs_mount_t *m, const char *rel); /* 建命名管道；NULL=不支持 */
     int (*opendir)(vfs_mount_t *m, const char *rel, vfs_dir_t *d);
     int (*readdir)(vfs_dir_t *d, vfs_dirent_t *out);
@@ -115,6 +119,9 @@ int vfs_stat(const char *path, uint64_t *size_out, uint32_t *is_dir_out);
 
 int vfs_mkdir(const char *path);
 int vfs_rmdir(const char *path);
+int vfs_unlink(const char *path);
+/* 改名/移动：两个路径必须落在同一挂载点（跨设备回 VFS_ERR_NOTSUP） */
+int vfs_rename(const char *from, const char *to);
 int vfs_mkfifo(const char *path);
 int vfs_opendir(const char *path, vfs_dir_t **out);
 int vfs_readdir(vfs_dir_t *d, vfs_dirent_t *out);

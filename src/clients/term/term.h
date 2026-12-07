@@ -65,6 +65,8 @@ int draw_status(void);
 int cursor_hide(void);
 int cursor_show(void);
 int full_redraw(void);
+/* 清屏快路径：整窗一次 FILL + 状态栏，避免逐行重画塞满 cmd 管道 */
+int screen_clear(void);
 void scroll_up(void);
 int term_putc(char ch);
 int term_puts(const char *s);

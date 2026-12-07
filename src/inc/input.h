@@ -103,6 +103,7 @@ typedef struct input_event
 #define INPUT_KEY_RIGHT 106
 #define INPUT_KEY_UP 103
 #define INPUT_KEY_DOWN 108
+#define INPUT_KEY_DELETE 111
 
 #define INPUT_KEY_PRESS 1
 #define INPUT_KEY_RELEASE 0

@@ -69,11 +69,20 @@ int main()
                     uint32_t sc = nw->scale < 1 ? 1 : nw->scale;
                     uint32_t ocols = g_cols;
                     uint32_t orows = g_rows;
+                    uint32_t oww = g_ww;
+                    uint32_t owh = g_wh;
 
                     if (sc > 4)
                         sc = 4;
                     g_cw = COMP_FONT_W * sc;
                     g_ch = COMP_FONT_H * sc;
+                    /* 客户区几何必须跟着 GEOM 一起更新：full_redraw 用
+                       g_ww/g_wh 铺整窗背景，漏更新会让放大后的窗口只在
+                       旧尺寸范围内清屏，右侧/下方留下未初始化的窗口缓冲区 */
+                    g_wx = nw->x;
+                    g_wy = nw->y;
+                    g_ww = nw->w;
+                    g_wh = nw->h;
                     g_cols = nw->w / g_cw;
                     g_rows = nw->h / g_ch;
                     if (g_cols > TERM_MAX_COLS)
@@ -88,7 +97,8 @@ int main()
                         g_cx = g_cols - 1;
                     if (g_cy >= g_rows)
                         g_cy = g_rows - 2;
-                    if (g_cols != ocols || g_rows != orows)
+                    if (g_cols != ocols || g_rows != orows ||
+                        g_ww != oww || g_wh != owh)
                     {
                         g_line_len = 0;
                         if (full_redraw() != 0)

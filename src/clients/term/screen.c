@@ -227,15 +227,32 @@ int draw_cell(uint32_t cx, uint32_t cy)
                      &g_screen[cy][cx], 1);
 }
 
-int draw_row(uint32_t cy)
+static int draw_row_ex(uint32_t cy, int fill_bg)
 {
     unsigned long x = 0;
     uint32_t cells = 0;
+    int any = 0;
 
     if (cy + 1 >= g_rows)
         return 0;
-    if (send_fill(cell_x(0), cell_y(cy), g_cols * g_cw, g_ch, TERM_BG) != 0)
-        return -1;
+    for (x = 0; x < g_cols; x++)
+    {
+        if (g_screen[cy][x] != ' ')
+        {
+            any = 1;
+            break;
+        }
+    }
+    if (fill_bg)
+    {
+        if (send_fill(cell_x(0), cell_y(cy), g_cols * g_cw, g_ch,
+                      TERM_BG) != 0)
+            return -1;
+    }
+    /* 整窗已铺背景时，全空行无需再发一条空文本 */
+    if (!any)
+        return 0;
+    x = 0;
     while (x < g_cols)
     {
         uint32_t c = g_attr[cy][x];
@@ -276,6 +293,11 @@ int draw_row(uint32_t cy)
         x = j;
     }
     return 0;
+}
+
+int draw_row(uint32_t cy)
+{
+    return draw_row_ex(cy, 1);
 }
 
 int draw_status(void)
@@ -383,25 +405,44 @@ int cursor_show(void)
 int full_redraw(void)
 {
     uint32_t cy;
-    uint32_t rx;
-    uint32_t bw;
 
     g_cursor_on = 0;
-    rx = cell_x(g_cols);
-    bw = cell_y(g_rows);
-    if (g_ww > 0 && rx < g_ww)
+    /* 整个客户区只发一条 FILL 铺底，代替每行一条 FILL + 空行文本：
+       消息数从 2×行数 降到 1+有字行数，避免一次性写满 cmd 管道 */
+    if (g_ww > 0 && g_wh > 0)
     {
-        if (send_fill(rx, 0, g_ww - rx, g_wh, TERM_BG) != 0)
-            return -1;
-    }
-    if (g_wh > 0 && bw < g_wh)
-    {
-        if (send_fill(0, bw, g_ww, g_wh - bw, TERM_BG) != 0)
+        if (send_fill(0, 0, g_ww, g_wh, TERM_BG) != 0)
             return -1;
     }
     for (cy = 0; cy + 1 < g_rows; cy++)
     {
-        if (draw_row(cy) != 0)
+        if (draw_row_ex(cy, 0) != 0)
+            return -1;
+    }
+    return draw_status();
+}
+
+/* 清屏快路径：一条整窗 FILL 代替逐行重画（full_redraw 会在 clear 时
+   发近百条消息，阻塞写满 cmd 管道，表现为终端长时间无响应）。 */
+int screen_clear(void)
+{
+    uint32_t y;
+    uint32_t x;
+
+    for (y = 0; y < TERM_MAX_ROWS; y++)
+    {
+        for (x = 0; x < TERM_MAX_COLS; x++)
+        {
+            g_screen[y][x] = ' ';
+            g_attr[y][x] = TERM_FG;
+        }
+    }
+    g_cx = 0;
+    g_cy = 0;
+    g_cursor_on = 0;
+    if (g_ww > 0 && g_wh > 0)
+    {
+        if (send_fill(0, 0, g_ww, g_wh, TERM_BG) != 0)
             return -1;
     }
     return draw_status();

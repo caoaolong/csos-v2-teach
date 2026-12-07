@@ -8,6 +8,11 @@
 static int g_frame_inflight;
 static int g_expose_pending;
 
+int g_prompt_kind;
+char g_prompt_buf[FM_PROMPT_MAX];
+unsigned long g_prompt_len;
+int g_shift;
+
 int g_ax;
 int g_ay;
 uint32_t g_mbuttons;
@@ -23,6 +28,8 @@ static int click_at(int cx, int cy, uint64_t now_ms)
     uint32_t uy = (uint32_t)cy;
     int dirty = 0;
 
+    if (g_prompt_kind != FM_PROMPT_NONE)
+        return 0;
     if (ux >= g_ww || uy >= g_wh)
         return 0;
     if (uy < g_ch)
@@ -125,9 +132,222 @@ static int click_at(int cx, int cy, uint64_t now_ms)
     return 0;
 }
 
+static int join_path(const char *dir, const char *name, char *out, unsigned long cap)
+{
+    unsigned long dl = strlen(dir);
+    unsigned long nl = strlen(name);
+    unsigned long i;
+
+    if (dl + 1 + nl + 1 > cap)
+        return -1;
+    for (i = 0; i < dl; i++)
+        out[i] = dir[i];
+    if (dl == 0 || out[dl - 1] != '/')
+        out[dl++] = '/';
+    for (i = 0; i <= nl; i++)
+        out[dl + i] = name[i];
+    return 0;
+}
+
+/* 操作后把选中行落到目标名字上，省得用户再翻一遍 */
+static void select_by_name(const char *name)
+{
+    long i;
+
+    for (i = 0; i < g_nents; i++)
+    {
+        if (strcmp(g_ents[i].name, name) == 0)
+        {
+            g_sel = i;
+            fm_clamp_view();
+            return;
+        }
+    }
+}
+
+static void report_errno(const char *what, const char *name)
+{
+    char msg[FM_PATH_MAX];
+    unsigned long n = 0;
+    const char *p;
+    const char *tail;
+
+    for (p = what; *p != '\0' && n + 2 < sizeof(msg); p++)
+        msg[n++] = *p;
+    msg[n++] = ' ';
+    for (p = name; *p != '\0' && n + 2 < sizeof(msg); p++)
+        msg[n++] = *p;
+    msg[n++] = ':';
+    msg[n] = '\0';
+
+    if (errno == EEXIST)
+        tail = " exists";
+    else if (errno == ENOENT)
+        tail = " not found";
+    else if (errno == ENOTEMPTY)
+        tail = " dir not empty";
+    else if (errno == EISDIR)
+        tail = " is a dir";
+    else if (errno == ENOTSUP)
+        tail = " read-only fs";
+    else if (errno == ENOSPC)
+        tail = " disk full";
+    else if (errno == EBUSY)
+        tail = " in use";
+    else
+        tail = " failed";
+    for (p = tail; *p != '\0' && n + 1 < sizeof(msg); p++)
+        msg[n++] = *p;
+    msg[n] = '\0';
+    fm_status_set(msg);
+}
+
+static int prompt_commit(void)
+{
+    char path[FM_PATH_MAX];
+    char target[FM_PATH_MAX];
+    int is_dir = 0;
+
+    g_prompt_buf[g_prompt_len] = '\0';
+    if (g_prompt_len == 0)
+        return -1;
+
+    if (g_prompt_kind == FM_PROMPT_MKDIR)
+    {
+        if (join_path(g_path, g_prompt_buf, path, sizeof(path)) != 0)
+        {
+            fm_status_set("mkdir: name too long");
+            return -1;
+        }
+        if (mkdir(path, 0755) != 0)
+        {
+            report_errno("mkdir", g_prompt_buf);
+            return -1;
+        }
+        fm_reload();
+        select_by_name(g_prompt_buf);
+        fm_status_set("created");
+        return 0;
+    }
+
+    if (fm_sel_path(path, sizeof(path), &is_dir) != 0)
+        return -1;
+
+    if (g_prompt_kind == FM_PROMPT_RENAME)
+    {
+        if (join_path(g_path, g_prompt_buf, target, sizeof(target)) != 0)
+        {
+            fm_status_set("rename: name too long");
+            return -1;
+        }
+        if (rename(path, target) != 0)
+        {
+            report_errno("rename", g_prompt_buf);
+            return -1;
+        }
+        fm_reload();
+        select_by_name(g_prompt_buf);
+        fm_status_set("renamed");
+        return 0;
+    }
+
+    if (is_dir)
+    {
+        if (rmdir(path) != 0)
+        {
+            report_errno("rmdir", g_prompt_buf);
+            return -1;
+        }
+    }
+    else if (unlink(path) != 0)
+    {
+        report_errno("rm", g_prompt_buf);
+        return -1;
+    }
+    fm_reload();
+    fm_status_set("deleted");
+    return 0;
+}
+
+int fm_prompt_begin(int kind)
+{
+    const char *name;
+
+    g_prompt_kind = FM_PROMPT_NONE;
+    g_prompt_len = 0;
+    g_prompt_buf[0] = '\0';
+    if (kind == FM_PROMPT_NONE)
+        return 0;
+    if (g_is_root || g_sel < 0 || g_sel >= g_nents)
+    {
+        fm_status_set("select an item first");
+        return -1;
+    }
+    name = g_ents[g_sel].name;
+    if (kind == FM_PROMPT_RENAME)
+    {
+        while (name[g_prompt_len] != '\0' && g_prompt_len + 1 < FM_PROMPT_MAX)
+        {
+            g_prompt_buf[g_prompt_len] = name[g_prompt_len];
+            g_prompt_len++;
+        }
+    }
+    g_prompt_kind = kind;
+    return 0;
+}
+
+/* 返回 1=画面需重绘；0=无变化 */
+int fm_prompt_key(uint16_t code)
+{
+    char ch;
+
+    if (g_prompt_kind == FM_PROMPT_NONE)
+        return 0;
+    switch (code)
+    {
+    case INPUT_KEY_ESC:
+        g_prompt_kind = FM_PROMPT_NONE;
+        fm_status_set("");
+        return 1;
+    case INPUT_KEY_BACKSPACE:
+        if (g_prompt_len > 0)
+        {
+            g_prompt_len--;
+            g_prompt_buf[g_prompt_len] = '\0';
+        }
+        return 1;
+    case INPUT_KEY_ENTER:
+        prompt_commit();
+        g_prompt_kind = FM_PROMPT_NONE;
+        return 1;
+    default:
+        break;
+    }
+    if (g_prompt_kind == FM_PROMPT_DELETE)
+        return 0;
+    ch = input_key_to_ascii_shift(code, g_shift);
+    if (ch == 0 || ch == '/')
+        return 0;
+    if (g_prompt_len + 1 >= FM_PROMPT_MAX)
+        return 0;
+    g_prompt_buf[g_prompt_len++] = ch;
+    g_prompt_buf[g_prompt_len] = '\0';
+    return 1;
+}
+
 static int on_key_press(uint16_t code)
 {
     int dirty = 0;
+
+    if (g_prompt_kind != FM_PROMPT_NONE)
+    {
+        if (fm_prompt_key(code) == 0)
+            return 0;
+        if (full_redraw() != 0)
+            return -1;
+        g_frame_inflight = 1;
+        return 0;
+    }
 
     switch (code)
     {
@@ -145,6 +365,18 @@ static int on_key_press(uint16_t code)
         break;
     case INPUT_KEY_BACKSPACE:
         fm_back();
+        dirty = 1;
+        break;
+    case INPUT_KEY_DELETE:
+        fm_prompt_begin(FM_PROMPT_DELETE);
+        dirty = 1;
+        break;
+    case INPUT_KEY_N:
+        fm_prompt_begin(FM_PROMPT_MKDIR);
+        dirty = 1;
+        break;
+    case INPUT_KEY_R:
+        fm_prompt_begin(FM_PROMPT_RENAME);
         dirty = 1;
         break;
     default:
@@ -306,8 +538,16 @@ int main()
                         }
                         else if (evs[k].value == INPUT_KEY_PRESS)
                         {
-                            if (on_key_press(evs[k].code) != 0)
+                            if (evs[k].code == INPUT_KEY_LEFTSHIFT ||
+                                evs[k].code == INPUT_KEY_RIGHTSHIFT)
+                                g_shift = 1;
+                            else if (on_key_press(evs[k].code) != 0)
                                 goto reconnect;
+                        }
+                        else if (evs[k].code == INPUT_KEY_LEFTSHIFT ||
+                                 evs[k].code == INPUT_KEY_RIGHTSHIFT)
+                        {
+                            g_shift = 0;
                         }
                     }
                 }

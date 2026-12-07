@@ -2,6 +2,7 @@
 #define CSOS_LIBC_UNISTD_H
 
 #include <abi.h>
+#include <stat.h>
 
 
 long write(int fd, const void *buf, unsigned long len);
@@ -55,6 +56,14 @@ long getcwd(char *buf, unsigned long size);
 
 /* 列目录：buf 为调用方提供的 csos_dirent_t[cap]，返回条数，失败 -1 并填 errno */
 long getdents(const char *path, void *buf, unsigned long cap);
+
+/* 文件增删改：unlink/rmdir/mkdir/rename/stat，失败 -1 并填 errno */
+/* rename 只支持同一挂载点内改名/移动（跨盘回 -1, errno=ENOTSUP） */
+long unlink(const char *path);
+long mkdir(const char *path, int mode);
+long rmdir(const char *path);
+long rename(const char *from, const char *to);
+long stat(const char *path, csos_stat_t *out);
 
 /* 列分区：buf 为调用方提供的 csos_part_t[cap]，返回分区数，失败 -1 并填 errno */
 long listparts(void *buf, unsigned long cap);

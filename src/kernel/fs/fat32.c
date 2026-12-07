@@ -54,6 +54,7 @@ static void wr32(uint8_t *p, uint32_t v)
 typedef struct fat32_sb
 {
     spinlock_t lock;
+    struct fat32_file *open_list; /* 打开中的文件链：删除/改名要避开它们 */
     vdev_t *dev;            /* 挂载的块设备，512 字节每块 */
     uint32_t base_lba;      /* 卷起始扇区 */
     uint32_t sec_per_clus;  /* 每簇扇区数 */
@@ -105,6 +106,7 @@ typedef struct fat32_file
     uint32_t dir_clus; /* 目录项所在目录 */
     uint32_t dir_off;  /* 短名项偏移 */
     int is_dir;
+    struct fat32_file *next_open; /* sb->open_list 链 */
 } fat32_file_t;
 
 typedef struct fat32_dirh
@@ -1528,6 +1530,8 @@ static int fat32_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
     ff->dir_clus = loc.dir_clus;
     ff->dir_off = loc.off;
     ff->is_dir = (loc.attr & FAT32_ATTR_DIR) ? 1 : 0;
+    ff->next_open = sb->open_list;
+    sb->open_list = ff;
 
     if (!ff->is_dir && (flags & VFS_O_TRUNC) && (flags & 0x03) != VFS_O_RDONLY)
         fat32_truncate(sb, &loc, ff);
@@ -1545,6 +1549,19 @@ static int fat32_close(vfs_file_t *f)
 {
     if (f->priv)
     {
+        fat32_file_t *ff = (fat32_file_t *)f->priv;
+        fat32_sb_t *sb = ff->chain.sb;
+        fat32_file_t **pp;
+        uint64_t irq;
+
+        irq = spin_lock_irqsave(&sb->lock);
+        pp = &sb->open_list;
+        while (*pp != NULL && *pp != ff)
+            pp = &(*pp)->next_open;
+        if (*pp != NULL)
+            *pp = ff->next_open;
+        spin_unlock_irqrestore(&sb->lock, irq);
+
         kfree(f->priv);
         f->priv = NULL;
     }
@@ -1742,6 +1759,139 @@ static int fat32_rmdir(vfs_mount_t *m, const char *rel)
     return rc;
 }
 
+/* 改目录项属性字节（rename 重建目录项后把 RO/HID 等原属性写回） */
+static int fat32_ent_set_attr(fat32_sb_t *sb, uint32_t dir_clus, uint32_t byteoff,
+                              uint8_t attr)
+{
+    fat32_chain_t ch;
+    uint8_t e[32];
+
+    fat32_chain_init(&ch, sb, dir_clus);
+    if (fat32_ent_read(sb, &ch, byteoff / 32, e, NULL) != FAT32_OK)
+        return FAT32_ERR_IO;
+    e[11] = attr;
+    return fat32_ent_write(sb, &ch, byteoff / 32, e);
+}
+
+/* 跨目录移动目录后修正其 ".." 项：新父为根时按 FAT32 约定写 0 */
+static int fat32_fix_dotdot(fat32_sb_t *sb, uint32_t dir_clus, uint32_t new_parent)
+{
+    uint8_t raw[11];
+    uint8_t e[32];
+
+    kernel_memset(raw, ' ', 11);
+    raw[0] = '.';
+    raw[1] = '.';
+    fat32_make_slot(e, raw, FAT32_ATTR_DIR, 0,
+                    (new_parent == sb->root_clus) ? 0 : new_parent, 0);
+    return fat32_ent_write_direct(sb, dir_clus, 1, e);
+}
+
+static int fat32_entry_open(fat32_sb_t *sb, uint32_t dir_clus, uint32_t off)
+{
+    fat32_file_t *it;
+
+    for (it = sb->open_list; it != NULL; it = it->next_open)
+        if (it->dir_clus == dir_clus && it->dir_off == off)
+            return 1;
+    return 0;
+}
+
+static int fat32_unlink(vfs_mount_t *m, const char *rel)
+{
+    fat32_sb_t *sb = (fat32_sb_t *)m->priv;
+    fat32_loc_t loc;
+    uint64_t irq;
+    int rc;
+
+    if (!sb)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = fat32_resolve(sb, rel, &loc);
+    if (rc == FAT32_OK)
+    {
+        if (loc.attr & FAT32_ATTR_DIR)
+            rc = VFS_ERR_ISDIR;
+        else if (fat32_entry_open(sb, loc.dir_clus, loc.off))
+            rc = VFS_ERR_BUSY; /* 还有句柄开着：删了会让后续写入复活脏目录项 */
+        else
+        {
+            if (fat32_clus_valid(sb, loc.clus))
+                fat32_free_chain(sb, loc.clus);
+            rc = fat32_delete_slots(sb, loc.dir_clus, loc.lfn_off, loc.off);
+        }
+    }
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+/* 改名/移动：在目标目录先落一个新目录项（沿用原首簇与大小），成功后再抹掉
+ * 旧项。顺序不能反——先删后建若中途失败，文件就真没了。 */
+static int fat32_rename(vfs_mount_t *m, const char *from, const char *to)
+{
+    fat32_sb_t *sb = (fat32_sb_t *)m->priv;
+    fat32_loc_t loc;
+    fat32_loc_t found;
+    fat32_loc_t created;
+    char dir[VFS_PATH_MAX];
+    char leaf[VFS_NAME_MAX];
+    uint32_t parent;
+    uint8_t attr;
+    uint64_t irq;
+    int rc;
+
+    if (!sb)
+        return VFS_ERR_INVAL;
+    if (kernel_strcmp(from, to) == 0)
+        return VFS_OK;
+    /* 目录不能移进自己的子树：否则 ".." 会指回自己，目录链断裂 */
+    {
+        uint32_t fl = (uint32_t)kernel_strlen(from);
+        uint32_t tl = (uint32_t)kernel_strlen(to);
+
+        if (tl > fl && to[fl] == '/' && kernel_strncmp(from, to, fl) == 0)
+            return VFS_ERR_INVAL;
+    }
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = fat32_resolve(sb, from, &loc);
+    if (rc == FAT32_OK && !loc.found)
+        rc = VFS_ERR_NOENT;
+    if (rc == FAT32_OK)
+    {
+        attr = loc.attr;
+        if (fat32_entry_open(sb, loc.dir_clus, loc.off))
+            rc = VFS_ERR_BUSY; /* 句柄还记着旧目录项偏移，改名会让它写回旧位置 */
+        else
+            rc = fat32_split(to, dir, sizeof(dir), leaf, sizeof(leaf));
+        if (rc == FAT32_OK)
+        {
+            rc = fat32_resolve_dir(sb, dir, &parent);
+            if (rc == FAT32_OK)
+            {
+                rc = fat32_dir_lookup(sb, parent, leaf, &found);
+                if (rc == FAT32_OK)
+                {
+                    if (found.found)
+                        rc = VFS_ERR_EXIST;
+                    else
+                        rc = fat32_dir_insert(sb, parent, leaf,
+                                              (attr & FAT32_ATTR_DIR) ? 1 : 0,
+                                              loc.clus, loc.size, &created);
+                }
+            }
+        }
+        if (rc == FAT32_OK)
+        {
+            fat32_ent_set_attr(sb, created.dir_clus, created.off, attr);
+            if ((attr & FAT32_ATTR_DIR) && parent != loc.dir_clus)
+                fat32_fix_dotdot(sb, loc.clus, parent);
+            rc = fat32_delete_slots(sb, loc.dir_clus, loc.lfn_off, loc.off);
+        }
+    }
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
 static int fat32_opendir(vfs_mount_t *m, const char *rel, vfs_dir_t *d)
 {
     fat32_sb_t *sb = (fat32_sb_t *)m->priv;
@@ -1888,6 +2038,8 @@ const fs_driver_t fat32_driver = {
     .stat = fat32_stat,
     .mkdir = fat32_mkdir,
     .rmdir = fat32_rmdir,
+    .unlink = fat32_unlink,
+    .rename = fat32_rename,
     .opendir = fat32_opendir,
     .readdir = fat32_readdir,
     .closedir = fat32_closedir,

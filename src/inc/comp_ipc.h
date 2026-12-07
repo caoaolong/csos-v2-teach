@@ -128,7 +128,12 @@ static inline long comp_write_all(int fd, const void *buf, unsigned long len)
         if (r == 0)
             return -1;
         if (r < 0)
+        {
+            /* 阻塞 fd 上被信号打断不算失败；继续写完剩余部分 */
+            if (errno == EINTR)
+                continue;
             return -1;
+        }
         off += (unsigned long)r;
     }
     return 0;
@@ -223,6 +228,8 @@ static inline void comp_reader_init(comp_reader_t *r)
 
 /* 非阻塞拉一帧：1=拿到，0=稍后重试，-1=对端关闭 */
 /* payload 超 cap 时整帧丢弃 */
+/* 先解析缓存里已有的字节，不足一帧才读管道：这样缓冲填满时不会用
+   read(fd, buf, 0) 去探测（返回 0 会被误当对端关闭，导致客户端假重连）。 */
 static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out,
                                    uint8_t *payload_out, unsigned long payload_cap)
 {
@@ -231,68 +238,80 @@ static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out
     long rr;
     comp_hdr_t h;
     unsigned long total;
+    unsigned long space;
 
-    errno = 0;
-    rr = read(fd, r->buf + r->n, (unsigned long)(COMP_RBUFSZ - r->n));
-    if (rr == 0)
-        return -1;
-    if (rr > 0)
-        r->n += (unsigned long)rr;
-    else if (r->n == 0)
-        return 0;
+    for (;;)
+    {
+        off = 0;
+        while (off + sizeof(comp_hdr_t) <= r->n)
+        {
+            uint32_t m = (uint32_t)r->buf[off] |
+                         ((uint32_t)r->buf[off + 1] << 8) |
+                         ((uint32_t)r->buf[off + 2] << 16) |
+                         ((uint32_t)r->buf[off + 3] << 24);
 
-    off = 0;
-    while (off + sizeof(comp_hdr_t) <= r->n)
-    {
-        uint32_t m = (uint32_t)r->buf[off] |
-                     ((uint32_t)r->buf[off + 1] << 8) |
-                     ((uint32_t)r->buf[off + 2] << 16) |
-                     ((uint32_t)r->buf[off + 3] << 24);
+            if (m == COMP_IPC_MAGIC)
+                break;
+            off++;
+        }
+        if (off > 0)
+        {
+            for (i = 0; i + off < r->n; i++)
+                r->buf[i] = r->buf[i + off];
+            r->n -= off;
+        }
+        if (r->n >= sizeof(comp_hdr_t))
+        {
+            h.magic = (uint32_t)r->buf[0] |
+                      ((uint32_t)r->buf[1] << 8) |
+                      ((uint32_t)r->buf[2] << 16) |
+                      ((uint32_t)r->buf[3] << 24);
+            h.type = (uint16_t)(r->buf[4] | ((uint16_t)r->buf[5] << 8));
+            h.len = (uint16_t)(r->buf[6] | ((uint16_t)r->buf[7] << 8));
+            total = sizeof(comp_hdr_t) + h.len;
+            if (h.len > COMP_MAX_PAYLOAD || total > COMP_RBUFSZ)
+            {
+                r->n = 0;
+                return 0;
+            }
+            if (r->n >= total)
+            {
+                if ((unsigned long)h.len > payload_cap)
+                {
+                    for (i = 0; i + total < r->n; i++)
+                        r->buf[i] = r->buf[i + total];
+                    r->n -= total;
+                    return 0;
+                }
+                for (i = 0; i < (unsigned long)h.len; i++)
+                    payload_out[i] = r->buf[sizeof(comp_hdr_t) + i];
+                for (i = 0; i + total < r->n; i++)
+                    r->buf[i] = r->buf[i + total];
+                r->n -= total;
+                *hdr_out = h;
+                return 1;
+            }
+        }
 
-        if (m == COMP_IPC_MAGIC)
-            break;
-        off++;
-    }
-    if (off > 0)
-    {
-        for (i = 0; i + off < r->n; i++)
-            r->buf[i] = r->buf[i + off];
-        r->n -= off;
-    }
-    if (r->n < sizeof(comp_hdr_t))
-    {
-        if (r->n == COMP_RBUFSZ)
+        space = COMP_RBUFSZ - r->n;
+        if (space == 0)
+        {
+            /* 满缓冲仍拼不出一个合法帧：流已损坏，丢弃缓存重新同步 */
             r->n = 0;
-        return 0;
+            return 0;
+        }
+        errno = 0;
+        rr = read(fd, r->buf + r->n, space);
+        if (rr == 0)
+            return -1;
+        if (rr < 0)
+        {
+            if (errno == EAGAIN || errno == EINTR)
+                return 0;
+            return -1;
+        }
+        r->n += (unsigned long)rr;
     }
-    h.magic = (uint32_t)r->buf[0] |
-              ((uint32_t)r->buf[1] << 8) |
-              ((uint32_t)r->buf[2] << 16) |
-              ((uint32_t)r->buf[3] << 24);
-    h.type = (uint16_t)(r->buf[4] | ((uint16_t)r->buf[5] << 8));
-    h.len = (uint16_t)(r->buf[6] | ((uint16_t)r->buf[7] << 8));
-    total = sizeof(comp_hdr_t) + h.len;
-    if (h.len > COMP_MAX_PAYLOAD || total > COMP_RBUFSZ)
-    {
-        r->n = 0;
-        return 0;
-    }
-    if (r->n < total)
-        return 0;
-    if ((unsigned long)h.len > payload_cap)
-    {
-        for (i = 0; i + total < r->n; i++)
-            r->buf[i] = r->buf[i + total];
-        r->n -= total;
-        return 0;
-    }
-    for (i = 0; i < (unsigned long)h.len; i++)
-        payload_out[i] = r->buf[sizeof(comp_hdr_t) + i];
-    for (i = 0; i + total < r->n; i++)
-        r->buf[i] = r->buf[i + total];
-    r->n -= total;
-    *hdr_out = h;
-    return 1;
 }
 
 #endif

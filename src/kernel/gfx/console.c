@@ -292,6 +292,12 @@ static void con_cursor_paint_locked(int show)
 
     if (!s_ready || !s_cursor_enabled || s_fb == NULL)
         return;
+    /* 闪屏保持期不画光标：LOGO 静止停留期间没有可编辑的文字行，反白空格
+     * 会在日志区首格（左边缘、LOGO 下方）留一块白色实心矩形；此时闪烁
+     * 定时器也被 splash_hold 挡住，白块会一直挂在屏上。光标等控制台被
+     * FB_RELEASE 召回前台（fb_console_attach）后随重启一起恢复。 */
+    if (s_splash_hold)
+        return;
     if (s_cx >= s_cols || s_cy >= s_rows)
         return;
     px = s_cx * FONT_W;

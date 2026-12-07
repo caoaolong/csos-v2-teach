@@ -7,6 +7,11 @@ endif
 CMD_DIR = $(SRC_DIR)/cmd
 LS_ELF  = $(BUILD_DIR)/ls.elf
 CAT_ELF = $(BUILD_DIR)/cat.elf
+RM_ELF  = $(BUILD_DIR)/rm.elf
+MKDIR_ELF = $(BUILD_DIR)/mkdir.elf
+MV_ELF  = $(BUILD_DIR)/mv.elf
+RMDIR_ELF = $(BUILD_DIR)/rmdir.elf
+TOUCH_ELF = $(BUILD_DIR)/touch.elf
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -24,3 +29,23 @@ $(LS_ELF): $(BUILD_DIR)/cmd/ls.o $(CRT0) $(LIBC_A) $(USER_LD)
 $(CAT_ELF): $(BUILD_DIR)/cmd/cat.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/cat.o -T $(USER_LD)
+
+$(RM_ELF): $(BUILD_DIR)/cmd/rm.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/rm.o -T $(USER_LD)
+
+$(MKDIR_ELF): $(BUILD_DIR)/cmd/mkdir.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/mkdir.o -T $(USER_LD)
+
+$(MV_ELF): $(BUILD_DIR)/cmd/mv.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/mv.o -T $(USER_LD)
+
+$(RMDIR_ELF): $(BUILD_DIR)/cmd/rmdir.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/rmdir.o -T $(USER_LD)
+
+$(TOUCH_ELF): $(BUILD_DIR)/cmd/touch.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/touch.o -T $(USER_LD)

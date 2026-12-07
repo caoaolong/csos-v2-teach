@@ -104,6 +104,8 @@ static uint16_t kbd_e0_keycode(uint8_t sc)
         return INPUT_KEY_LEFT;
     case 0x4D:
         return INPUT_KEY_RIGHT;
+    case 0x53:
+        return INPUT_KEY_DELETE;
     default:
         return 0;
     }

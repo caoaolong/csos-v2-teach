@@ -503,6 +503,68 @@ int vfs_rmdir(const char *path)
     return rc;
 }
 
+int vfs_unlink(const char *path)
+{
+    char norm[VFS_PATH_MAX];
+    vfs_mount_t *m;
+    const char *rel;
+    int rc;
+
+    if (!g_vfs_ready || !path)
+        return VFS_ERR_INVAL;
+    rc = vfs_locate(path, norm, sizeof(norm), &m, &rel);
+    if (rc != VFS_OK)
+        return rc;
+    if (rel[0] == '\0')
+    {
+        vfs_unpin(m);
+        return VFS_ERR_BUSY;
+    }
+    if (!m->drv->unlink)
+    {
+        vfs_unpin(m);
+        return VFS_ERR_NOTSUP;
+    }
+    rc = m->drv->unlink(m, rel);
+    vfs_unpin(m);
+    return rc;
+}
+
+int vfs_rename(const char *from, const char *to)
+{
+    char nfrom[VFS_PATH_MAX];
+    char nto[VFS_PATH_MAX];
+    vfs_mount_t *mf;
+    vfs_mount_t *mt;
+    const char *rf;
+    const char *rt;
+    int rc;
+
+    if (!g_vfs_ready || !from || !to)
+        return VFS_ERR_INVAL;
+    rc = vfs_locate(from, nfrom, sizeof(nfrom), &mf, &rf);
+    if (rc != VFS_OK)
+        return rc;
+    rc = vfs_locate(to, nto, sizeof(nto), &mt, &rt);
+    if (rc != VFS_OK)
+    {
+        vfs_unpin(mf);
+        return rc;
+    }
+
+    /* 跨挂载点的移动要搬数据，驱动层做不到；如实回 NOTSUP 而不是半途改名 */
+    if (mf != mt || rf[0] == '\0' || rt[0] == '\0')
+        rc = VFS_ERR_NOTSUP;
+    else if (!mf->drv->rename)
+        rc = VFS_ERR_NOTSUP;
+    else
+        rc = mf->drv->rename(mf, rf, rt);
+
+    vfs_unpin(mf);
+    vfs_unpin(mt);
+    return rc;
+}
+
 int vfs_mkfifo(const char *path)
 {
     char norm[VFS_PATH_MAX];
