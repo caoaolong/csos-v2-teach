@@ -22,6 +22,7 @@
 #include <kernel/fs/pipe.h>
 #include <kernel/memory/heap.h>
 #include <kernel/memory/vmm.h>
+#include <kernel/uaccess.h>
 
 #define MSR_EFER 0xC0000080
 
@@ -38,22 +39,9 @@ void init_syscall()
                 (unsigned)SYSCALL_TRAP_VECTOR);
 }
 
-static int user_mem_ok(uint64_t vaddr, uint64_t size)
-{
-    if (size == 0)
-        return 1;
-    if (vaddr < PAGE_SIZE)
-        return 0;
-    if (vaddr + size < vaddr)
-        return 0;
-    if (vaddr + size > (uint64_t)0x0000800000000000ULL)
-        return 0;
-    if (vaddr + size > KERNEL_VIRT_BASE)
-        return 0;
-    return 1;
-}
-
-static int copy_path_from_user(uint64_t upath, char *kpath, uint32_t cap);
+/* 用户指针一律经 kernel/uaccess.h 的 copy_*_user 访问：它们逐页确认映射，
+ * 失败返回 -EFAULT。这里不再保留只查范围、不查映射的旧校验函数——
+ * 那种写法会让未映射地址一路走到解引用处，在内核态吃 #PF 停机。 */
 
 /* 用户内存与内核之间一律走中转缓冲：vfs 与各驱动可能在持锁（含关中断）
  * 期间触碰缓冲区，而缓冲区若是用户页，触碰会触发 #PF，缺页处理又要回读
@@ -75,11 +63,6 @@ static void do_sys_write(exception_frame_t *frame)
         frame->rax = 0;
         return;
     }
-    if (!user_mem_ok(ubuf, len))
-    {
-        frame->rax = (uint64_t)-EINVAL;
-        return;
-    }
     f = fd_get((int)fd);
     if (f == NULL)
     {
@@ -99,8 +82,13 @@ static void do_sys_write(exception_frame_t *frame)
 
         if (chunk > SYS_IO_CHUNK)
             chunk = SYS_IO_CHUNK;
-        /* 不持任何内核锁时读用户页：缺页在这里发生，安全 */
-        kernel_memcpy(kb, (void *)(uintptr_t)(ubuf + done), (uint32_t)chunk);
+        /* 不持任何内核锁时读用户页：逐页确认映射，坏地址在这里变成 -EFAULT
+         * 而不是内核态缺页 */
+        if (copy_from_user(kb, ubuf + done, chunk) != 0)
+        {
+            err = EFAULT;
+            break;
+        }
         for (;;)
         {
             n = vfs_write(f, kb, chunk);
@@ -143,9 +131,9 @@ static void do_sys_pipe(exception_frame_t *frame)
     int rfd;
     int wfd;
 
-    if (!user_mem_ok(uaddr, sizeof(int) * 2))
+    if (!user_range_ok(uaddr, sizeof(int) * 2))
     {
-        frame->rax = (uint64_t)-1;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
     if (pipe_create(&rf, &wf) != VFS_OK)
@@ -169,8 +157,20 @@ static void do_sys_pipe(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
-    ((int *)(uintptr_t)uaddr)[0] = rfd;
-    ((int *)(uintptr_t)uaddr)[1] = wfd;
+    {
+        int fds[2];
+
+        fds[0] = rfd;
+        fds[1] = wfd;
+        if (copy_to_user(uaddr, fds, sizeof(fds)) != 0)
+        {
+            /* 回写失败：两个描述符都不该留在这个已经拿不到句柄的调用里 */
+            fd_close(rfd);
+            fd_close(wfd);
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+    }
     frame->rax = 0;
 }
 
@@ -179,7 +179,7 @@ static void do_sys_mkfifo(exception_frame_t *frame)
     char kpath[VFS_PATH_MAX];
     int rc;
 
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -205,7 +205,7 @@ static void do_sys_chdir(exception_frame_t *frame)
     char kpath[VFS_PATH_MAX];
     int rc;
 
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -231,7 +231,6 @@ static void do_sys_getcwd(exception_frame_t *frame)
     uint64_t ubuf = frame->rdi;
     uint64_t size = frame->rsi;
     char kbuf[VFS_PATH_MAX];
-    uint32_t i;
     int rc;
 
     if (size == 0 || size > VFS_PATH_MAX)
@@ -239,22 +238,29 @@ static void do_sys_getcwd(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    if (!user_mem_ok(ubuf, size))
+    if (!user_range_ok(ubuf, size))
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
     rc = vfs_getcwd(kbuf, (uint32_t)sizeof(kbuf));
     if (rc == VFS_OK)
     {
-        for (i = 0; kbuf[i] != '\0'; i++)
-            ((char *)(uintptr_t)ubuf)[i] = kbuf[i];
-        if ((uint64_t)i + 1 > size)
+        uint32_t len = 0;
+
+        /* 先量长度再写：旧实现边写边判，cwd 超长时会越过用户缓冲区末尾 */
+        while (kbuf[len] != '\0')
+            len++;
+        if ((uint64_t)len + 1 > size)
         {
             frame->rax = (uint64_t)-ERANGE;
             return;
         }
-        ((char *)(uintptr_t)ubuf)[i] = '\0';
+        if (copy_to_user(ubuf, kbuf, (uint64_t)len + 1) != 0)
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
         frame->rax = 0;
         return;
     }
@@ -298,7 +304,7 @@ static void do_sys_unlink(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
 
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -310,7 +316,7 @@ static void do_sys_mkdir(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
 
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -322,7 +328,7 @@ static void do_sys_rmdir(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
 
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -335,8 +341,8 @@ static void do_sys_rename(exception_frame_t *frame)
     char kfrom[VFS_PATH_MAX];
     char kto[VFS_PATH_MAX];
 
-    if (copy_path_from_user(frame->rdi, kfrom, (uint32_t)sizeof(kfrom)) != 0 ||
-        copy_path_from_user(frame->rsi, kto, (uint32_t)sizeof(kto)) != 0)
+    if (copy_str_from_user(frame->rdi, kfrom, (uint32_t)sizeof(kfrom)) != 0 ||
+        copy_str_from_user(frame->rsi, kto, (uint32_t)sizeof(kto)) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -348,27 +354,32 @@ static void do_sys_stat(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
     uint64_t ustat = frame->rsi;
-    csos_stat_t *out = (csos_stat_t *)(uintptr_t)ustat;
+    csos_stat_t out;
     uint64_t size = 0;
     uint32_t is_dir = 0;
     int rc;
 
-    if (!user_mem_ok(ustat, sizeof(csos_stat_t)))
+    if (!user_range_ok(ustat, sizeof(csos_stat_t)))
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
     rc = vfs_stat(kpath, &size, &is_dir);
     if (rc == VFS_OK)
     {
-        out->size = size;
-        out->is_dir = is_dir;
-        out->pad = 0;
+        out.size = size;
+        out.is_dir = is_dir;
+        out.pad = 0;
+        if (copy_to_user(ustat, &out, sizeof(out)) != 0)
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
     }
     frame->rax = vfs_rc_to_errno(rc);
 }
@@ -378,7 +389,6 @@ static void do_sys_getdents(exception_frame_t *frame)
     char kpath[VFS_PATH_MAX];
     uint64_t ubuf = frame->rsi;
     uint64_t cap = frame->rdx;
-    csos_dirent_t *u = (csos_dirent_t *)(uintptr_t)ubuf;
     vfs_dir_t *d = NULL;
     uint64_t n = 0;
     int rc;
@@ -388,14 +398,14 @@ static void do_sys_getdents(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    if (!user_mem_ok(ubuf, cap * sizeof(csos_dirent_t)))
+    if (!user_range_ok(ubuf, cap * sizeof(csos_dirent_t)))
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
     rc = vfs_opendir(kpath, &d);
@@ -414,20 +424,25 @@ static void do_sys_getdents(exception_frame_t *frame)
     for (; n < cap; n++)
     {
         vfs_dirent_t e;
+        csos_dirent_t ue;
         uint32_t i;
 
         rc = vfs_readdir(d, &e);
         if (rc != VFS_OK)
             break;
+        kernel_memset(&ue, 0, (uint32_t)sizeof(ue));
         for (i = 0; i < CSOS_NAME_MAX; i++)
         {
-            u[n].name[i] = e.name[i];
+            ue.name[i] = e.name[i];
             if (e.name[i] == '\0')
                 break;
         }
-        u[n].name[CSOS_NAME_MAX - 1] = '\0';
-        u[n].is_dir = e.is_dir;
-        u[n].size = e.size;
+        ue.name[CSOS_NAME_MAX - 1] = '\0';
+        ue.is_dir = e.is_dir;
+        ue.size = e.size;
+        /* 一次拷一条：写不动就停，返回已经写出去的条数 */
+        if (copy_to_user(ubuf + n * sizeof(csos_dirent_t), &ue, sizeof(ue)) != 0)
+            break;
     }
     vfs_closedir(d);
     frame->rax = n;
@@ -437,7 +452,6 @@ static void do_sys_parts(exception_frame_t *frame)
 {
     uint64_t ubuf = frame->rdi;
     uint64_t cap = frame->rsi;
-    csos_part_t *u = (csos_part_t *)(uintptr_t)ubuf;
     int total;
     int i;
 
@@ -446,9 +460,9 @@ static void do_sys_parts(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    if (!user_mem_ok(ubuf, cap * sizeof(csos_part_t)))
+    if (!user_range_ok(ubuf, cap * sizeof(csos_part_t)))
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
     total = part_count();
@@ -458,6 +472,7 @@ static void do_sys_parts(exception_frame_t *frame)
         uint64_t sectors = 0;
         char mp[CSOS_PART_MP_MAX];
         char fs[CSOS_PART_FS_MAX];
+        csos_part_t up;
         uint32_t k;
 
         if (part_name(i, name, sizeof(name)) != VFS_OK)
@@ -466,28 +481,32 @@ static void do_sys_parts(exception_frame_t *frame)
         mp[0] = '\0';
         fs[0] = '\0';
         vfs_mount_lookup(name, mp, sizeof(mp), fs, sizeof(fs));
+        kernel_memset(&up, 0, (uint32_t)sizeof(up));
         for (k = 0; k < CSOS_PART_NAME_MAX; k++)
         {
-            u[i].name[k] = name[k];
+            up.name[k] = name[k];
             if (name[k] == '\0')
                 break;
         }
-        u[i].name[CSOS_PART_NAME_MAX - 1] = '\0';
-        u[i].sectors = sectors;
+        up.name[CSOS_PART_NAME_MAX - 1] = '\0';
+        up.sectors = sectors;
         for (k = 0; k < CSOS_PART_FS_MAX; k++)
         {
-            u[i].fstype[k] = fs[k];
+            up.fstype[k] = fs[k];
             if (fs[k] == '\0')
                 break;
         }
-        u[i].fstype[CSOS_PART_FS_MAX - 1] = '\0';
+        up.fstype[CSOS_PART_FS_MAX - 1] = '\0';
         for (k = 0; k < CSOS_PART_MP_MAX; k++)
         {
-            u[i].mountpoint[k] = mp[k];
+            up.mountpoint[k] = mp[k];
             if (mp[k] == '\0')
                 break;
         }
-        u[i].mountpoint[CSOS_PART_MP_MAX - 1] = '\0';
+        up.mountpoint[CSOS_PART_MP_MAX - 1] = '\0';
+        if (copy_to_user(ubuf + (uint64_t)i * sizeof(csos_part_t), &up,
+                         sizeof(up)) != 0)
+            break;
     }
     frame->rax = (uint64_t)i;
 }
@@ -654,9 +673,9 @@ static void do_sys_wait(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    if (ustatus != 0 && !user_mem_ok(ustatus, sizeof(int)))
+    if (ustatus != 0 && !user_range_ok(ustatus, sizeof(int)))
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
     for (;;)
@@ -670,8 +689,12 @@ static void do_sys_wait(exception_frame_t *frame)
         }
         if (r > 0)
         {
-            if (ustatus != 0)
-                *(int *)(uintptr_t)ustatus = code;
+            if (ustatus != 0 &&
+                copy_to_user(ustatus, &code, sizeof(code)) != 0)
+            {
+                frame->rax = (uint64_t)-EFAULT;
+                return;
+            }
             frame->rax = (uint64_t)pid;
             return;
         }
@@ -721,11 +744,6 @@ static void do_sys_read(exception_frame_t *frame)
         frame->rax = 0;
         return;
     }
-    if (!user_mem_ok(ubuf, len))
-    {
-        frame->rax = (uint64_t)-EINVAL;
-        return;
-    }
     f = fd_get((int)fd);
     if (f == NULL)
     {
@@ -766,8 +784,12 @@ static void do_sys_read(exception_frame_t *frame)
         }
         if (n == 0)
             break;
-        /* 不持锁时写用户页：缺页在这里发生，不会再撞上文件系统锁 */
-        kernel_memcpy((void *)(uintptr_t)(ubuf + done), kb, (uint32_t)n);
+        /* 不持锁时写用户页：映射已逐页确认，不会撞上文件系统锁或缺页 */
+        if (copy_to_user(ubuf + done, kb, (uint64_t)n) != 0)
+        {
+            err = EFAULT;
+            break;
+        }
         done += (uint64_t)n;
         if ((uint64_t)n < chunk)
             break;
@@ -781,25 +803,6 @@ static void do_sys_read(exception_frame_t *frame)
         frame->rax = 0;
 }
 
-static int copy_path_from_user(uint64_t upath, char *kpath, uint32_t cap)
-{
-    uint32_t i;
-
-    for (i = 0; i < cap; i++)
-    {
-        if (!user_mem_ok(upath + i, 1))
-            return -1;
-        kpath[i] = *(const char *)(uintptr_t)(upath + i);
-        if (kpath[i] == '\0')
-            break;
-    }
-    if (i >= cap)
-        return -1;
-    if (i == 0)
-        return -1;
-    return 0;
-}
-
 static void do_sys_open(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
@@ -808,7 +811,7 @@ static void do_sys_open(exception_frame_t *frame)
     int rc;
     uint64_t flags = frame->rsi;
 
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-1;
         return;
@@ -984,25 +987,16 @@ static int copy_args_from_user(uint64_t uaddr, char *bundle, char *kptrs[])
 
         if (n >= EXEC_MAX_ARGS)
             return -1;
-        if (!user_mem_ok(base, 8))
+        if (copy_from_user(&v, base, sizeof(v)) != 0)
             return -1;
-        v = *(const uint64_t *)(uintptr_t)base;
         if (v == 0)
             break;
         if (off + VFS_PATH_MAX > EXEC_ARG_BUNDLE)
             return -1;
-        for (i = 0; i < (uint32_t)VFS_PATH_MAX; i++)
-        {
-            if (!user_mem_ok(v + i, 1))
-                return -1;
-            bundle[off + i] = *(const char *)(uintptr_t)(v + i);
-            if (bundle[off + i] == '\0')
-                break;
-        }
-        if (i >= (uint32_t)VFS_PATH_MAX)
+        if (copy_str_from_user(v, bundle + off, (uint32_t)VFS_PATH_MAX) != 0)
             return -1;
         kptrs[n++] = bundle + off;
-        off += i + 1;
+        off += kernel_strlen(bundle + off) + 1;
     }
     return n;
 }
@@ -1019,7 +1013,7 @@ static void do_sys_execve(exception_frame_t *frame)
     uint64_t entry;
     uint64_t rsp;
 
-    if (copy_path_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
         frame->rax = (uint64_t)-1;
         return;

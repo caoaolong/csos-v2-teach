@@ -2,6 +2,8 @@
 #include <kernel/memory/vmm.h>
 #include <kernel/serial.h>
 #include <kernel/panic.h>
+#include <kernel/sched.h>
+#include <abi.h>
 
 idt_entry_t idt[IDT_SIZE];
 
@@ -32,8 +34,66 @@ static void install_interrupt_handler(int vector, void (*handler)(void))
                        GATE_ATTR_P | GATE_ATTR_DPL0 | GATE_TYPE_IDT);
 }
 
+/* 双故障/机器检查/NMI 这类硬件级异常：与来源特权级无关，一律停机 */
+static int exception_is_fatal(int vector)
+{
+    switch (vector)
+    {
+    case 2:  /* NMI */
+    case 8:  /* #DF 双故障 */
+    case 18: /* #MC 机器检查 */
+    case 20: /* #VC */
+    case 21: /* #CP 控制保护 */
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* 异常是否来自用户态执行：CS.RPL == 3（比看 error_code 的 U/S 位可靠，
+ * 后者在 #DE/#UD 这类无错误码的向量上是无效的） */
+static int frame_from_user(const exception_frame_t *frame)
+{
+    return (frame->cs & 3) == 3;
+}
+
+/* 用户态异常：只杀当前任务，系统其余部分继续运行。
+ * 现场先打到串口（这是定位用户程序 bug 的唯一线索），再让它退出为僵尸；
+ * 它持有的管道随之关闭，compositor 收到 cmd EOF 后拆窗，init 侧 wait 回收。 */
+static void exception_kill_user(exception_frame_t *frame, const char *name)
+{
+    task_t *cur = sched_current();
+    uint64_t cr2 = (frame->vector == 14) ? read_cr2() : 0;
+
+    if (cur == NULL || cur->is_idle || cur->pgdir == NULL)
+    {
+        /* 声称来自用户态却找不到用户任务：状态已不可信，别硬杀 */
+        panic("Exception %s vec=%d rip=0x%llx cs=0x%llx but no user task\n",
+              name, (int)frame->vector, frame->rip, frame->cs);
+    }
+
+    log_failure("FAULT", "user '%s' pid=%d fault=%s vec=%u err=0x%x\n",
+                sched_task_image_name(cur), cur->pid, name,
+                (unsigned)frame->vector, (unsigned)frame->error_code);
+    log_failure("FAULT", "  rip=0x%llx rsp=0x%llx cr2=0x%llx rflags=0x%llx\n",
+                frame->rip, frame->rsp, cr2, frame->rflags);
+    log_failure("FAULT",
+                "  rax=0x%llx rbx=0x%llx rcx=0x%llx rdx=0x%llx\n",
+                frame->rax, frame->rbx, frame->rcx, frame->rdx);
+    log_failure("FAULT",
+                "  rsi=0x%llx rdi=0x%llx rbp=0x%llx r8=0x%llx r9=0x%llx\n",
+                frame->rsi, frame->rdi, frame->rbp, frame->r8, frame->r9);
+    log_failure("FAULT", "  task killed (exit=-%d), system continues\n",
+                (int)EFAULT);
+
+    /* noreturn：置 ZOMBIE 后靠 yield 切走，本任务的内核栈随回收释放 */
+    task_exit_current(-EFAULT);
+}
+
 static void exception_halt(exception_frame_t *frame, const char *name)
 {
+    if (!exception_is_fatal((int)frame->vector) && frame_from_user(frame))
+        exception_kill_user(frame, name);
     panic("Exception %s vector=%d error=0x%x rip=0x%llx\n",
           name,
           (int)frame->vector,
@@ -163,6 +223,9 @@ void handler_page(exception_frame_t *frame)
         return;
     if (vmm_handle_demand_fault(cr2, frame->error_code) == 0)
         return;
+    /* 用户态无法恢复的缺页：越界、写只读页、执行不可执行页——杀该任务即可 */
+    if (frame_from_user(frame))
+        exception_kill_user(frame, "page");
     panic("Exception page vector=%d error=0x%x rip=0x%llx cr2=0x%llx\n",
           (int)frame->vector,
           (unsigned)frame->error_code,

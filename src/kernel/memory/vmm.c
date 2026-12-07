@@ -529,6 +529,54 @@ void vmm_flush_tlb_all()
     flush_tlb_all();
 }
 
+int vmm_user_page_ok(uint64_t vaddr, int for_write)
+{
+    task_t *cur = sched_current();
+    uint64_t *root;
+    uint64_t *tbl;
+    uint64_t e;
+
+    if (vaddr < USER_IMAGE_BASE || vaddr >= USER_IMAGE_END)
+        return 0;
+    root = (cur != NULL && cur->pgdir != NULL) ? cur->pgdir : vmm_active_pml4();
+    if (root == NULL)
+        return 0;
+
+    e = root[(vaddr >> 39) & 0x1FF];
+    if (!(e & PTE_PRESENT))
+        return 0;
+    tbl = table_from_entry(e);
+    if (tbl == NULL)
+        return 0;
+
+    e = tbl[(vaddr >> 30) & 0x1FF];
+    if (!(e & PTE_PRESENT))
+        return 0;
+    if (e & PTE_HUGE) /* 1G 页：PD 层即叶子 */
+        return !for_write || (e & PTE_WRITABLE) != 0;
+    tbl = table_from_entry(e);
+    if (tbl == NULL)
+        return 0;
+
+    e = tbl[(vaddr >> 21) & 0x1FF];
+    if (!(e & PTE_PRESENT))
+        return 0;
+    if (e & PTE_HUGE) /* 2M 页 */
+        return !for_write || (e & PTE_WRITABLE) != 0;
+    tbl = table_from_entry(e);
+    if (tbl == NULL)
+        return 0;
+
+    e = tbl[(vaddr >> 12) & 0x1FF];
+    if (!(e & PTE_PRESENT))
+        return 0;
+    /* COW 共享页在 PTE 上是只读的，但内核实写它时缺页处理会先复制一份，
+     * 所以对 for_write 也算可用 */
+    if (for_write && !(e & PTE_WRITABLE) && !(e & PTE_COW))
+        return 0;
+    return 1;
+}
+
 int vmm_handle_cow_fault(uint64_t cr2, uint64_t err)
 {
     task_t *cur = sched_current();

@@ -10,10 +10,8 @@ static int g_expose_pending;
 
 int main()
 {
-    printf("term: connecting compositor\n");
     if (term_handshake() != 0)
     {
-        printf("term: handshake failed\n");
         exit(1);
     }
     term_reset();
@@ -171,12 +169,10 @@ int main()
             sleep(5);
         continue;
     reconnect:
-        printf("term: compositor lost, reconnecting\n");
         g_frame_inflight = 0;
         g_expose_pending = 0;
         if (term_handshake() != 0)
         {
-            printf("term: re-handshake failed\n");
             exit(1);
         }
         term_reset();

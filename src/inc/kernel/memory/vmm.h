@@ -40,6 +40,12 @@ int vmm_handle_cow_fault(uint64_t cr2, uint64_t err);
 
 int vmm_handle_demand_fault(uint64_t cr2, uint64_t err);
 
+/* 查询用户地址所在页是否已映射：1=可安全访问，0=未映射/越界/不可写。
+ * for_write 为真时要求页可写（COW 共享页视为可写，写入会先触发一次复制）。
+ * 供 copy_*_user 在触碰用户内存前做映射确认——检查与访问之间不存在竞争：
+ * 地址空间只属于当前任务，而它此刻正阻塞在本次系统调用里。 */
+int vmm_user_page_ok(uint64_t vaddr, int for_write);
+
 void vmm_flush_tlb_all(void);
 
 void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end);

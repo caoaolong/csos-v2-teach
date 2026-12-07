@@ -82,10 +82,8 @@ static int on_key_press(uint16_t code)
 
 int main()
 {
-    printf("settings: connecting compositor\n");
     if (settings_handshake() != 0)
     {
-        printf("settings: handshake failed\n");
         exit(1);
     }
     if (full_redraw() != 0)
@@ -228,12 +226,10 @@ int main()
         sleep(5);
         continue;
     reconnect:
-        printf("settings: compositor lost, reconnecting\n");
         g_frame_inflight = 0;
         g_expose_pending = 0;
         if (settings_handshake() != 0)
         {
-            printf("settings: re-handshake failed\n");
             exit(1);
         }
         if (full_redraw() != 0)

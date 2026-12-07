@@ -57,6 +57,7 @@
 #define EINTR 4
 #define ENOENT 2
 #define EINVAL 22
+#define EFAULT 14
 #define ENOMEM 12
 #define EEXIST 17
 #define ECHILD 10

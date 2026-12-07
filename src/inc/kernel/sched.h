@@ -87,6 +87,10 @@ void task_abort_fork(task_t *t);
 /* 入队（首次调度） */
 void task_enqueue(task_t *t);
 
+/* 任务的可读名：优先 exec 装载的映像基名（fork 子任务只继承父名，
+ * 直接用 name 会把所有子进程都显示成 'init'），无映像时退回 name */
+const char *sched_task_image_name(task_t *t);
+
 /* 当前任务退出为僵尸，唤醒等待的父任务，不返回 */
 void task_exit_current(int code) __attribute__((noreturn));
 

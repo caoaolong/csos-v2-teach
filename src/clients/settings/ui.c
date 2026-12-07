@@ -247,8 +247,6 @@ int ui_do_apply(void)
             i++;
         }
         g_status[i] = '\0';
-        printf("settings: modeset %ux%u ok\n",
-               g_modes[g_sel][0], g_modes[g_sel][1]);
         return 0;
     }
     {
@@ -272,8 +270,6 @@ int ui_do_apply(void)
             }
             g_status[i] = '\0';
         }
-        printf("settings: modeset %ux%u failed errno=%d\n",
-               g_modes[g_sel][0], g_modes[g_sel][1], errno);
         return 0;
     }
 }

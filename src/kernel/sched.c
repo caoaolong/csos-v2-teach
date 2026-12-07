@@ -585,6 +585,28 @@ static void task_destroy(task_t *z)
     kfree(z);
 }
 
+const char *sched_task_image_name(task_t *t)
+{
+    const char *p;
+    const char *base;
+
+    if (t == NULL)
+        return "?";
+    p = t->img_path;
+    if (p == NULL)
+        return t->name != NULL ? t->name : "?";
+    base = p;
+    while (*p != '\0')
+    {
+        if (*p == '/')
+            base = p + 1;
+        p++;
+    }
+    if (*base == '\0')
+        return t->name != NULL ? t->name : "?";
+    return base;
+}
+
 void task_exit_current(int code)
 {
     task_t *cur = sched_current();
@@ -615,10 +637,10 @@ void task_exit_current(int code)
 
     if (code == 0)
         log_success("USER", "task '%s' pid=%d exit(%d)\n",
-                    cur->name != NULL ? cur->name : "?", cur->pid, code);
+                    sched_task_image_name(cur), cur->pid, code);
     else
         log_failure("USER", "task '%s' pid=%d exit(%d)\n",
-                    cur->name != NULL ? cur->name : "?", cur->pid, code);
+                    sched_task_image_name(cur), cur->pid, code);
     if (wake != NULL)
         sched_wake_task(wake);
     for (;;)

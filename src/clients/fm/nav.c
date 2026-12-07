@@ -136,7 +136,6 @@ int fm_open_sel(void)
             g_nents = 0;
             g_sel = -1;
         }
-        printf("fm: entered '%s' (%ld items)\n", g_path, g_nents);
         return 0;
     }
     {
@@ -168,7 +167,6 @@ int fm_open_sel(void)
             g_nents = 0;
             g_sel = -1;
         }
-        printf("fm: entered '%s' (%ld items)\n", g_path, g_nents);
         return 0;
     }
 }
@@ -203,7 +201,6 @@ void fm_back(void)
         fm_to_root();
         return;
     }
-    printf("fm: back to '%s' (%ld items)\n", g_path, g_nents);
 }
 
 void fm_move_sel(long delta)
@@ -282,7 +279,6 @@ int fm_enter_mount(int k)
         g_nents = 0;
         g_sel = -1;
     }
-    printf("fm: entered '%s' (%ld items)\n", g_path, g_nents);
     return 0;
 }
 
@@ -349,6 +345,5 @@ int fm_goto_prefix(unsigned long len)
         fm_to_root();
         return -1;
     }
-    printf("fm: goto '%s' (%ld items)\n", g_path, g_nents);
     return 0;
 }

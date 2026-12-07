@@ -393,10 +393,8 @@ static int on_key_press(uint16_t code)
 
 int main()
 {
-    printf("fm: connecting compositor\n");
     if (fm_handshake() != 0)
     {
-        printf("fm: handshake failed\n");
         exit(1);
     }
     fm_to_root();
@@ -556,12 +554,10 @@ int main()
         sleep(5);
         continue;
     reconnect:
-        printf("fm: compositor lost, reconnecting\n");
         g_frame_inflight = 0;
         g_expose_pending = 0;
         if (fm_handshake() != 0)
         {
-            printf("fm: re-handshake failed\n");
             exit(1);
         }
         fm_to_root();

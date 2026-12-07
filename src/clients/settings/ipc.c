@@ -78,32 +78,24 @@ int settings_handshake(void)
     g_cmdfd = -1;
     g_evtfd = -1;
     {
-        int open_err = 0;
-
         for (tries = 0; tries < 600; tries++)
         {
             g_cmdfd = (int)open(COMP_CMD_FIFO, O_WRONLY);
             if (g_cmdfd >= 0)
                 break;
-            open_err = errno;
             sleep(50);
         }
         if (g_cmdfd < 0)
-        {
-            printf("settings: open cmd timeout (errno=%d)\n", open_err);
             return -1;
-        }
         for (tries = 0; tries < 600; tries++)
         {
             g_evtfd = (int)open(COMP_EVT_FIFO, O_RDONLY | O_NONBLOCK);
             if (g_evtfd >= 0)
                 break;
-            open_err = errno;
             sleep(50);
         }
         if (g_evtfd < 0)
         {
-            printf("settings: open evt timeout (errno=%d)\n", open_err);
             close(g_cmdfd);
             g_cmdfd = -1;
             return -1;
@@ -122,7 +114,6 @@ int settings_handshake(void)
         return -1;
     if (read_all_timeout(g_evtfd, &h, sizeof(h)) != 0)
     {
-        printf("settings: ASSIGN timeout\n");
         return -1;
     }
     if (h.magic != COMP_IPC_MAGIC || h.type != COMP_MSG_WIN_ASSIGN ||
@@ -135,7 +126,6 @@ int settings_handshake(void)
 
         if (read_all_timeout(g_evtfd, &win_id, sizeof(win_id)) != 0)
         {
-            printf("settings: ASSIGN timeout\n");
             return -1;
         }
         comp_pipe_path(cpath, sizeof(cpath), COMP_CMD_PAT, win_id);
@@ -152,10 +142,7 @@ int settings_handshake(void)
             sleep(50);
         }
         if (g_cmdfd < 0)
-        {
-            printf("settings: open priv cmd timeout\n");
             return -1;
-        }
         for (tries = 0; tries < 600; tries++)
         {
             g_evtfd = (int)open(epath, O_RDONLY | O_NONBLOCK);
@@ -165,13 +152,11 @@ int settings_handshake(void)
         }
         if (g_evtfd < 0)
         {
-            printf("settings: open priv evt timeout\n");
             close(g_cmdfd);
             g_cmdfd = -1;
             return -1;
         }
         comp_reader_init(&g_evtr);
-        printf("settings: assigned window %u\n", win_id);
     }
     for (tries = 0; tries < 16; tries++)
     {
@@ -216,6 +201,5 @@ int settings_handshake(void)
                 close(fd);
         }
     }
-    printf("settings: win %ux%u scale %u\n", w.w, w.h, scale);
     return 0;
 }
