@@ -176,8 +176,6 @@ static int cursor_pick(void)
             return resize_shape(hit);
         return CURSOR_SHAPE_ARROW;
     }
-    if (in_taskbtn(g_cx, g_cy))
-        return CURSOR_SHAPE_HAND;
     if (in_settings_btn(g_cx, g_cy))
         return CURSOR_SHAPE_HAND;
     if (winbtn_at(g_cx, g_cy) >= 0)

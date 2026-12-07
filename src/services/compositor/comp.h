@@ -56,9 +56,27 @@ extern uint32_t g_mbuttons;
 extern struct win *g_dragwin;
 extern struct win *g_btnwin;
 extern int g_btnid;
-extern int g_spawn_armed;
-extern int g_spawn_pending;
-extern int g_spawn_ttl;
+
+/* ---- 应用启动闸门 ----
+ * 每个可启动程序一个槽位：同一程序在启动中时忽略重复点击，不同程序互不影响。
+ * 这样某个程序起不来（EXEC 失败、客户端卡住）只会锁住它自己，
+ * 不会像以前那样一个全局 g_spawn_pending 把整个桌面（含设置钮）锁死十几秒。
+ * 超时用"输入事件时间戳"判定（鼠标事件自带 time_ms），不新增系统调用。 */
+#define SPAWN_SLOT_FM 0
+#define SPAWN_SLOT_TERM 1
+#define SPAWN_SLOT_SETTINGS 2
+#define SPAWN_SLOT_N 3
+#define SPAWN_TIMEOUT_MS 4000u
+
+extern int g_spawn_pending;                    /* SPAWN_SLOT_* 的位图 */
+extern uint64_t g_spawn_deadline[SPAWN_SLOT_N]; /* 各槽位超时时刻（事件时间） */
+extern uint64_t g_now_ms;                       /* 最近一次输入事件时间 */
+
+/* 该程序是否仍在启动中：已超时的槽位顺手清掉（并记一条失败日志） */
+int spawn_busy(int slot, uint64_t now_ms);
+/* 窗口建好后按标题清掉对应槽位（fm 的窗口标题是 "files"） */
+void spawn_clear_by_title(const char *title);
+
 extern int g_drag_ox;
 extern int g_drag_oy;
 extern unsigned long g_evt_drops;
@@ -67,11 +85,17 @@ extern struct win *g_resizewin;
 extern int g_resize_mode;
 extern struct win *g_curw;
 
-extern int g_desk_sel;
+extern int g_desk_sel;      /* 选中的桌面图标序号，-1 表示无选中 */
 #define DESK_DBL_MS 500
-void desktop_icon_rect(comp_rect_t *r);
+/* 桌面图标：序号即从上到下的排列顺序，input.c 双击时按序号分派启动 */
+#define DESK_ICON_MYPC 0
+#define DESK_ICON_TERM 1
+int desktop_icon_count(void);
+void desktop_icon_rect(int n, comp_rect_t *r);
+/* 命中测试：返回图标序号，未命中 -1 */
 int desktop_icon_at(uint32_t x, uint32_t y);
-void repaint_desktop_icon(void);
+/* 重画整列图标（选中态变化时用） */
+void repaint_desktop_icons(void);
 
 extern int g_settings_armed;
 void settings_btn_rect(comp_rect_t *r);
@@ -136,7 +160,6 @@ void present_frame(void);
 int display_poll_reinit(void);
 uint32_t taskbar_h(void);
 uint32_t title_h(void);
-int in_taskbtn(uint32_t x, uint32_t y);
 void winbtn_rect(int n, comp_rect_t *r);
 int winbtn_at(uint32_t x, uint32_t y);
 void paint_taskbar(void);
@@ -175,7 +198,8 @@ void composite_ack(void);
 void spawn_term(void);
 void spawn_fm(void);
 void spawn_settings(void);
-void spawn_prog(const char *path, const char *name);
+/* slot 传 -1 表示不受启动闸门约束（调试/一次性启动用） */
+void spawn_prog(const char *path, const char *name, int slot);
 void do_close(struct win *w);
 int ipc_handshake(void);
 int ipc_poll_rendezvous(void);

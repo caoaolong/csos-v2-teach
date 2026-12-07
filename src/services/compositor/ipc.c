@@ -227,8 +227,6 @@ static int on_create(const uint8_t *p, unsigned long len)
         win_teardown(w, "ASSIGN failed", 0);
         return -1;
     }
-    g_spawn_pending = 0;
-    g_spawn_ttl = 0;
     if (len < 8)
         return -1;
     want_w = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -251,6 +249,8 @@ static int on_create(const uint8_t *p, unsigned long len)
         w->title[2] = 'n';
         w->title[3] = '\0';
     }
+    /* 窗口已经建起来了：清掉对应的"启动中"槽位，后续点击可以再开一个 */
+    spawn_clear_by_title(w->title);
     {
         uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
                                              : g_height;
@@ -322,22 +322,69 @@ void drain_evt_pipe_slot(unsigned id)
 
 void spawn_term(void)
 {
-    spawn_prog("/bin/term", "term");
+    spawn_prog("/bin/term", "term", SPAWN_SLOT_TERM);
 }
 
 void spawn_fm(void)
 {
-    spawn_prog("/bin/fm", "fm");
+    spawn_prog("/bin/fm", "fm", SPAWN_SLOT_FM);
 }
 
 void spawn_settings(void)
 {
-    spawn_prog("/bin/settings", "settings");
+    spawn_prog("/bin/settings", "settings", SPAWN_SLOT_SETTINGS);
+}
+
+/* 槽位 -> 程序名 / 窗口默认标题。客户端建窗时用的名字可能与 argv[0]
+ * 不同（fm 的标题是 "files"），故两者都记下来做匹配。 */
+static const struct
+{
+    const char *name;
+    const char *title;
+} g_spawn_slot_def[SPAWN_SLOT_N] = {
+    {"fm", "files"},
+    {"term", "term"},
+    {"settings", "settings"},
+};
+
+int spawn_busy(int slot, uint64_t now_ms)
+{
+    if (slot < 0 || slot >= SPAWN_SLOT_N)
+        return 0;
+    if ((g_spawn_pending & (1 << slot)) == 0)
+        return 0;
+    if (g_spawn_deadline[slot] != 0 && now_ms >= g_spawn_deadline[slot])
+    {
+        g_spawn_pending &= ~(1 << slot);
+        g_spawn_deadline[slot] = 0;
+        log_failure("COMP", "spawn %s timeout, no window\n",
+                    g_spawn_slot_def[slot].name);
+        return 0;
+    }
+    return 1;
+}
+
+void spawn_clear_by_title(const char *title)
+{
+    int i;
+
+    if (title == NULL)
+        return;
+    for (i = 0; i < SPAWN_SLOT_N; i++)
+    {
+        if (g_spawn_slot_def[i].title[0] == title[0] &&
+            strcmp(g_spawn_slot_def[i].title, title) == 0)
+        {
+            g_spawn_pending &= ~(1 << i);
+            g_spawn_deadline[i] = 0;
+            return;
+        }
+    }
 }
 
 static int g_spawnfd = -1;
 
-void spawn_prog(const char *path, const char *name)
+void spawn_prog(const char *path, const char *name, int slot)
 {
     spawn_req_t req;
     unsigned long off = 0;
@@ -370,8 +417,11 @@ void spawn_prog(const char *path, const char *name)
         }
         off += (unsigned long)w;
     }
-    g_spawn_pending = 1;
-    g_spawn_ttl = 400;
+    if (slot >= 0 && slot < SPAWN_SLOT_N)
+    {
+        g_spawn_pending |= 1 << slot;
+        g_spawn_deadline[slot] = g_now_ms + SPAWN_TIMEOUT_MS;
+    }
     log_success("COMP", "spawn %s requested\n", name);
 }
 
@@ -455,7 +505,6 @@ int ipc_handshake(void)
     g_btnid = -1;
     g_resizewin = NULL;
     g_resize_mode = -1;
-    g_spawn_armed = 0;
     g_evt_drops = 0;
     g_focus = NULL;
     log_success("COMP", "waiting for client...\n");
@@ -469,8 +518,6 @@ int ipc_poll_rendezvous(void)
     uint8_t *payload = g_payload;
     comp_hdr_t *h = &g_cmdh;
 
-    if (g_spawn_pending && g_spawn_ttl > 0 && --g_spawn_ttl == 0)
-        g_spawn_pending = 0;
     if (g_cmdfd < 0)
         return 0;
     for (;;)

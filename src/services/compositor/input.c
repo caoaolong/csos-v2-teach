@@ -13,6 +13,35 @@ static long g_hot_sig;
 static uint64_t g_desk_last_ms;
 static int g_move_coal;
 
+/* 双击桌面图标：按序号分派启动对应程序（序号见 comp.h 的 DESK_ICON_*） */
+static void open_desk_icon(int ic)
+{
+    int slot = -1;
+
+    if (ic == DESK_ICON_MYPC)
+        slot = SPAWN_SLOT_FM;
+    else if (ic == DESK_ICON_TERM)
+        slot = SPAWN_SLOT_TERM;
+    if (slot < 0)
+        return;
+    if (spawn_busy(slot, g_now_ms))
+    {
+        log_failure("COMP", "desktop icon %d still launching, click ignored\n",
+                    ic);
+        return;
+    }
+    if (slot == SPAWN_SLOT_FM)
+    {
+        log_success("COMP", "desktop open fm\n");
+        spawn_fm();
+    }
+    else
+    {
+        log_success("COMP", "desktop open term\n");
+        spawn_term();
+    }
+}
+
 int poll_mouse(int mfd)
 {
     long r;
@@ -24,6 +53,7 @@ int poll_mouse(int mfd)
     unsigned long gen0 = g_layout_gen;
     int need_move = 0;
     int need_resize = 0;
+    int ic;
     input_event_t *mevs = g_mevs;
 
     errno = 0;
@@ -34,6 +64,10 @@ int poll_mouse(int mfd)
 
     for (i = 0; i < nev; i++)
     {
+        /* 事件自带的时间戳就是"现在"：启动闸门的超时判定全靠它，
+           不依赖主循环跑得多快（以前用循环次数计时，负载一变就失准） */
+        if (mevs[i].time_ms != 0)
+            g_now_ms = mevs[i].time_ms;
         if (mevs[i].type == INPUT_EV_REL)
         {
             if (mevs[i].code == INPUT_REL_X)
@@ -90,13 +124,6 @@ int poll_mouse(int mfd)
                         if (!changed && cap >= 0)
                             frame_paint_caption(w);
                     }
-                    else if (in_taskbtn(g_cx, g_cy))
-                    {
-                        g_spawn_armed = 1;
-                        repaint_taskbar();
-                        log_success("COMP", "spawn armed @%u,%u\n",
-                                    g_cx, g_cy);
-                    }
                     else if (in_settings_btn(g_cx, g_cy))
                     {
                         g_settings_armed = 1;
@@ -104,25 +131,22 @@ int poll_mouse(int mfd)
                         log_success("COMP", "settings armed @%u,%u\n",
                                     g_cx, g_cy);
                     }
-                    else if (desktop_icon_at(g_cx, g_cy))
+                    else if ((ic = desktop_icon_at(g_cx, g_cy)) >= 0)
                     {
-                        if (g_desk_sel &&
+                        /* 同一图标 500ms 内再来一击算双击，按序号分派启动 */
+                        if (g_desk_sel == ic &&
                             mevs[i].time_ms - g_desk_last_ms < DESK_DBL_MS)
                         {
-                            g_desk_sel = 0;
-                            repaint_desktop_icon();
-                            log_success("COMP", "desktop open fm\n");
-                            if (!g_spawn_pending)
-                                spawn_fm();
-                            else
-                                log_failure("COMP", "spawn ignored\n");
+                            g_desk_sel = -1;
+                            repaint_desktop_icons();
+                            open_desk_icon(ic);
                         }
                         else
                         {
-                            g_desk_sel = 1;
-                            repaint_desktop_icon();
-                            log_success("COMP", "desktop select @%u,%u\n",
-                                        g_cx, g_cy);
+                            g_desk_sel = ic;
+                            repaint_desktop_icons();
+                            log_success("COMP", "desktop select %d @%u,%u\n",
+                                        ic, g_cx, g_cy);
                         }
                         g_desk_last_ms = mevs[i].time_ms;
                     }
@@ -141,10 +165,10 @@ int poll_mouse(int mfd)
                                 win_focus_raise(tw);
                             }
                         }
-                        else if (g_desk_sel)
+                        else if (g_desk_sel >= 0)
                         {
-                            g_desk_sel = 0;
-                            repaint_desktop_icon();
+                            g_desk_sel = -1;
+                            repaint_desktop_icons();
                         }
                     }
                 }
@@ -179,23 +203,18 @@ int poll_mouse(int mfd)
                             frame_paint_caption(bw);
                         }
                     }
-                    else if (g_spawn_armed)
-                    {
-                        g_spawn_armed = 0;
-                        repaint_taskbar();
-                        if (in_taskbtn(g_cx, g_cy) && !g_spawn_pending)
-                            spawn_term();
-                        else
-                            log_failure("COMP", "spawn ignored\n");
-                    }
                     else if (g_settings_armed)
                     {
+                        int ins = in_settings_btn(g_cx, g_cy);
+
                         g_settings_armed = 0;
                         repaint_taskbar();
-                        if (in_settings_btn(g_cx, g_cy) && !g_spawn_pending)
-                            spawn_settings();
+                        if (!ins)
+                            log_failure("COMP", "settings dropped (pointer left button)\n");
+                        else if (spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms))
+                            log_failure("COMP", "settings still launching, click ignored\n");
                         else
-                            log_failure("COMP", "settings ignored\n");
+                            spawn_settings();
                     }
                     else if (g_dragwin != NULL)
                     {
@@ -251,11 +270,6 @@ int poll_mouse(int mfd)
                 g_btnid = -1;
                 if (!bw->minimized)
                     frame_paint_caption(bw);
-            }
-            if (g_spawn_armed && !in_taskbtn(g_cx, g_cy))
-            {
-                g_spawn_armed = 0;
-                repaint_taskbar();
             }
             if (g_settings_armed && !in_settings_btn(g_cx, g_cy))
             {
@@ -339,6 +353,8 @@ int poll_keyboard(int kfd)
 
     for (i = 0; i < nev; i++)
     {
+        if (kevs[i].time_ms != 0)
+            g_now_ms = kevs[i].time_ms; /* 键盘事件也推进"现在"，供启动闸门超时 */
         if (kevs[i].type == INPUT_EV_KEY &&
             kevs[i].value == INPUT_KEY_PRESS)
         {

@@ -642,6 +642,82 @@ static int32_t tf_y4(int32_t yf)
     return g_base4 - (int32_t)v;
 }
 
+static int32_t tf_floordiv(int32_t num, int32_t dy);
+
+/* 轻量 grid-fit：把字形里最长的那条竖边吸附到像素边界。
+ * 8px 下竖笔宽约 1.33px，若正好劈在像素中间，就会摊成两个 0.67 的灰列，
+ * 看着又粗又糊；吸附之后变成"1 个整像素 + 一条淡边"，和相邻字母一致。
+ * 只对有明显主竖笔的字形生效，圆形/斜线字（o/e/C/A）保持原样。 */
+static int32_t tf_gridfit_x(const int *cont_offs, int ncont, int total_pts,
+                            int32_t wpx)
+{
+    int k;
+    int i;
+    int32_t best = 0;
+    int32_t bestx = 0;
+    int32_t xmin = 0;
+    int32_t xmax = 0;
+    int32_t ymin = 0;
+    int32_t ymax = 0;
+    int first = 1;
+    int32_t base;
+    int32_t rem;
+    int32_t ox;
+
+    for (k = 0; k < ncont; k++)
+    {
+        int s = cont_offs[k];
+        int e = (k + 1 < ncont) ? cont_offs[k + 1] : total_pts;
+
+        for (i = s; i < e; i++)
+        {
+            int j = (i + 1 < e) ? i + 1 : s;
+            int32_t x4 = ((int64_t)g_px[i] * g_s16 * TF_SS + 32768) >> 16;
+            int32_t y4 = ((int64_t)g_py[i] * g_s16 * TF_SS + 32768) >> 16;
+            int32_t dx = g_px[i] - g_px[j];
+            int32_t dy = g_py[i] - g_py[j];
+            int32_t adx = dx < 0 ? -dx : dx;
+            int32_t ady = dy < 0 ? -dy : dy;
+
+            if (first)
+            {
+                xmin = xmax = x4;
+                ymin = ymax = y4;
+                first = 0;
+            }
+            if (x4 < xmin)
+                xmin = x4;
+            if (x4 > xmax)
+                xmax = x4;
+            if (y4 < ymin)
+                ymin = y4;
+            if (y4 > ymax)
+                ymax = y4;
+            if (adx > (ady >> 3))
+                continue;               /* 只要近竖边 */
+            if (ady > best)
+            {
+                best = ady;
+                bestx = x4;
+            }
+        }
+    }
+    if (first || best <= 0)
+        return 0;
+    /* 主竖笔至少占字形高度一半，否则不吸附（避免圆体字被整体平移） */
+    if (best * 2 < ymax - ymin)
+        return 0;
+    base = tf_floordiv(bestx, TF_SS) * TF_SS;
+    rem = bestx - base;
+    ox = (rem <= TF_SS - rem) ? -rem : TF_SS - rem;
+    /* 平移后不能把墨迹推出格子 */
+    if (xmin + ox < 0)
+        ox = -xmin;
+    if (xmax + ox > wpx * TF_SS)
+        ox = wpx * TF_SS - xmax;
+    return ox;
+}
+
 static int tf_seg_push(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
     if (g_sn >= TF_MAX_SEGS)
@@ -1140,12 +1216,14 @@ static void tf_scanline(int w4, int h4)
 {
     int y;
     static int32_t xs[TF_MAX_SEGS];
+    static int8_t xd[TF_MAX_SEGS];
 
     for (y = 0; y < h4; y++)
     {
         int n = 0;
         int i;
         int k;
+        int wind = 0;
 
         for (i = 0; i < g_sn; i++)
         {
@@ -1154,6 +1232,7 @@ static void tf_scanline(int w4, int h4)
             int32_t x0;
             int32_t x1;
             int32_t dy;
+            int dir;
 
             if (y0 == y1)
                 continue;
@@ -1163,42 +1242,57 @@ static void tf_scanline(int w4, int h4)
                 y0 = g_sy1[i];
                 x1 = g_sx0[i];
                 y1 = g_sy0[i];
+                dir = 1;
             }
             else
             {
                 x0 = g_sx0[i];
                 x1 = g_sx1[i];
+                dir = -1;
             }
             if (y < y0 || y >= y1)
                 continue;
             dy = y1 - y0;
-            xs[n++] = x0 + tf_floordiv((y - y0) * (x1 - x0), dy);
+            xs[n] = x0 + tf_floordiv((y - y0) * (x1 - x0), dy);
+            xd[n] = (int8_t)dir;
+            n++;
         }
         for (k = 1; k < n; k++)
         {
             int32_t v = xs[k];
+            int8_t dv = xd[k];
             int j = k - 1;
 
             while (j >= 0 && xs[j] > v)
             {
                 xs[j + 1] = xs[j];
+                xd[j + 1] = xd[j];
                 j--;
             }
             xs[j + 1] = v;
+            xd[j + 1] = dv;
         }
-        for (k = 0; k + 1 < n; k += 2)
+        /* TrueType 用非零环绕规则：轮廓可以互相重叠求和，不能按奇偶异或，
+         * 否则 T 的横杠与竖笔、r 的臂与竖笔这类重叠区会被"咬掉"一块。 */
+        for (k = 0; k < n; k++)
         {
-            int32_t x0 = xs[k];
-            int32_t x1 = xs[k + 1];
+            int32_t x0;
+            int32_t x1;
             int32_t x;
 
-            if (x0 < 0)
-                x0 = 0;
-            if (x1 > w4)
-                x1 = w4;
-            for (x = x0; x < x1; x++)
-                g_ssbuf[(unsigned long)y * (unsigned long)TF_SS_W +
-                        (unsigned long)x] = 1;
+            if (wind != 0 && k > 0)
+            {
+                x0 = xs[k - 1];
+                x1 = xs[k];
+                if (x0 < 0)
+                    x0 = 0;
+                if (x1 > w4)
+                    x1 = w4;
+                for (x = x0; x < x1; x++)
+                    g_ssbuf[(unsigned long)y * (unsigned long)TF_SS_W +
+                            (unsigned long)x] = 1;
+            }
+            wind += xd[k];
         }
     }
 }
@@ -1264,6 +1358,7 @@ static int tf_rasterize_glyph(uint16_t gid, uint32_t scale, uint8_t *out)
     if (tf_extract(gid, 0, (int64_t)1 << 16, 0, 0, (int64_t)1 << 16,
                    0, 0, cont_offs, &ncont) < 0)
         return -1;
+    g_ox4 = tf_gridfit_x(cont_offs, ncont, g_pn, wpx);
     if (ncont == 0)
     {
         for (i = 0; i < (uint32_t)(wpx * hpx); i++)

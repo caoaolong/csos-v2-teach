@@ -273,8 +273,6 @@ long frame_hot_sig(void)
         if (id >= 0)
             return 0x1000000L + (long)hw->seq * 8 + id;
     }
-    if (in_taskbtn(g_cx, g_cy))
-        return 0x2000000L;
     zi = winbtn_at(g_cx, g_cy);
     if (zi >= 0)
         return 0x3000000L + zi;

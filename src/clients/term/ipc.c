@@ -108,6 +108,14 @@ int term_handshake(void)
             return -1;
         }
     }
+    /* 先抽干共享 evt 管道里上一轮残留的 ASSIGN：握手中途失败会留下半帧，
+       不清掉的话下次会读到别人的窗口号，打开错的私有管道并卡到超时 */
+    {
+        char junk[32];
+
+        while (read(g_evtfd, junk, sizeof(junk)) > 0)
+            ;
+    }
     comp_reader_init(&g_evtr);
     if (send_create(0, 0, "term") != 0)
         return -1;

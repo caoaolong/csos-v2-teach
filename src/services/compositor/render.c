@@ -783,11 +783,18 @@ static int clip_visible(struct win *w, uint32_t x, uint32_t y,
     return n;
 }
 
-static void taskbtn_rect(comp_rect_t *r)
+/* 任务栏布局：左侧依次排窗口按钮，右侧固定一个设置钮。
+ * 终端不再占任务栏位置，改由桌面图标启动。 */
+void winbtn_rect(int n, comp_rect_t *r)
 {
     uint32_t bh = taskbar_h();
-    uint32_t bw;
+    uint32_t gap;
+    uint32_t defw;
     uint32_t bh2;
+    uint32_t x0;
+    uint32_t gw;
+    uint32_t bw;
+    int cnt;
 
     r->x = 0;
     r->y = 0;
@@ -795,22 +802,36 @@ static void taskbtn_rect(comp_rect_t *r)
     r->h = 0;
     if (g_height <= bh)
         return;
-    bw = (uint32_t)(4 * COMP_FONT_W + 12) * g_scale;
+    gap = 4 * g_scale;
+    defw = (uint32_t)(WINBTN_LABEL_W * COMP_FONT_W + 12) * g_scale;
     bh2 = bh > 8 * g_scale ? bh - 8 * g_scale : bh;
-    r->x = 4 * g_scale;
+    x0 = 4 * g_scale;
+    cnt = taskbar_count();
+    bw = defw;
+    if (cnt > 0)
+    {
+        /* 右侧要给设置钮（4*s 边距 + bh2 见方 + gap）让出位置 */
+        uint32_t right = g_width > 4 * g_scale + bh2 + gap
+                             ? g_width - 4 * g_scale - bh2 - gap
+                             : 0;
+        uint32_t avail = right > x0 ? right - x0 : 0;
+
+        if ((uint32_t)cnt * (defw + gap) > avail)
+        {
+            bw = avail / (uint32_t)cnt > gap ? avail / (uint32_t)cnt - gap : 0;
+            if (bw < WINBTN_LABEL_MINW * g_scale && bw != 0)
+                bw = WINBTN_LABEL_MINW * g_scale;
+        }
+    }
+    r->x = x0 + (uint32_t)n * (bw + gap);
     r->y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
     r->w = bw;
     r->h = bh2;
-}
-
-int in_taskbtn(uint32_t x, uint32_t y)
-{
-    comp_rect_t b;
-
-    taskbtn_rect(&b);
-    if (b.w == 0)
-        return 0;
-    return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+    if (bw == 0 || r->x + r->w > g_width)
+    {
+        r->w = 0;
+        r->h = 0;
+    }
 }
 
 void settings_btn_rect(comp_rect_t *r)
@@ -865,52 +886,6 @@ static void paint_gear(uint32_t x, uint32_t y, uint32_t fg)
     comp_fill_clip(x + 5 * s, y + 5 * s, 2 * s, 2 * s, fg, &scr);
 }
 
-void winbtn_rect(int n, comp_rect_t *r)
-{
-    comp_rect_t launch;
-    uint32_t bw;
-    uint32_t bh;
-    uint32_t gap;
-    uint32_t defw;
-    int cnt;
-
-    taskbtn_rect(&launch);
-    r->x = 0;
-    r->y = 0;
-    r->w = 0;
-    r->h = 0;
-    if (launch.w == 0)
-        return;
-    gap = 4 * g_scale;
-    defw = (uint32_t)(WINBTN_LABEL_W * COMP_FONT_W + 12) * g_scale;
-    bh = launch.h;
-    cnt = taskbar_count();
-    bw = defw;
-    if (cnt > 0)
-    {
-        uint32_t avail = g_width > launch.x + launch.w + gap
-                             ? g_width - launch.x - launch.w - gap
-                             : 0;
-        uint32_t need = (uint32_t)cnt * (defw + gap);
-
-        if (need > avail)
-        {
-            bw = avail / (uint32_t)cnt > gap ? avail / (uint32_t)cnt - gap : 0;
-            if (bw < WINBTN_LABEL_MINW * g_scale && bw != 0)
-                bw = WINBTN_LABEL_MINW * g_scale;
-        }
-    }
-    r->x = launch.x + launch.w + gap + (uint32_t)n * (bw + gap);
-    r->y = launch.y;
-    r->w = bw;
-    r->h = bh;
-    if (bw == 0 || r->x + r->w > g_width)
-    {
-        r->w = 0;
-        r->h = 0;
-    }
-}
-
 int winbtn_at(uint32_t x, uint32_t y)
 {
     int n;
@@ -934,15 +909,6 @@ void paint_taskbar(void)
     button_t b;
     int n;
 
-    taskbtn_rect(&r);
-    if (r.w != 0)
-    {
-        btn_init(&b, &r, BTN_ICON_TEXT, "term", BTN_STYLE_TASKBAR);
-        b.base = TASKBTN_FACE;
-        b.fg = COMP_FG_RGB;
-        btn_set_state(&b, btn_hit(&b, g_cx, g_cy), g_spawn_armed, 0);
-        btn_paint(&b);
-    }
     for (n = 0;; n++)
     {
         struct win *w = taskbar_nth(n);
@@ -1022,65 +988,159 @@ void repaint_taskbar(void)
 #define DESK_ICON_Y 16
 #define DESK_ICON_W 64
 #define DESK_ICON_H 72
+#define DESK_ICON_GAP 8
 
-int g_desk_sel;
+int g_desk_sel = -1;        /* 选中图标序号，-1 表示无选中 */
 
-void desktop_icon_rect(comp_rect_t *r)
+static void icon_origin(int n, uint32_t *ix, uint32_t *iy, uint32_t *s)
 {
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t sc = g_scale < 1 ? 1 : g_scale;
 
-    r->x = DESK_ICON_X;
-    r->y = DESK_ICON_Y;
+    *s = sc;
+    *ix = DESK_ICON_X;
+    *iy = (uint32_t)DESK_ICON_Y +
+          (uint32_t)n * (DESK_ICON_H + DESK_ICON_GAP) * sc;
+}
+
+void desktop_icon_rect(int n, comp_rect_t *r)
+{
+    uint32_t ix;
+    uint32_t iy;
+    uint32_t s;
+
+    r->x = 0;
+    r->y = 0;
+    r->w = 0;
+    r->h = 0;
+    if (n < 0 || n >= desktop_icon_count())
+        return;
+    icon_origin(n, &ix, &iy, &s);
+    r->x = ix;
+    r->y = iy;
     r->w = DESK_ICON_W * s;
     r->h = DESK_ICON_H * s;
 }
 
 int desktop_icon_at(uint32_t x, uint32_t y)
 {
-    comp_rect_t r;
+    int n;
 
-    desktop_icon_rect(&r);
-    if (r.w == 0 || r.h == 0)
-        return 0;
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    for (n = 0; n < desktop_icon_count(); n++)
+    {
+        comp_rect_t r;
+
+        desktop_icon_rect(n, &r);
+        if (r.w != 0 && r.h != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
+            y < r.y + r.h)
+            return n;
+    }
+    return -1;
 }
 
-static void paint_mypc_icon(void)
+/* 计算机图标：显示器 + 底座 */
+static void paint_mypc_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
+                            const comp_rect_t *scr)
 {
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-    uint32_t ix = DESK_ICON_X;
-    uint32_t iy = DESK_ICON_Y;
-    uint32_t lx;
-    const char *label = "MyPC";
-    int i;
-    comp_rect_t scr;
+    if (sel)
+        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, scr);
+    comp_fill_clip(ix + 8 * s, iy + 4 * s, 44 * s, 30 * s, 0x00909090u, scr);
+    comp_fill_clip(ix + 10 * s, iy + 6 * s, 40 * s, 26 * s, 0x001E3A5Fu, scr);
+    comp_fill_clip(ix + 24 * s, iy + 34 * s, 12 * s, 5 * s, 0x00909090u, scr);
+    comp_fill_clip(ix + 16 * s, iy + 39 * s, 28 * s, 3 * s, 0x00909090u, scr);
+}
 
+/* 终端图标：深色屏幕 + “>” 提示符 + 光标块 */
+static void paint_term_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
+                            const comp_rect_t *scr)
+{
+    int i;
+
+    if (sel)
+        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, scr);
+    comp_fill_clip(ix + 8 * s, iy + 4 * s, 44 * s, 30 * s, 0x00909090u, scr);
+    comp_fill_clip(ix + 10 * s, iy + 6 * s, 40 * s, 26 * s, 0x00101018u, scr);
+    comp_fill_clip(ix + 10 * s, iy + 11 * s, 40 * s, 1 * s, 0x00303040u, scr);
+    for (i = 0; i < 5; i++)
+    {
+        comp_fill_clip(ix + (13 + i * 2) * s, iy + (15 + i * 2) * s, 2 * s,
+                       2 * s, 0x0050D080u, scr);
+        comp_fill_clip(ix + (13 + i * 2) * s, iy + (23 - i * 2) * s, 2 * s,
+                       2 * s, 0x0050D080u, scr);
+    }
+    comp_fill_clip(ix + 26 * s, iy + 23 * s, 9 * s, 2 * s, 0x0050D080u, scr);
+}
+
+/* 图标下方标签：按图标宽度居中，每字符 8*s 宽 */
+static void paint_icon_label(const char *label, uint32_t ix, uint32_t iy,
+                             uint32_t s, int sel, const comp_rect_t *scr)
+{
+    uint32_t len = 0;
+    uint32_t lx;
+    uint32_t i;
+    uint32_t bw = DESK_ICON_W * s;
+
+    while (label[len] != '\0')
+        len++;
+    if (len == 0)
+        return;
+    lx = ix + (bw > len * 8 * s ? (bw - len * 8 * s) / 2 : 0);
+    for (i = 0; i < len; i++)
+        comp_glyph_clip(lx + i * 8 * s, iy + 46 * s, label[i],
+                        sel ? COMP_FG_RGB : 0x00FFFFFFu, scr);
+}
+
+typedef void (*desk_paint_fn)(uint32_t, uint32_t, uint32_t, int,
+                              const comp_rect_t *);
+
+/* 序号与 comp.h 的 DESK_ICON_* 一一对应，顺序即从上到下的排列 */
+static const struct
+{
+    const char *label;
+    desk_paint_fn paint;
+} g_desk_icons[] = {
+    {"MyPC", paint_mypc_icon},
+    {"Term", paint_term_icon},
+};
+
+int desktop_icon_count(void)
+{
+    return (int)(sizeof(g_desk_icons) / sizeof(g_desk_icons[0]));
+}
+
+static void paint_icon_at(int n)
+{
+    comp_rect_t r;
+    comp_rect_t scr;
+    uint32_t ix;
+    uint32_t iy;
+    uint32_t s;
+    int sel;
+
+    desktop_icon_rect(n, &r);
+    if (r.w == 0 || r.h == 0)
+        return;
     scr.x = 0;
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    if (g_desk_sel)
-        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, &scr);
-    comp_fill_clip(ix + 8 * s, iy + 4 * s, 44 * s, 30 * s, 0x00909090u, &scr);
-    comp_fill_clip(ix + 10 * s, iy + 6 * s, 40 * s, 26 * s, 0x001E3A5Fu,
-                   &scr);
-    comp_fill_clip(ix + 24 * s, iy + 34 * s, 12 * s, 5 * s, 0x00909090u,
-                   &scr);
-    comp_fill_clip(ix + 16 * s, iy + 39 * s, 28 * s, 3 * s, 0x00909090u,
-                   &scr);
-    lx = ix + (64 * s - 4 * 8 * s) / 2;
-    for (i = 0; i < 4; i++)
-        comp_glyph_clip(lx + (uint32_t)i * 8 * s, iy + 46 * s, label[i],
-                        g_desk_sel ? COMP_FG_RGB : 0x00FFFFFFu, &scr);
+    sel = (g_desk_sel == n);
+    icon_origin(n, &ix, &iy, &s);
+    g_desk_icons[n].paint(ix, iy, s, sel, &scr);
+    paint_icon_label(g_desk_icons[n].label, ix, iy, s, sel, &scr);
 }
 
-void repaint_desktop_icon(void)
+/* 选中态变化时只重画图标列，省掉一次整屏合成 */
+void repaint_desktop_icons(void)
 {
-    comp_rect_t r;
+    comp_rect_t first;
+    comp_rect_t last;
 
-    desktop_icon_rect(&r);
+    if (desktop_icon_count() <= 0)
+        return;
+    desktop_icon_rect(0, &first);
+    desktop_icon_rect(desktop_icon_count() - 1, &last);
     cursor_paint(g_cx, g_cy, 1);
-    paint_desktop_rect(r.x, r.y, r.w, r.h);
+    paint_desktop_rect(first.x, first.y, first.w, last.y + last.h - first.y);
     cursor_paint(g_cx, g_cy, 0);
 }
 
@@ -1102,12 +1162,20 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     for (j = (y + 7) / 8 * 8; j < y + h && j < g_height; j += 8)
         comp_fill_clip(x, j, w, 1, DESK_STRIPE, &scr);
     {
-        comp_rect_t ir;
+        int n;
 
-        desktop_icon_rect(&ir);
-        if (x < ir.x + ir.w && ir.x < x + w && y < ir.y + ir.h &&
-            ir.y < y + h)
-            paint_mypc_icon();
+        /* 重绘区只要和某个图标相交，就把该图标补画一遍 */
+        for (n = 0; n < desktop_icon_count(); n++)
+        {
+            comp_rect_t ir;
+
+            desktop_icon_rect(n, &ir);
+            if (ir.w == 0 || ir.h == 0)
+                continue;
+            if (x < ir.x + ir.w && ir.x < x + w && y < ir.y + ir.h &&
+                ir.y < y + h)
+                paint_icon_at(n);
+        }
     }
     bh = taskbar_h();
     if (g_height <= bh || y >= g_height)
