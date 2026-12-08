@@ -5,6 +5,7 @@
 #include <kernel/apic.h>
 #include <kernel/sched.h>
 #include <kernel/gfx/console.h>
+#include <kernel/net/netdev.h>
 
 static uint32_t g_timer_hz = APIC_TIMER_DEFAULT_HZ;
 
@@ -20,8 +21,14 @@ void handler_timer(exception_frame_t *frame)
     (void)frame;
     if (is_bsp())
     {
+        uint32_t i;
+        uint32_t n;
+
         jiffies++;
         fb_console_tick();
+        n = netdev_count();
+        for (i = 0; i < n; i++)
+            net_poll_rx(netdev_get(i));
     }
     sched_wake_sleepers();
     lapic_eoi();

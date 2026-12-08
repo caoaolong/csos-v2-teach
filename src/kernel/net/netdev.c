@@ -2,6 +2,9 @@
 #include <stddef.h>
 #include <kernel/net/netdev.h>
 #include <kernel/string.h>
+#include <kernel/memory/pmm.h>
+#include <kernel/serial.h>
+#include <kernel/spinlock.h>
 
 static netdev_t *g_netdevs[NETDEV_MAX];
 static uint32_t g_netdev_count;
@@ -80,26 +83,168 @@ uint32_t netdev_count(void)
     return n;
 }
 
-/* ---- 以下为阶段 A 的接口占位，收发实现留给阶段 2/C/D ---- */
+/* ---- 阶段 C/D：内核帧队列 + 收发实现 ---- */
+
+#define NET_RXQ_LEN 32
+#define NET_RXQ_MTU 2048
+#define NET_RXQ_PAGES ((NET_RXQ_LEN * NET_RXQ_MTU + PAGE_SIZE - 1) / PAGE_SIZE)
+
+/* 每设备一条 FIFO。存储由 alloc_pages 一次性拿（IRQ 安全），
+   头尾下标只在持有对应 dev->lock 时碰。 */
+typedef struct net_rxq
+{
+    netdev_t *dev; /* 归属；NULL = 空槽 */
+    uint8_t *data; /* NET_RXQ_LEN * 2048 字节 */
+    uint16_t len[NET_RXQ_LEN];
+    uint32_t head;
+    uint32_t tail;
+    uint32_t count;
+} net_rxq_t;
+
+static net_rxq_t g_rxq[NETDEV_MAX];
+static spinlock_t g_rxq_lock = SPINLOCK_INIT;
+
+/* 滴答/慢路径共用：无队列返回 NULL（不分配）；建队列失败也返回 NULL。
+   查找+认领+分配全在一个临界区里（PMM 锁只 irqsave，不睡眠），
+   锁顺序永远是 g_rxq_lock → g_pmm_lock，不嵌套 dev->lock。 */
+static net_rxq_t *net_rxq_get(netdev_t *dev, int create)
+{
+    uint32_t i;
+    net_rxq_t *q = NULL;
+    uint64_t base;
+    uint64_t flags = spin_lock_irqsave(&g_rxq_lock);
+
+    for (i = 0; i < NETDEV_MAX; i++)
+    {
+        if (g_rxq[i].dev == dev)
+        {
+            q = &g_rxq[i];
+            break;
+        }
+    }
+    if (q == NULL && create)
+    {
+        for (i = 0; i < NETDEV_MAX; i++)
+        {
+            if (g_rxq[i].dev == NULL)
+            {
+                q = &g_rxq[i];
+                break;
+            }
+        }
+    }
+    if (q == NULL || q->data != NULL)
+    {
+        spin_unlock_irqrestore(&g_rxq_lock, flags);
+        return q;
+    }
+    q->dev = dev;
+    base = alloc_pages(NET_RXQ_PAGES);
+    if (base == PMM_INVALID_ADDR)
+    {
+        q->dev = NULL;
+        spin_unlock_irqrestore(&g_rxq_lock, flags);
+        log_failure("NET", "rxq alloc %u pages failed\n",
+                    NET_RXQ_PAGES);
+        return NULL;
+    }
+    kernel_memset(q->len, 0, (uint32_t)sizeof(q->len));
+    q->data = (uint8_t *)(uintptr_t)base;
+    q->head = 0;
+    q->tail = 0;
+    q->count = 0;
+    spin_unlock_irqrestore(&g_rxq_lock, flags);
+    return q;
+}
+
+/* 队列满时仍需消费描述符（否则环停转）：借一块静态垫片丢弃 */
+static uint8_t g_rxq_drop[NET_RXQ_MTU];
 
 int net_send_frame(netdev_t *dev, const void *buf, uint64_t len)
 {
-    (void)dev;
-    (void)buf;
-    (void)len;
-    return -1; /* 阶段 C：填 TX 描述符、写 TDT、轮询 DD */
+    int r;
+    uint64_t flags;
+
+    if (dev == NULL || buf == NULL || len == 0 || len > NET_RXQ_MTU)
+        return -1;
+    if (dev->ops == NULL || dev->ops->xmit == NULL ||
+        dev->state != NETDEV_UP)
+        return -1;
+    flags = spin_lock_irqsave(&dev->lock);
+    r = dev->ops->xmit(dev, (const uint8_t *)buf, len);
+    if (r >= 0)
+        dev->tx_packets++;
+    else
+        dev->tx_dropped++;
+    spin_unlock_irqrestore(&dev->lock, flags);
+    return r;
 }
 
 int net_poll_rx(netdev_t *dev)
 {
-    (void)dev;
-    return 0; /* 阶段 C：把 RX 环上 DD 置位的帧搬进内核帧队列 */
+    net_rxq_t *q;
+    uint64_t flags;
+    int moved = 0;
+
+    if (dev == NULL || dev->ops == NULL ||
+        dev->ops->recv_poll == NULL || dev->state != NETDEV_UP)
+        return 0;
+    q = net_rxq_get(dev, 1);
+    if (q == NULL || q->data == NULL)
+        return 0;
+    flags = spin_lock_irqsave(&dev->lock);
+    for (;;)
+    {
+        uint8_t *dst;
+        uint64_t olen = 0;
+        int full;
+        int r;
+
+        full = (q->count >= NET_RXQ_LEN);
+        dst = full ? g_rxq_drop
+                   : q->data + (uint64_t)q->tail * NET_RXQ_MTU;
+        r = dev->ops->recv_poll(dev, dst, NET_RXQ_MTU, &olen);
+        if (r <= 0)
+            break;
+        if (full || olen == 0 || olen > NET_RXQ_MTU)
+        {
+            dev->rx_dropped++;
+            continue;
+        }
+        q->len[q->tail] = (uint16_t)olen;
+        q->tail = (q->tail + 1) % NET_RXQ_LEN;
+        q->count++;
+        dev->rx_packets++;
+        moved++;
+    }
+    spin_unlock_irqrestore(&dev->lock, flags);
+    return moved;
 }
 
-int64_t net_recv_frame(netdev_t *dev, void *buf, uint64_t cap)
+int64_t net_recv_frame(netdev_t *dev, void *buf, unsigned long cap)
 {
-    (void)dev;
-    (void)buf;
-    (void)cap;
-    return -1; /* 阶段 D：从内核帧队列取一帧 */
+    net_rxq_t *q;
+    uint64_t flags;
+    uint64_t len;
+    uint64_t n;
+
+    if (dev == NULL || buf == NULL || cap == 0)
+        return -1;
+    q = net_rxq_get(dev, 0);
+    if (q == NULL || q->data == NULL)
+        return -1;
+    flags = spin_lock_irqsave(&dev->lock);
+    if (q->count == 0)
+    {
+        spin_unlock_irqrestore(&dev->lock, flags);
+        return -1;
+    }
+    len = q->len[q->head];
+    n = len < cap ? len : cap;
+    kernel_memcpy(buf, q->data + (uint64_t)q->head * NET_RXQ_MTU,
+                  (uint32_t)n);
+    q->head = (q->head + 1) % NET_RXQ_LEN;
+    q->count--;
+    spin_unlock_irqrestore(&dev->lock, flags);
+    return (int64_t)len;
 }

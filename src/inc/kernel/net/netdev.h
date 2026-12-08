@@ -16,6 +16,15 @@ typedef enum
     NETDEV_UP = 2,     /* 描述符环就绪，可收发（阶段 2） */
 } netdev_state_t;
 
+typedef struct netdev netdev_t;
+
+typedef struct netdev_ops
+{
+    int (*xmit)(netdev_t *dev, const uint8_t *frame, uint64_t len);
+    int (*recv_poll)(netdev_t *dev, uint8_t *out, uint64_t cap,
+                     uint64_t *olen);
+} netdev_ops_t;
+
 typedef struct netdev
 {
     char name[NETDEV_NAME_MAX];
@@ -47,6 +56,9 @@ typedef struct netdev
 
     spinlock_t lock;
 
+    /* 驱动后端（阶段 2 由驱动在注册前填好；为空则收发不可用） */
+    const netdev_ops_t *ops;
+
     /* 统计 */
     uint64_t tx_packets;
     uint64_t rx_packets;
@@ -65,11 +77,11 @@ netdev_t *netdev_find(const char *name);
 uint32_t netdev_count(void);
 
 /*
- * 内核内部收发接口（阶段 A 定型签名，实现随阶段 2/C/D 填充）。
- * net_send_frame : 返回已发送字节数，负值表示未就绪/失败。
- * net_poll_rx   : 把 RX 环上的帧搬进内核队列，返回搬移帧数。
- * net_recv_frame: 从队列取一帧写入 buf，返回帧长；负值表示队列空/未就绪。
- * 目前设备都停在 NETDEV_READY，三者分别返回 -1 / 0 / -1。
+ * 内核内部收发接口（阶段 A 定签名，阶段 2/C/D 填充实现）。
+ * net_send_frame : 拷贝进 TX 槽并敲门铃，返回帧长；满/未就绪返回负值。
+ * net_poll_rx   : 把 RX 环上 DD 置位的帧搬进内核队列，返回搬移帧数。
+ * net_recv_frame: 从队列取一帧写入 buf；返回完整帧长（cap 不足则截断拷贝，
+ *                 返回值仍是原长，调用方据此察觉截断）；空返回负值。
  */
 int net_send_frame(netdev_t *dev, const void *buf, uint64_t len);
 int net_poll_rx(netdev_t *dev);
