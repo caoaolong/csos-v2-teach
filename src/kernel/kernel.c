@@ -2,7 +2,6 @@
 #include <stdint.h>
 #include <kernel/kernel.h>
 #include <kernel/serial.h>
-#include <kernel/assert.h>
 #include <kernel/gdt.h>
 #include <kernel/idt.h>
 #include <kernel/memory/pmm.h>
@@ -38,6 +37,15 @@
 #include <kernel/config.h>
 #include <kernel/fd.h>
 
+static void fb_console_announce()
+{
+    uint32_t cols = 0;
+    uint32_t rows = 0;
+
+    fb_console_size(&cols, &rows);
+    log_success("CONSOLE", "READY %ux%u\n", cols, rows);
+}
+
 static void user_task()
 {
     fd_init_std(sched_current());
@@ -51,27 +59,26 @@ void kernel_main(boot_info_t *boot_info)
     parse_apply_boot_config(boot_info);
     boot_config_summary();
 
+    /* ---- CPU 与异常基础 ---- */
     init_gdt();
     init_idt();
     init_syscall();
 
+    /* ---- PCI：只扫描并使能 ---- */
     init_pci();
-    bochs_modeset(boot_info);
+
+    /* ---- 显示与内存 ---- */
+    bochs_modeset(boot_info); /* 仅配置空间 / IO，须在 PMM 之前 */
     init_pmm(boot_info);
-    virtio_gpu_reserve(boot_info);
+    virtio_gpu_reserve(boot_info); /* alloc_pages，须在 PMM 之后、VMM 之前 */
     init_vmm(boot_info);
-    virtio_gpu_start();
-    init_heap();
+    virtio_gpu_start(); /* 映射 MMIO BAR，须在 VMM 之后 */
+    init_heap();        /* console 文本缓冲要 kmalloc */
 
     fb_console_init_boot(boot_info);
-    {
-        uint32_t cols = 0;
-        uint32_t rows = 0;
+    fb_console_announce();
 
-        fb_console_size(&cols, &rows);
-        log_success("CONSOLE", "READY %ux%u\n", cols, rows);
-    }
-
+    /* ---- 中断控制器、定时器、调度 ---- */
     init_acpi(boot_info);
     init_lapic();
     tss_load();
@@ -82,15 +89,17 @@ void kernel_main(boot_info_t *boot_info)
     init_sched();
     init_smp();
 
+    /* ---- 块设备、VFS、设备节点 ---- */
     init_ata();
-
     init_vfs();
     init_vdev();
     init_devfs();
     init_devices();
+    pci_dump_devices(); /* 驱动此刻才全部绑定，drv 列完整 */
     init_partitions();
     init_mounts();
 
+    /* ---- 首个用户任务与后台任务；sti 之后调度器才开始运行 ---- */
     if (task_create_pinned(user_task, "init") == NULL)
         panic("FATAL: user task_create failed\n");
     if (task_create_pinned(usb_bootstrap, "usb") == NULL)

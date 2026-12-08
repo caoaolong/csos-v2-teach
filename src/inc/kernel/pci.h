@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 
-
 #define PCI_MAX_DEVICES 32
 #define PCI_MAX_DRIVERS 16
 
@@ -25,11 +24,11 @@ typedef struct pci_driver
 
 typedef struct pci_bar
 {
-    uint64_t addr;  /* I/O 端口基址或 MMIO 物理基址 */
-    uint64_t size;  /* 窗口大小（尺寸探测得出） */
-    int is_io;      /* 1=I/O 端口，0=MMIO */
-    int is64;       /* 1=64 位 MMIO（占两条 BAR 槽） */
-    int present;    /* 1=该槽有效 */
+    uint64_t addr; /* I/O 端口基址或 MMIO 物理基址 */
+    uint64_t size; /* 窗口大小（尺寸探测得出） */
+    int is_io;     /* 1=I/O 端口，0=MMIO */
+    int is64;      /* 1=64 位 MMIO（占两条 BAR 槽） */
+    int present;   /* 1=该槽有效 */
 } pci_bar_t;
 
 typedef struct pci_dev
@@ -42,10 +41,10 @@ typedef struct pci_dev
     uint8_t class_code;
     uint8_t subclass;
     uint8_t prog_if;
-    uint8_t header; /* 低 7 位：0=普通设备，1=PCI 桥 */
-    uint8_t irq;    /* 中断线（传统 INTx，由固件/ACPI 填） */
-    uint8_t int_pin; /* 中断引脚（0x3D：0=不用，1-4=INTA-D），阶段 2 路由用 */
-    uint8_t cmd;    /* 命令寄存器低 8 位回读（使能确认用） */
+    uint8_t header;                 /* 低 7 位：0=普通设备，1=PCI 桥 */
+    uint8_t irq;                    /* 中断线（传统 INTx，由固件/ACPI 填） */
+    uint8_t int_pin;                /* 中断引脚（0x3D：0=不用，1-4=INTA-D），阶段 2 路由用 */
+    uint8_t cmd;                    /* 命令寄存器低 8 位回读（使能确认用） */
     const struct pci_driver *bound; /* 已认领的驱动，无则 NULL */
     pci_bar_t bars[6];
 } pci_dev_t;
@@ -72,7 +71,10 @@ const char *pci_vendor_name(uint16_t vendor);
 const char *pci_device_name(uint16_t vendor, uint16_t device);
 const char *pci_class_name(uint8_t class_code, uint8_t subclass);
 
-/* 扫描全部总线、使能设备、绑定驱动并打印清单 */
-void init_pci(void);
+/* 打印设备清单（含每个设备已绑定的驱动名），可在全部驱动登记后单独调用 */
+void pci_dump_devices();
+
+/* 扫描全部总线并使能设备；不绑定驱动、不打印清单 */
+void init_pci();
 
 #endif

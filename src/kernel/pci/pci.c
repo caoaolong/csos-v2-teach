@@ -240,31 +240,11 @@ uint16_t pci_enable(const pci_dev_t *d, uint16_t flags)
     return pci_cfg_read16(d->bus, d->slot, d->func, 0x04);
 }
 
-void init_pci()
+void pci_dump_devices()
 {
     int i;
-    int b;
     int bound = 0;
 
-    for (i = 0; i < PCI_MAX_DEVICES; i++)
-    {
-        int k;
-
-        g_pci_devs[i].vendor = 0xFFFF;
-        for (k = 0; k < 6; k++)
-            g_pci_devs[i].bars[k].present = 0;
-        g_pci_devs[i].bound = NULL;
-        g_pci_devs[i].cmd = 0;
-    }
-    for (b = 0; b < 32; b++)
-        g_bus_seen[b] = 0;
-    g_pci_count = 0;
-    pci_scan_bus(0);
-    for (i = 0; i < g_pci_count; i++)
-        g_pci_devs[i].cmd = (uint8_t)pci_enable(&g_pci_devs[i],
-                                                PCI_CMD_IO_SPACE |
-                                                    PCI_CMD_MEM_SPACE);
-    pci_bind_drivers();
     for (i = 0; i < g_pci_count; i++)
     {
         if (g_pci_devs[i].bound != NULL)
@@ -301,4 +281,30 @@ void init_pci()
         }
         fput_string("\n");
     }
+}
+
+void init_pci()
+{
+    int i;
+    int b;
+
+    for (i = 0; i < PCI_MAX_DEVICES; i++)
+    {
+        int k;
+
+        g_pci_devs[i].vendor = 0xFFFF;
+        for (k = 0; k < 6; k++)
+            g_pci_devs[i].bars[k].present = 0;
+        g_pci_devs[i].bound = NULL;
+        g_pci_devs[i].cmd = 0;
+    }
+    for (b = 0; b < 32; b++)
+        g_bus_seen[b] = 0;
+    g_pci_count = 0;
+    pci_scan_bus(0);
+    for (i = 0; i < g_pci_count; i++)
+        g_pci_devs[i].cmd = (uint8_t)pci_enable(&g_pci_devs[i],
+                                                PCI_CMD_IO_SPACE |
+                                                    PCI_CMD_MEM_SPACE);
+    /* 绑定由各驱动登记时自行触发 pci_bind_drivers()，此处不预先绑定 */
 }

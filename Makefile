@@ -40,10 +40,6 @@ MV_DST     = /bin/mv
 RMDIR_DST  = /bin/rmdir
 TOUCH_DST  = /bin/touch
 
-# 调试路径统一映射为虚拟前缀 /csos：各机器克隆目录不同，映射后调试路径一致，
-# .vscode/launch.json 的 sourceFileMap（/csos -> ${workspaceFolder}）才能跨机器通用。
-# 编译器为 Windows 原生版，路径记录为 D:\... 形式，故先用 cygpath 转成混合形式才匹配；
-# 非 Cygwin 环境无 cygpath 时回落 $(CURDIR)（Linux 下即为其原生绝对路径）
 ROOT_MIXED := $(shell cygpath -m "$(CURDIR)" 2>/dev/null || printf %s "$(CURDIR)")
 PREFIX_MAP = -fdebug-prefix-map=$(ROOT_MIXED)=/csos
 CFLAGS = -ffreestanding -mno-red-zone -g -O0 -mcmodel=large -fno-asynchronous-unwind-tables -I$(INC_DIR) -MMD -MP $(PREFIX_MAP)
@@ -115,7 +111,6 @@ install-term: $(TERM_ELF)
 install-fm: $(FM_ELF)
 	$(CSFS) $(INIT_IMG) cp $(FM_ELF) $(FM_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
-# 将 settings.elf 写入根盘，供任务栏设置钮拉起 /bin/settings
 install-settings: $(SETTINGS_ELF)
 	$(CSFS) $(INIT_IMG) cp $(SETTINGS_ELF) $(SETTINGS_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
@@ -126,7 +121,6 @@ else
 	@echo "install-font: $(FONT_SRC) not staged, skip (compositor will halt)"
 endif
 
-# 将 CJK 矢量字体写入根盘（Noto Sans SC，OFL 可分发；缺失则中文不可显示）
 install-cjk:
 ifneq ($(wildcard $(FONT_CJK_SRC)),)
 	$(CSFS) $(INIT_IMG) cp $(FONT_CJK_SRC) $(FONT_CJK_DST) --partition $(INIT_PART) --mkdirs --overwrite
@@ -155,12 +149,33 @@ install-rmdir: $(RMDIR_ELF)
 install-touch: $(TOUCH_ELF)
 	$(CSFS) $(INIT_IMG) cp $(TOUCH_ELF) $(TOUCH_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
+# ---- 虚拟网卡 ----
+NET              ?= 1
+NET_MODEL        ?= e1000
+NET_MAC          ?= 52:54:00:12:34:56
+NETDEV_ID        ?= n0
+NET_BACKEND_OPTS ?= ipv6=off
+NET_DEV_OPTS     ?= romfile=
+NET_DUMP         ?= 0
+NET_DUMP_FILE    ?= net.pcap
+
+ifeq ($(NET),1)
+NET_ARGS  = -netdev user,id=$(NETDEV_ID),$(NET_BACKEND_OPTS) \
+            -device $(NET_MODEL),netdev=$(NETDEV_ID),mac=$(NET_MAC),$(NET_DEV_OPTS)
+ifeq ($(NET_DUMP),1)
+NET_ARGS += -object filter-dump,id=netdump0,netdev=$(NETDEV_ID),file=$(NET_DUMP_FILE)
+endif
+else
+NET_ARGS = -net none
+endif
+
 VBOX_OUT = qemu/vbox
 VM_NAME ?= CSOS
 
 vbox: master
 	csos-image all --qemu qemu --out $(VBOX_OUT) --vm "$(VM_NAME)" --force
 
+# ---- 虚拟显卡 ----
 GPU ?= bochs
 FULLSCREEN ?= 0
 ifeq ($(GPU),virtio)
@@ -183,7 +198,7 @@ qemu: master
 		-device ide-hd,drive=hd0,bus=ahci0.0 \
 		-drive format=raw,file=qemu/DGPT.img,if=none,id=hd1 \
 		-device ide-hd,drive=hd1,bus=ahci0.1 \
-		-net none \
+		$(NET_ARGS) \
 		$(VGA_ARGS) \
 		-device piix3-usb-uhci,id=uhci \
 		-device usb-kbd,bus=uhci.0 \

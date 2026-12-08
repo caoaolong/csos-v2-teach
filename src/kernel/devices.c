@@ -7,6 +7,7 @@
 #include <kernel/dev/timer_dev.h>
 #include <kernel/dev/console_dev.h>
 #include <kernel/dev/fb_dev.h>
+#include <kernel/net/netdev.h>
 
 void init_devices()
 {
@@ -18,4 +19,5 @@ void init_devices()
     init_mouse_dev();
     init_mem_dev();
     init_timer_dev();
+    init_net_dev();
 }

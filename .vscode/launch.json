@@ -24,14 +24,14 @@
       "miDebuggerPath": "${env:CYGWIN_HOME}/bin/gdb.exe",
       "targetArchitecture": "x64",
       "sourceFileMap": {
-        "/csos": "${workspaceFolder}"
+        "/cygdrive/d/project/csos-v2-teach": "${workspaceFolder}"
       },
       "customLaunchSetupCommands": [
         {
-          "text": "cd ${workspaceFolder}"
+          "text": "cd /cygdrive/d/project/csos-v2-teach"
         },
         {
-          "text": "source ${workspaceFolder}/.vscode/gdbinit"
+          "text": "source .vscode/gdbinit"
         }
       ],
       "launchCompleteCommand": "exec-continue"
@@ -50,9 +50,6 @@
         "/csos": "${workspaceFolder}/examples/long-mode"
       },
       "customLaunchSetupCommands": [
-        {
-          "text": "cd ${workspaceFolder}/examples/long-mode"
-        },
         {
           "text": "source ${workspaceFolder}/.vscode/gdbinit"
         }
