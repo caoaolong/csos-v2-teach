@@ -160,6 +160,26 @@ static net_rxq_t *net_rxq_get(netdev_t *dev, int create)
 /* 队列满时仍需消费描述符（否则环停转）：借一块静态垫片丢弃 */
 static uint8_t g_rxq_drop[NET_RXQ_MTU];
 
+/* RX 日志暂存：串口慢 I/O 不能压 dev->lock，先拷出来锁外打。
+   单次 poll 最多攒这么多条，超出部分不打（防刷屏压垮串口）。 */
+#define NET_RX_LOG_CAP 4
+static uint8_t g_rx_log[NET_RX_LOG_CAP][NET_RXQ_MTU];
+static uint64_t g_rx_log_len[NET_RX_LOG_CAP];
+static uint32_t g_rx_log_n;
+
+/* 串口包日志：单行紧凑（dir len type src->dst），收发边界各一行。
+   只读帧头，无共享状态。 */
+static void net_log_frame(char dir, const uint8_t *f, uint64_t n)
+{
+    if (f == NULL || n < 14)
+        return;
+    log_success("NET",
+                "%c %lluB %02x%02x %02x:%02x:%02x:%02x:%02x:%02x->%02x:%02x:%02x:%02x:%02x:%02x\n",
+                dir, (unsigned long long)n, f[12], f[13],
+                f[6], f[7], f[8], f[9], f[10], f[11],
+                f[0], f[1], f[2], f[3], f[4], f[5]);
+}
+
 int net_send_frame(netdev_t *dev, const void *buf, uint64_t len)
 {
     int r;
@@ -170,6 +190,7 @@ int net_send_frame(netdev_t *dev, const void *buf, uint64_t len)
     if (dev->ops == NULL || dev->ops->xmit == NULL ||
         dev->state != NETDEV_UP)
         return -1;
+    net_log_frame('T', (const uint8_t *)buf, len);
     flags = spin_lock_irqsave(&dev->lock);
     r = dev->ops->xmit(dev, (const uint8_t *)buf, len);
     if (r >= 0)
@@ -185,6 +206,7 @@ int net_poll_rx(netdev_t *dev)
     net_rxq_t *q;
     uint64_t flags;
     int moved = 0;
+    uint32_t i;
 
     if (dev == NULL || dev->ops == NULL ||
         dev->ops->recv_poll == NULL || dev->state != NETDEV_UP)
@@ -192,6 +214,7 @@ int net_poll_rx(netdev_t *dev)
     q = net_rxq_get(dev, 1);
     if (q == NULL || q->data == NULL)
         return 0;
+    g_rx_log_n = 0;
     flags = spin_lock_irqsave(&dev->lock);
     for (;;)
     {
@@ -206,6 +229,15 @@ int net_poll_rx(netdev_t *dev)
         r = dev->ops->recv_poll(dev, dst, NET_RXQ_MTU, &olen);
         if (r <= 0)
             break;
+        /* 先收下再打日志：串口慢 I/O，不能压着 dev->lock */
+        if (g_rx_log_n < NET_RX_LOG_CAP)
+        {
+            uint32_t cp = olen < NET_RXQ_MTU ? (uint32_t)olen : NET_RXQ_MTU;
+
+            kernel_memcpy(g_rx_log[g_rx_log_n], dst, cp);
+            g_rx_log_len[g_rx_log_n] = olen;
+            g_rx_log_n++;
+        }
         if (full || olen == 0 || olen > NET_RXQ_MTU)
         {
             dev->rx_dropped++;
@@ -218,6 +250,8 @@ int net_poll_rx(netdev_t *dev)
         moved++;
     }
     spin_unlock_irqrestore(&dev->lock, flags);
+    for (i = 0; i < g_rx_log_n; i++)
+        net_log_frame('R', g_rx_log[i], g_rx_log_len[i]);
     return moved;
 }
 

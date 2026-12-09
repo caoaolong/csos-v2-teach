@@ -31,6 +31,8 @@
 #define SYS_MKDIR 26
 #define SYS_RMDIR 27
 #define SYS_STAT 28
+#define SYS_ARP_LOOKUP 29
+#define SYS_ARP_TABLE 30
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1

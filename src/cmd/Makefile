@@ -1,5 +1,3 @@
-# cmd 小工具构建片段：ls / cat（/bin/*），由最外层 Makefile 负责 include，不可单独执行。
-# 依赖最外层定义的：SRC_DIR、BUILD_DIR、CC、LD、OBJCOPY、UFLAGS、LIBC_A、CRT0。
 ifeq ($(origin SRC_DIR),undefined)
 $(error src/cmd/Makefile is a fragment, include it from the top-level Makefile)
 endif
@@ -12,6 +10,7 @@ MKDIR_ELF = $(BUILD_DIR)/mkdir.elf
 MV_ELF  = $(BUILD_DIR)/mv.elf
 RMDIR_ELF = $(BUILD_DIR)/rmdir.elf
 TOUCH_ELF = $(BUILD_DIR)/touch.elf
+ARP_ELF = $(BUILD_DIR)/arp.elf
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -21,7 +20,6 @@ $(BUILD_DIR)/cmd/%.o: $(SRC_DIR)/cmd/%.c
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -I$(CMD_DIR) -c -o $@ $<
 
-# 小工具：ELF 留符号供 gdb；crt0/libc 由 user.ld 隐入
 $(LS_ELF): $(BUILD_DIR)/cmd/ls.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/ls.o -T $(USER_LD)
@@ -49,3 +47,7 @@ $(RMDIR_ELF): $(BUILD_DIR)/cmd/rmdir.o $(CRT0) $(LIBC_A) $(USER_LD)
 $(TOUCH_ELF): $(BUILD_DIR)/cmd/touch.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/touch.o -T $(USER_LD)
+
+$(ARP_ELF): $(BUILD_DIR)/cmd/arp.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/arp.o -T $(USER_LD)

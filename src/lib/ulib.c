@@ -277,6 +277,30 @@ long listparts(void *buf, unsigned long cap)
     return r;
 }
 
+long arp_resolve(unsigned long ip_be, unsigned char mac_out[6])
+{
+    long r = syscall3(SYS_ARP_LOOKUP, (long)ip_be, (long)mac_out, 0);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+long arp_table(void *buf, unsigned long cap)
+{
+    long r = syscall3(SYS_ARP_TABLE, (long)buf, (long)cap, 0);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
+}
+
 long modeset(unsigned long w, unsigned long h)
 {
     long r = syscall2(SYS_MODESET, (long)w, (long)h);

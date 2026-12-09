@@ -22,7 +22,10 @@
 #include <kernel/fs/pipe.h>
 #include <kernel/memory/heap.h>
 #include <kernel/memory/vmm.h>
+#include <kernel/net/arp.h>
+#include <kernel/net/netdev.h>
 #include <kernel/uaccess.h>
+#include <arp.h>
 
 #define MSR_EFER 0xC0000080
 
@@ -939,7 +942,79 @@ typedef void (*sys_fn_t)(exception_frame_t *frame);
 
 static void do_sys_execve(exception_frame_t *frame);
 
-static const sys_fn_t g_sys_table[SYS_STAT + 1] = {
+static void do_sys_arp_lookup(exception_frame_t *frame)
+{
+    uint32_t ip = (uint32_t)frame->rdi;
+    uint64_t umac = frame->rsi;
+    uint8_t mac[6];
+    uint32_t i;
+    uint32_t n;
+
+    if (!user_range_ok(umac, 6))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    if (arp_lookup(ip, mac) != 0)
+    {
+        netdev_t *dev = NULL;
+
+        n = netdev_count();
+        for (i = 0; i < n; i++)
+        {
+            netdev_t *d = netdev_get(i);
+
+            if (d != NULL && d->state == NETDEV_UP)
+            {
+                dev = d;
+                break;
+            }
+        }
+        if (dev == NULL || arp_resolve(dev, ip, mac) != 0)
+        {
+            frame->rax = (uint64_t)-ENOENT;
+            return;
+        }
+    }
+    if (copy_to_user(umac, mac, 6) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static void do_sys_arp_table(exception_frame_t *frame)
+{
+    uint64_t ubuf = frame->rdi;
+    uint64_t cap = frame->rsi;
+    csos_arpent_t tmp[64];
+    uint64_t total;
+    int n;
+    int i;
+
+    if (cap == 0 || cap > 64)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (!user_range_ok(ubuf, cap * sizeof(csos_arpent_t)))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    total = cap;
+    n = arp_table_snapshot(tmp, total);
+    for (i = 0; i < n; i++)
+    {
+        if (copy_to_user(ubuf + (uint64_t)i * sizeof(csos_arpent_t),
+                         &tmp[i], sizeof(tmp[i])) != 0)
+            break;
+    }
+    frame->rax = (uint64_t)i;
+}
+
+static const sys_fn_t g_sys_table[SYS_ARP_TABLE + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -968,6 +1043,8 @@ static const sys_fn_t g_sys_table[SYS_STAT + 1] = {
     [SYS_MKDIR] = do_sys_mkdir,
     [SYS_RMDIR] = do_sys_rmdir,
     [SYS_STAT] = do_sys_stat,
+    [SYS_ARP_LOOKUP] = do_sys_arp_lookup,
+    [SYS_ARP_TABLE] = do_sys_arp_table,
 };
 
 #define EXEC_ARG_BUNDLE 4096U
@@ -1052,7 +1129,7 @@ void handler_syscall(exception_frame_t *frame)
     uint64_t num = frame->rax;
     sys_fn_t fn;
 
-    if (num > SYS_STAT || g_sys_table[num] == NULL)
+    if (num > SYS_ARP_TABLE || g_sys_table[num] == NULL)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);

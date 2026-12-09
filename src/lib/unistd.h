@@ -4,7 +4,6 @@
 #include <abi.h>
 #include <stat.h>
 
-
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);
 void sleep(unsigned long ms);
@@ -65,8 +64,10 @@ long rmdir(const char *path);
 long rename(const char *from, const char *to);
 long stat(const char *path, csos_stat_t *out);
 
-/* 列分区：buf 为调用方提供的 csos_part_t[cap]，返回分区数，失败 -1 并填 errno */
 long listparts(void *buf, unsigned long cap);
+
+long arp_resolve(unsigned long ip_be, unsigned char mac_out[6]);
+long arp_table(void *buf, unsigned long cap);
 
 long modeset(unsigned long w, unsigned long h);
 

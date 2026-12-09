@@ -39,6 +39,7 @@ MKDIR_DST  = /bin/mkdir
 MV_DST     = /bin/mv
 RMDIR_DST  = /bin/rmdir
 TOUCH_DST  = /bin/touch
+ARP_DST    = /bin/arp
 
 ROOT_MIXED := $(shell cygpath -m "$(CURDIR)" 2>/dev/null || printf %s "$(CURDIR)")
 PREFIX_MAP = -fdebug-prefix-map=$(ROOT_MIXED)=/csos
@@ -53,7 +54,7 @@ KERNEL_OBJS   = $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_S)) \
                 $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_C))
 KERNEL_DEPS   = $(KERNEL_OBJS:.o=.d)
 
-all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF)
+all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF)
 
 -include $(KERNEL_DEPS)
 -include $(INIT_DEPS)
@@ -81,7 +82,7 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch install-arp
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -98,6 +99,7 @@ master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) 
 	cp -f $(MV_ELF) qemu/hda-contents/mv.elf
 	cp -f $(RMDIR_ELF) qemu/hda-contents/rmdir.elf
 	cp -f $(TOUCH_ELF) qemu/hda-contents/touch.elf
+	cp -f $(ARP_ELF) qemu/hda-contents/arp.elf
 
 install-init: $(INIT_ELF)
 	$(CSFS) $(INIT_IMG) cp $(INIT_ELF) $(INIT_DST) --partition $(INIT_PART) --mkdirs --overwrite
@@ -149,31 +151,40 @@ install-rmdir: $(RMDIR_ELF)
 install-touch: $(TOUCH_ELF)
 	$(CSFS) $(INIT_IMG) cp $(TOUCH_ELF) $(TOUCH_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
+install-arp: $(ARP_ELF)
+	$(CSFS) $(INIT_IMG) cp $(ARP_ELF) $(ARP_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
 # ---- 虚拟网卡 ----
 NET              ?= 1
 NET_MODEL        ?= e1000
 NET_MAC          ?= 52:54:00:12:34:56
 NETDEV_ID        ?= n0
-NET_BACKEND_OPTS ?= ipv6=off
 NET_DEV_OPTS     ?= romfile=
-NET_DUMP         ?= 0
-NET_DUMP_FILE    ?= net.pcap
+NET_TAP_IF       ?= TAP-CSOS
 
-ifeq ($(NET),1)
-NET_ARGS  = -netdev user,id=$(NETDEV_ID),$(NET_BACKEND_OPTS) \
-            -device $(NET_MODEL),netdev=$(NETDEV_ID),mac=$(NET_MAC),$(NET_DEV_OPTS)
-ifeq ($(NET_DUMP),1)
-NET_ARGS += -object filter-dump,id=netdump0,netdev=$(NETDEV_ID),file=$(NET_DUMP_FILE)
-endif
-else
+ifeq ($(NET),0)
 NET_ARGS = -net none
+else
+NET_ARGS  = -netdev tap,id=$(NETDEV_ID),ifname="$(NET_TAP_IF)" \
+            -device $(NET_MODEL),netdev=$(NETDEV_ID),mac=$(NET_MAC),$(NET_DEV_OPTS)
 endif
 
 VBOX_OUT = qemu/vbox
 VM_NAME ?= CSOS
+ifdef VBOX_MSDIR
+VBOXMANAGE ?= $(VBOX_MSDIR)/VBoxManage.exe
+else ifdef VBOX_INSTALL_PATH
+VBOXMANAGE ?= $(VBOX_INSTALL_PATH)/VBoxManage.exe
+else
+VBOXMANAGE ?= VBoxManage
+endif
+
+VMEM ?= 2048
+VBOX_NIC ?= 82540EM
 
 vbox: master
 	csos-image all --qemu qemu --out $(VBOX_OUT) --vm "$(VM_NAME)" --force
+	"$(VBOXMANAGE)" modifyvm "$(VM_NAME)" --memory $(VMEM) --nictype1 $(VBOX_NIC)
 
 # ---- 虚拟显卡 ----
 GPU ?= bochs
