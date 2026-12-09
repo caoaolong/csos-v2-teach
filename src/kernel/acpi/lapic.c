@@ -7,6 +7,7 @@
 #include <kernel/pit.h>
 #include <kernel/cpu.h>
 #include <kernel/timer.h>
+#include <kernel/tsc.h>
 
 #define LAPIC_ID 0x020
 #define LAPIC_VER 0x030
@@ -122,22 +123,30 @@ void init_apic_timer(uint32_t freq_hz)
     uint32_t elapsed;
     uint32_t init_count;
     uint64_t ticks_per_sec;
+    uint64_t tsc_t0;
+    uint64_t tsc_t1;
+    uint64_t tsc_freq;
 
     if (freq_hz == 0)
         timer_halt("FATAL: init_apic_timer freq_hz=0\n");
 
     __asm__ volatile("cli");
 
+    /* 校准前把计数器清零并关中断 */
     lapic_timer_stop();
 
+    /* 开启一次10ms的中断窗口 */
     if (pit_ch2_oneshot_start(PIT_CALIBRATE_MS) != 0)
         timer_halt("FATAL: PIT Ch2 oneshot start failed\n");
 
+    /* PIT 校准窗口起点 */
+    tsc_t0 = rdtsc();
     lapic_timer_calib_start();
-
+    /* 等待 PIT 中断 */
     while (!pit_ch2_expired())
         __asm__ volatile("pause");
-
+    /* 窗口终点，紧跟等待循环 */
+    tsc_t1 = rdtsc();
     end_count = lapic_timer_current();
     pit_ch2_stop();
     lapic_timer_stop();
@@ -153,10 +162,16 @@ void init_apic_timer(uint32_t freq_hz)
 
     g_apic_timer_init_count = init_count;
     timer_set_hz(freq_hz);
+    tsc_freq = (tsc_t1 > tsc_t0)
+                   ? ((tsc_t1 - tsc_t0) * 1000ull) / (uint64_t)PIT_CALIBRATE_MS
+                   : 0ull;
+    tsc_set_hz(tsc_freq);
     lapic_timer_start(init_count, APIC_TIMER_VECTOR);
 
     log_success("LAPIC", "timer periodic vector=%u init_count=%u hz=%u\n",
                 (unsigned)APIC_TIMER_VECTOR, (unsigned)init_count, (unsigned)freq_hz);
+    log_success("TSC", "freq=%llu Hz, monotonic_us ready\n",
+                (unsigned long long)tsc_freq);
 }
 
 void lapic_timer_start(uint32_t init_count, uint8_t vector)

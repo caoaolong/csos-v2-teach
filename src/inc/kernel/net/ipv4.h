@@ -28,9 +28,8 @@ int ipv4_fill_frame(uint8_t *f, uint32_t cap, const uint8_t src_mac[6],
                     uint16_t ip_id, uint8_t proto, uint8_t ttl,
                     uint16_t payload_len);
 
-/* 原地交换 IP 源/目的、改 TTL、重算头校验和 */
 void ipv4_reply_inplace(uint8_t *f, uint8_t ihl, uint8_t ttl);
 
-void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n);
+void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us);
 
 #endif

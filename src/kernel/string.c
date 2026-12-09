@@ -82,12 +82,12 @@ uint32_t kernel_strlen(const char *str)
     return length;
 }
 
-void kernel_memcpy(void *dst, void *src, uint32_t size)
+void kernel_memcpy(void *dst, const void *src, uint32_t size)
 {
     if (!dst || !src || !size)
         return;
 
-    uint8_t *s = (uint8_t *)src;
+    const uint8_t *s = (const uint8_t *)src;
     uint8_t *d = (uint8_t *)dst;
     while (size--)
         *d++ = *s++;

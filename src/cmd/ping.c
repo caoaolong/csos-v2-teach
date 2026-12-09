@@ -49,10 +49,16 @@ int main(int argc, char *argv[])
         }
         else
         {
+            unsigned int ms;
+            unsigned int frac;
+            const char *pad;
+
             ip_str(res.ip, from);
-            printf("64 bytes from %s: icmp_seq=%d ttl=%d time=%u ms\n",
-                   from, (int)res.seq, (int)res.ttl,
-                   (unsigned int)res.rtt_ms);
+            ms = res.rtt_us / 1000u;
+            frac = res.rtt_us % 1000u;
+            pad = frac < 10u ? "00" : (frac < 100u ? "0" : "");
+            printf("64 bytes from %s: icmp_seq=%d ttl=%d time=%u.%s%u ms\n",
+                   from, (int)res.seq, (int)res.ttl, ms, pad, frac);
             received++;
         }
         if (i + 1 < PING_COUNT)

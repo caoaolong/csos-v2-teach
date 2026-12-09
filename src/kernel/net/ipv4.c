@@ -107,7 +107,7 @@ void ipv4_reply_inplace(uint8_t *f, uint8_t ihl, uint8_t ttl)
 
 /* ---- 接收 ---- */
 
-void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n)
+void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us)
 {
     uint8_t ver_ihl;
     uint8_t ihl;
@@ -137,5 +137,5 @@ void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n)
     src = net_rd32(f + 26);
     ttl = f[22];
     icmp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
-                  (uint16_t)(total - ihl), ttl, total);
+                  (uint16_t)(total - ihl), ttl, total, rx_us);
 }

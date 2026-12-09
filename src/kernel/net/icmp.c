@@ -9,7 +9,7 @@
 #include <kernel/net/netdev.h>
 #include <kernel/string.h>
 #include <kernel/serial.h>
-#include <kernel/timer.h>
+#include <kernel/tsc.h>
 #include <kernel/spinlock.h>
 
 /* 同一时刻只允许一个在途 ping；结果由滴答或等待循环 whoever 先收到都写这里 */
@@ -18,8 +18,8 @@ typedef struct ping_slot
     uint16_t id;
     uint16_t seq;
     uint32_t dst_ip;
-    uint64_t sent_ms;
-    uint32_t rtt_ms;
+    uint64_t sent_us;
+    uint32_t rtt_us;
     uint16_t bytes;
     uint8_t ttl;
     uint8_t pending;
@@ -75,14 +75,17 @@ static void icmp_send_echo_reply(netdev_t *dev, uint8_t *f,
 /* ---- 主动：echo reply 记账 ---- */
 
 static void icmp_recv_echo_reply(uint32_t src_ip, uint16_t id, uint16_t seq,
-                                 uint8_t ttl, uint16_t bytes)
+                                 uint8_t ttl, uint16_t bytes,
+                                 uint64_t rx_us)
 {
     uint64_t flags = spin_lock_irqsave(&g_ping_lock);
 
     if (g_ping.pending && !g_ping.got && id == g_ping.id &&
         seq == g_ping.seq && src_ip == g_ping.dst_ip)
     {
-        g_ping.rtt_ms = (uint32_t)(uptime_ms() - g_ping.sent_ms);
+        g_ping.rtt_us = rx_us > g_ping.sent_us
+                            ? (uint32_t)(rx_us - g_ping.sent_us)
+                            : 0u;
         g_ping.ttl = ttl;
         g_ping.bytes = bytes;
         g_ping.got = 1;
@@ -101,7 +104,7 @@ static void icmp_abort(void)
 
 void icmp_on_frame(netdev_t *dev, uint8_t *f, uint32_t src_ip,
                    uint16_t icmp_off, uint16_t icmp_len,
-                   uint8_t ttl, uint16_t total_len)
+                   uint8_t ttl, uint16_t total_len, uint64_t rx_us)
 {
     uint8_t type;
     uint8_t code;
@@ -122,7 +125,7 @@ void icmp_on_frame(netdev_t *dev, uint8_t *f, uint32_t src_ip,
     if (type == ICMP_ECHO_REQUEST)
         icmp_send_echo_reply(dev, f, icmp_off, icmp_len, total_len);
     else if (type == ICMP_ECHO_REPLY)
-        icmp_recv_echo_reply(src_ip, id, seq, ttl, icmp_len);
+        icmp_recv_echo_reply(src_ip, id, seq, ttl, icmp_len, rx_us);
 }
 
 /* ---- 主动：发一次 echo request 并等 reply ---- */
@@ -155,8 +158,8 @@ int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
     g_ping.id = ICMP_ECHO_ID;
     g_ping.seq = seq;
     g_ping.dst_ip = dst_ip;
-    g_ping.sent_ms = uptime_ms();
-    g_ping.rtt_ms = 0;
+    g_ping.sent_us = 0;
+    g_ping.rtt_us = 0;
     g_ping.bytes = 0;
     g_ping.ttl = 0;
     g_ping.got = 0;
@@ -174,15 +177,22 @@ int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
     frame_len = ipv4_fill_frame(frame, sizeof(frame), dev->mac, mac,
                                 NETCFG_OUR_IP, dst_ip, g_ip_id++,
                                 IPV4_PROTO_ICMP, NETCFG_IP_TTL, icmp_len);
-    if (frame_len < 0 ||
-        net_send_frame(dev, frame, (uint64_t)frame_len) < 0)
+    if (frame_len < 0)
+    {
+        icmp_abort();
+        return -EIO;
+    }
+    flags = spin_lock_irqsave(&g_ping_lock);
+    g_ping.sent_us = monotonic_us(); /* 紧邻实际发送 */
+    spin_unlock_irqrestore(&g_ping_lock, flags);
+    if (net_send_frame(dev, frame, (uint64_t)frame_len) < 0)
     {
         icmp_abort();
         return -EIO;
     }
 
     kernel_memset(out, 0, (uint32_t)sizeof(*out));
-    start = uptime_ms();
+    start = monotonic_us();
     for (;;)
     {
         net_input_tick(dev);
@@ -190,7 +200,7 @@ int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
         if (g_ping.got)
         {
             out->ip = g_ping.dst_ip;
-            out->rtt_ms = g_ping.rtt_ms;
+            out->rtt_us = g_ping.rtt_us;
             out->seq = seq;
             out->bytes = g_ping.bytes;
             out->ttl = g_ping.ttl;
@@ -200,7 +210,7 @@ int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
             return 0;
         }
         spin_unlock_irqrestore(&g_ping_lock, flags);
-        if (uptime_ms() - start >= timeout_ms)
+        if (monotonic_us() - start >= (uint64_t)timeout_ms * 1000ull)
             break;
         __asm__ volatile("pause");
     }

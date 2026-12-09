@@ -13,7 +13,7 @@ int kernel_strcmp(const char *str1, const char *str2);
 
 uint32_t kernel_strlen(const char *str);
 
-void kernel_memcpy(void *dst, void *src, uint32_t size);
+void kernel_memcpy(void *dst, const void *src, uint32_t size);
 
 void kernel_memset(void *dst, uint8_t value, uint32_t size);
 

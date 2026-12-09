@@ -6,7 +6,7 @@
 typedef struct csos_pingres
 {
     uint32_t ip;     /* 响应来源 IP，大端序 */
-    uint32_t rtt_ms;
+    uint32_t rtt_us;  /* 往返时间，微秒 */
     uint16_t seq;
     uint16_t bytes;  /* ICMP 报文长度 */
     uint8_t ttl;

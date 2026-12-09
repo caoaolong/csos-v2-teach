@@ -16,7 +16,7 @@ void icmp_init(void);
 
 void icmp_on_frame(netdev_t *dev, uint8_t *f, uint32_t src_ip,
                    uint16_t icmp_off, uint16_t icmp_len,
-                   uint8_t ttl, uint16_t total_len);
+                   uint8_t ttl, uint16_t total_len, uint64_t rx_us);
 
 int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
               csos_pingres_t *out);
