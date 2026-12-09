@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <kernel/net/arp.h>
 #include <kernel/net/netdev.h>
+#include <kernel/net/net_input.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
 #include <kernel/serial.h>
@@ -190,34 +191,12 @@ void arp_on_frame(netdev_t *dev, const uint8_t *f, uint64_t n)
         log_failure("ARP", "reply send failed\n");
 }
 
-#define ARP_TICK_BUDGET 32
-
-void arp_tick(netdev_t *dev)
-{
-    uint8_t f[2048];
-    uint32_t k;
-
-    if (dev == NULL)
-        return;
-    for (k = 0; k < ARP_TICK_BUDGET; k++)
-    {
-        int64_t n = net_recv_frame(dev, f, sizeof(f));
-
-        if (n < 0)
-            break;
-        if (n >= 42 && f[12] == 0x08 && f[13] == 0x06)
-            arp_on_frame(dev, f, (uint64_t)n);
-    }
-}
-
 int arp_resolve(struct netdev *dev, uint32_t ip_be, uint8_t mac_out[6])
 {
     uint8_t req[ARP_FRAME_LEN];
-    uint8_t ans[2048];
     uint64_t start;
     uint64_t last_send;
     uint32_t i;
-    uint32_t k;
 
     if (dev == NULL || mac_out == NULL)
         return -1;
@@ -231,16 +210,7 @@ int arp_resolve(struct netdev *dev, uint32_t ip_be, uint8_t mac_out[6])
     last_send = start;
     for (i = 0; i < 3000000u; i++)
     {
-        net_poll_rx(dev);
-        for (k = 0; k < ARP_TICK_BUDGET; k++)
-        {
-            int64_t n = net_recv_frame(dev, ans, sizeof(ans));
-
-            if (n < 0)
-                break;
-            if (n >= 42 && ans[12] == 0x08 && ans[13] == 0x06)
-                arp_on_frame(dev, ans, (uint64_t)n);
-        }
+        net_input_tick(dev);
         if (arp_lookup(ip_be, mac_out) == 0)
             return 0;
         if (uptime_ms() - start >= ARP_RESOLVE_TIMEOUT_MS)

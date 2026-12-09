@@ -40,6 +40,7 @@ MV_DST     = /bin/mv
 RMDIR_DST  = /bin/rmdir
 TOUCH_DST  = /bin/touch
 ARP_DST    = /bin/arp
+PING_DST   = /bin/ping
 
 ROOT_MIXED := $(shell cygpath -m "$(CURDIR)" 2>/dev/null || printf %s "$(CURDIR)")
 PREFIX_MAP = -fdebug-prefix-map=$(ROOT_MIXED)=/csos
@@ -54,7 +55,7 @@ KERNEL_OBJS   = $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_S)) \
                 $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_C))
 KERNEL_DEPS   = $(KERNEL_OBJS:.o=.d)
 
-all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF)
+all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) $(PING_ELF)
 
 -include $(KERNEL_DEPS)
 -include $(INIT_DEPS)
@@ -82,7 +83,7 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch install-arp
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) $(PING_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch install-arp install-ping
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -100,6 +101,7 @@ master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) 
 	cp -f $(RMDIR_ELF) qemu/hda-contents/rmdir.elf
 	cp -f $(TOUCH_ELF) qemu/hda-contents/touch.elf
 	cp -f $(ARP_ELF) qemu/hda-contents/arp.elf
+	cp -f $(PING_ELF) qemu/hda-contents/ping.elf
 
 install-init: $(INIT_ELF)
 	$(CSFS) $(INIT_IMG) cp $(INIT_ELF) $(INIT_DST) --partition $(INIT_PART) --mkdirs --overwrite
@@ -153,6 +155,9 @@ install-touch: $(TOUCH_ELF)
 
 install-arp: $(ARP_ELF)
 	$(CSFS) $(INIT_IMG) cp $(ARP_ELF) $(ARP_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+install-ping: $(PING_ELF)
+	$(CSFS) $(INIT_IMG) cp $(PING_ELF) $(PING_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
 # ---- 虚拟网卡 ----
 NET              ?= 1

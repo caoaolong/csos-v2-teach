@@ -11,6 +11,7 @@ MV_ELF  = $(BUILD_DIR)/mv.elf
 RMDIR_ELF = $(BUILD_DIR)/rmdir.elf
 TOUCH_ELF = $(BUILD_DIR)/touch.elf
 ARP_ELF = $(BUILD_DIR)/arp.elf
+PING_ELF = $(BUILD_DIR)/ping.elf
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -51,3 +52,7 @@ $(TOUCH_ELF): $(BUILD_DIR)/cmd/touch.o $(CRT0) $(LIBC_A) $(USER_LD)
 $(ARP_ELF): $(BUILD_DIR)/cmd/arp.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/arp.o -T $(USER_LD)
+
+$(PING_ELF): $(BUILD_DIR)/cmd/ping.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/ping.o -T $(USER_LD)

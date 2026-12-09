@@ -301,6 +301,19 @@ long arp_table(void *buf, unsigned long cap)
     return r;
 }
 
+long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms)
+{
+    long r = syscall3(SYS_ICMP_PING, (long)ip_be, (long)out,
+                      (long)timeout_ms);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
 long modeset(unsigned long w, unsigned long h)
 {
     long r = syscall2(SYS_MODESET, (long)w, (long)h);

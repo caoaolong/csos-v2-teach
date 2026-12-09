@@ -23,9 +23,11 @@
 #include <kernel/memory/heap.h>
 #include <kernel/memory/vmm.h>
 #include <kernel/net/arp.h>
+#include <kernel/net/icmp.h>
 #include <kernel/net/netdev.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
+#include <icmp.h>
 
 #define MSR_EFER 0xC0000080
 
@@ -1014,7 +1016,58 @@ static void do_sys_arp_table(exception_frame_t *frame)
     frame->rax = (uint64_t)i;
 }
 
-static const sys_fn_t g_sys_table[SYS_ARP_TABLE + 1] = {
+static void do_sys_icmp_ping(exception_frame_t *frame)
+{
+    uint32_t ip = (uint32_t)frame->rdi;
+    uint64_t uout = frame->rsi;
+    uint64_t timeout = frame->rdx;
+    csos_pingres_t res;
+    netdev_t *dev = NULL;
+    uint32_t i;
+    uint32_t n;
+    int r;
+
+    if (!user_range_ok(uout, sizeof(res)))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    if (timeout == 0 || timeout > 10000u)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    n = netdev_count();
+    for (i = 0; i < n; i++)
+    {
+        netdev_t *d = netdev_get(i);
+
+        if (d != NULL && d->state == NETDEV_UP)
+        {
+            dev = d;
+            break;
+        }
+    }
+    if (dev == NULL)
+    {
+        frame->rax = (uint64_t)-ENODEV;
+        return;
+    }
+    r = icmp_ping(dev, ip, (uint32_t)timeout, &res);
+    if (r != 0)
+    {
+        frame->rax = (uint64_t)(int64_t)r;
+        return;
+    }
+    if (copy_to_user(uout, &res, sizeof(res)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static const sys_fn_t g_sys_table[SYS_ICMP_PING + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1045,6 +1098,7 @@ static const sys_fn_t g_sys_table[SYS_ARP_TABLE + 1] = {
     [SYS_STAT] = do_sys_stat,
     [SYS_ARP_LOOKUP] = do_sys_arp_lookup,
     [SYS_ARP_TABLE] = do_sys_arp_table,
+    [SYS_ICMP_PING] = do_sys_icmp_ping,
 };
 
 #define EXEC_ARG_BUNDLE 4096U
@@ -1129,7 +1183,7 @@ void handler_syscall(exception_frame_t *frame)
     uint64_t num = frame->rax;
     sys_fn_t fn;
 
-    if (num > SYS_ARP_TABLE || g_sys_table[num] == NULL)
+    if (num > SYS_ICMP_PING || g_sys_table[num] == NULL)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);

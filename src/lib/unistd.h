@@ -3,6 +3,7 @@
 
 #include <abi.h>
 #include <stat.h>
+#include <icmp.h>
 
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);
@@ -68,6 +69,9 @@ long listparts(void *buf, unsigned long cap);
 
 long arp_resolve(unsigned long ip_be, unsigned char mac_out[6]);
 long arp_table(void *buf, unsigned long cap);
+
+/* 发一次 ICMP echo：成功 0 并填 out，失败 -1 并填 errno（ETIMEDOUT/ENOENT） */
+long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms);
 
 long modeset(unsigned long w, unsigned long h);
 
