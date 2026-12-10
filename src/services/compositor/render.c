@@ -38,7 +38,6 @@ int g_dirty;
 static comp_rect_t g_clip_a[CLIP_RECTS_MAX];
 static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
 
-
 int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h)
 {
     uint64_t npx;
@@ -123,7 +122,19 @@ void present_frame(void)
         g_front[i] = g_px[i];
 }
 
-static int read_fb_info(fb_info_t *info)
+static int fb_info_sane(const fb_info_t *i)
+{
+    uint32_t stride;
+
+    if (i->phys_base == 0 || i->bpp != 32 || i->width < 16 ||
+        i->height < 16 || i->width > 8192 || i->height > 8192 ||
+        (i->pitch & 3u) != 0)
+        return 0;
+    stride = i->pitch / 4u;
+    return stride >= i->width && stride <= i->width + 1024u;
+}
+
+static int read_fb_info_once(fb_info_t *info)
 {
     long fd;
     long n;
@@ -134,6 +145,35 @@ static int read_fb_info(fb_info_t *info)
     n = read(fd, info, sizeof(*info));
     close((int)fd);
     return n == (long)sizeof(*info) ? 0 : -1;
+}
+
+static int g_fb_unstable;
+
+static int read_fb_info(fb_info_t *info)
+{
+    int tries;
+    int got = 0;
+
+    for (tries = 0; tries < 3; tries++)
+    {
+        if (read_fb_info_once(info) == 0)
+        {
+            got = 1;
+            if (fb_info_sane(info))
+            {
+                g_fb_unstable = 0;
+                return 0;
+            }
+        }
+        sleep(2);
+    }
+    if (got && !g_fb_unstable)
+    {
+        g_fb_unstable = 1;
+        log_failure("COMP", "fb info unstable %ux%u pitch %u bpp %u\n",
+                    info->width, info->height, info->pitch, info->bpp);
+    }
+    return -1;
 }
 
 int display_poll_reinit(void)
@@ -183,7 +223,7 @@ int display_poll_reinit(void)
     for (w = win_first(); w != NULL; w = win_next(w))
     {
         uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
-                                            : g_height;
+                                             : g_height;
 
         if (w->maximized)
         {
@@ -330,10 +370,10 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                         (((fr * av + br * na + 127) / 255) << 16) |
                         (((fg_ * av + bg_ * na + 127) / 255) << 8) |
                         ((fb * av + bb * na + 127) / 255);
+                }
             }
         }
     }
-}
 }
 
 /* 按码点绘制：cells=1 ASCII，cells=2 CJK；无效字节由调用方转 '?'，
@@ -682,9 +722,9 @@ static int rect_inter(uint32_t ax, uint32_t ay, uint32_t aw, uint32_t ah,
     uint64_t x0 = ax > bx ? (uint64_t)ax : (uint64_t)bx;
     uint64_t y0 = ay > by ? (uint64_t)ay : (uint64_t)by;
     uint64_t x1 = (uint64_t)ax + aw < (uint64_t)bx + bw ? (uint64_t)ax + aw
-                                                       : (uint64_t)bx + bw;
+                                                        : (uint64_t)bx + bw;
     uint64_t y1 = (uint64_t)ay + ah < (uint64_t)by + bh ? (uint64_t)ay + ah
-                                                       : (uint64_t)by + bh;
+                                                        : (uint64_t)by + bh;
 
     if (x1 <= x0 || y1 <= y0 || x0 >= g_width || y0 >= g_height)
         return 0;
@@ -1025,7 +1065,7 @@ void repaint_taskbar(void)
 #define DESK_ICON_H 72
 #define DESK_ICON_GAP 8
 
-int g_desk_sel = -1;        /* 选中图标序号，-1 表示无选中 */
+int g_desk_sel = -1; /* 选中图标序号，-1 表示无选中 */
 
 static void icon_origin(int n, uint32_t *ix, uint32_t *iy, uint32_t *s)
 {
