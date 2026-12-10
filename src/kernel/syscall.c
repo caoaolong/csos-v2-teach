@@ -24,10 +24,12 @@
 #include <kernel/memory/vmm.h>
 #include <kernel/net/arp.h>
 #include <kernel/net/icmp.h>
+#include <kernel/net/netcfg.h>
 #include <kernel/net/netdev.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
 #include <icmp.h>
+#include <netcfg.h>
 
 #define MSR_EFER 0xC0000080
 
@@ -1067,7 +1069,46 @@ static void do_sys_icmp_ping(exception_frame_t *frame)
     frame->rax = 0;
 }
 
-static const sys_fn_t g_sys_table[SYS_ICMP_PING + 1] = {
+static void do_sys_netcfg_get(exception_frame_t *frame)
+{
+    uint64_t uout = frame->rdi;
+    csos_netcfg_t cfg;
+
+    if (!user_range_ok(uout, sizeof(cfg)))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    netcfg_get(&cfg);
+    if (copy_to_user(uout, &cfg, sizeof(cfg)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static void do_sys_netcfg_set(exception_frame_t *frame)
+{
+    uint64_t uin = frame->rdi;
+    csos_netcfg_t cfg;
+    int r;
+
+    if (!user_range_ok(uin, sizeof(cfg)))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    if (copy_from_user(&cfg, uin, sizeof(cfg)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    r = netcfg_apply(&cfg);
+    frame->rax = r == 0 ? 0 : (uint64_t)(int64_t)r;
+}
+
+static const sys_fn_t g_sys_table[SYS_NETCFG_SET + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1099,6 +1140,8 @@ static const sys_fn_t g_sys_table[SYS_ICMP_PING + 1] = {
     [SYS_ARP_LOOKUP] = do_sys_arp_lookup,
     [SYS_ARP_TABLE] = do_sys_arp_table,
     [SYS_ICMP_PING] = do_sys_icmp_ping,
+    [SYS_NETCFG_GET] = do_sys_netcfg_get,
+    [SYS_NETCFG_SET] = do_sys_netcfg_set,
 };
 
 #define EXEC_ARG_BUNDLE 4096U
@@ -1183,7 +1226,7 @@ void handler_syscall(exception_frame_t *frame)
     uint64_t num = frame->rax;
     sys_fn_t fn;
 
-    if (num > SYS_ICMP_PING || g_sys_table[num] == NULL)
+    if (num > SYS_NETCFG_SET || g_sys_table[num] == NULL)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);

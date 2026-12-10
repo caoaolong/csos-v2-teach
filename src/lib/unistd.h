@@ -4,6 +4,7 @@
 #include <abi.h>
 #include <stat.h>
 #include <icmp.h>
+#include <netcfg.h>
 
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);
@@ -72,6 +73,10 @@ long arp_table(void *buf, unsigned long cap);
 
 /* 发一次 ICMP echo：成功 0 并填 out，失败 -1 并填 errno（ETIMEDOUT/ENOENT） */
 long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms);
+
+/* 读取/设置内核运行时网络配置：成功 0，失败 -1 并填 errno */
+long netcfg_get(csos_netcfg_t *out);
+long netcfg_set(const csos_netcfg_t *in);
 
 long modeset(unsigned long w, unsigned long h);
 

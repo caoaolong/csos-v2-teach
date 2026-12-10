@@ -130,7 +130,7 @@ void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us)
     if ((net_rd16(f + 20) & 0x3FFFu) != 0)
         return; /* 分片一律不收 */
     dst = net_rd32(f + 30);
-    if (dst != NETCFG_OUR_IP)
+    if (dst != netcfg_our_ip())
         return;
     if (f[23] != IPV4_PROTO_ICMP)
         return;

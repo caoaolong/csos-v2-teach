@@ -34,6 +34,7 @@
 #include <kernel/string.h>
 #include <kernel/part/part.h>
 #include <kernel/fs/mount.h>
+#include <kernel/net/netcfg.h>
 #include <kernel/config.h>
 #include <kernel/fd.h>
 
@@ -98,6 +99,7 @@ void kernel_main(boot_info_t *boot_info)
     pci_dump_devices(); /* 驱动此刻才全部绑定，drv 列完整 */
     init_partitions();
     init_mounts();
+    netcfg_init(); /* 配置文件在挂载后才可读 */
 
     /* ---- 首个用户任务与后台任务；sti 之后调度器才开始运行 ---- */
     if (task_create_pinned(user_task, "init") == NULL)

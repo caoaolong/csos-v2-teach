@@ -314,6 +314,30 @@ long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms)
     return 0;
 }
 
+long netcfg_get(csos_netcfg_t *out)
+{
+    long r = syscall1(SYS_NETCFG_GET, (long)out);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+long netcfg_set(const csos_netcfg_t *in)
+{
+    long r = syscall1(SYS_NETCFG_SET, (long)in);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
 long modeset(unsigned long w, unsigned long h)
 {
     long r = syscall2(SYS_MODESET, (long)w, (long)h);

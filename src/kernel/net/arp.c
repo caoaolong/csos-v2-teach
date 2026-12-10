@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <kernel/net/arp.h>
+#include <kernel/net/netcfg.h>
 #include <kernel/net/netdev.h>
 #include <kernel/net/net_input.h>
 #include <kernel/string.h>
@@ -157,7 +158,7 @@ void arp_on_frame(netdev_t *dev, const uint8_t *f, uint64_t n)
         return;
     tpa = ((uint32_t)f[38] << 24) | ((uint32_t)f[39] << 16) |
           ((uint32_t)f[40] << 8) | (uint32_t)f[41];
-    if (tpa != NETCFG_OUR_IP)
+    if (tpa != netcfg_our_ip())
         return;
     for (i = 0; i < 6; i++)
         rep[i] = f[22 + i];
@@ -175,10 +176,14 @@ void arp_on_frame(netdev_t *dev, const uint8_t *f, uint64_t n)
     rep[21] = 0x02;
     for (i = 0; i < 6; i++)
         rep[22 + i] = dev->mac[i];
-    rep[28] = (uint8_t)(NETCFG_OUR_IP >> 24);
-    rep[29] = (uint8_t)(NETCFG_OUR_IP >> 16);
-    rep[30] = (uint8_t)(NETCFG_OUR_IP >> 8);
-    rep[31] = (uint8_t)NETCFG_OUR_IP;
+    {
+        uint32_t our_ip = netcfg_our_ip();
+
+        rep[28] = (uint8_t)(our_ip >> 24);
+        rep[29] = (uint8_t)(our_ip >> 16);
+        rep[30] = (uint8_t)(our_ip >> 8);
+        rep[31] = (uint8_t)our_ip;
+    }
     for (i = 0; i < 6; i++)
         rep[32 + i] = f[22 + i];
     rep[38] = f[28];
@@ -202,7 +207,7 @@ int arp_resolve(struct netdev *dev, uint32_t ip_be, uint8_t mac_out[6])
         return -1;
     if (arp_lookup(ip_be, mac_out) == 0)
         return 0;
-    arp_build_request(req, dev->mac, NETCFG_OUR_IP, ip_be);
+    arp_build_request(req, dev->mac, netcfg_our_ip(), ip_be);
     if (net_send_frame(dev, req, sizeof(req)) < 0)
         return -1;
 

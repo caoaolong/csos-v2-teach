@@ -135,6 +135,7 @@ int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
 {
     uint8_t frame[128];
     uint8_t mac[6];
+    uint32_t hop;
     uint8_t *icmp = frame + ETH_HDR_LEN + IPV4_HDR_LEN;
     uint16_t icmp_len = ICMP_ECHO_HDR_LEN + ICMP_ECHO_PAYLOAD_LEN;
     uint16_t seq;
@@ -145,7 +146,9 @@ int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
 
     if (dev == NULL || out == NULL || timeout_ms == 0)
         return -EINVAL;
-    if (arp_resolve(dev, dst_ip, mac) != 0)
+    if (netcfg_next_hop(dst_ip, &hop) != 0)
+        return -ENETUNREACH;
+    if (arp_resolve(dev, hop, mac) != 0)
         return -ENOENT;
 
     flags = spin_lock_irqsave(&g_ping_lock);
@@ -175,7 +178,7 @@ int icmp_ping(netdev_t *dev, uint32_t dst_ip, uint32_t timeout_ms,
     net_wr16(icmp + 2, net_checksum(icmp, icmp_len, 0));
 
     frame_len = ipv4_fill_frame(frame, sizeof(frame), dev->mac, mac,
-                                NETCFG_OUR_IP, dst_ip, g_ip_id++,
+                                netcfg_our_ip(), dst_ip, g_ip_id++,
                                 IPV4_PROTO_ICMP, NETCFG_IP_TTL, icmp_len);
     if (frame_len < 0)
     {

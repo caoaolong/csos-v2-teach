@@ -1,6 +1,7 @@
 #include "settings.h"
 #include <stdio.h>
 #include <errno.h>
+#include <netcfg.h>
 
 
 uint32_t g_wx;
@@ -423,6 +424,70 @@ static int net_write_all(int fd, const char *s)
     return 0;
 }
 
+/* 大端序 IPv4 <-> "a.b.c.d"；quad 已由 net_is_quad 校验 */
+static uint32_t net_quad_be(const char *s)
+{
+    uint32_t v = 0;
+    unsigned long part = 0;
+    int i = 0;
+
+    for (;;)
+    {
+        char c = s[i++];
+
+        if (c >= '0' && c <= '9')
+        {
+            part = part * 10u + (unsigned long)(c - '0');
+            continue;
+        }
+        v = (v << 8) | (uint32_t)part;
+        part = 0;
+        if (c == '\0')
+            break;
+    }
+    return v;
+}
+
+static void net_quad_text(uint32_t be, char *out)
+{
+    unsigned long o = 0;
+    int shift;
+
+    for (shift = 24; shift >= 0; shift -= 8)
+    {
+        unsigned int v = (unsigned int)((be >> shift) & 0xFFu);
+
+        if (v >= 100)
+            out[o++] = (char)('0' + v / 100);
+        if (v >= 10)
+            out[o++] = (char)('0' + (v / 10) % 10);
+        out[o++] = (char)('0' + v % 10);
+        if (shift != 0)
+            out[o++] = '.';
+    }
+    out[o] = '\0';
+}
+
+/* 静态配置立即生效，不必重启；DHCP 模式暂只落盘。
+ * 成功 1（含 DHCP 无需应用），失败 0。 */
+static int net_apply_runtime(void)
+{
+    csos_netcfg_t c;
+
+    if (g_net_dhcp)
+        return 1;
+    c.ip = net_quad_be(g_net_bufs[0]);
+    c.mask = net_quad_be(g_net_bufs[1]);
+    c.gw = net_quad_be(g_net_bufs[2]);
+    c.dns1 = net_is_quad(g_net_bufs[3]) ? net_quad_be(g_net_bufs[3]) : 0;
+    c.dns2 = net_is_quad(g_net_bufs[4]) ? net_quad_be(g_net_bufs[4]) : 0;
+    c.dhcp = 0;
+    c._pad[0] = 0;
+    c._pad[1] = 0;
+    c._pad[2] = 0;
+    return netcfg_set(&c) == 0;
+}
+
 int ui_net_do_save(void)
 {
     int fd;
@@ -440,6 +505,22 @@ int ui_net_do_save(void)
         {
             net_status("bad IP/mask/gw");
             return 0;
+        }
+        {
+            uint32_t ip = net_quad_be(g_net_bufs[0]);
+            uint32_t mask = net_quad_be(g_net_bufs[1]);
+            uint32_t gw = net_quad_be(g_net_bufs[2]);
+
+            if (mask == 0)
+            {
+                net_status("bad mask");
+                return 0;
+            }
+            if ((gw & mask) != (ip & mask))
+            {
+                net_status("gw not in subnet");
+                return 0;
+            }
         }
     }
     for (i = 3; i < NET_NFIELDS; i++)
@@ -501,8 +582,27 @@ int ui_net_do_save(void)
         }
     }
     close(fd);
-    net_status("saved to /etc/network.conf");
+    if (g_net_dhcp)
+        net_status("saved; DHCP pending");
+    else if (net_apply_runtime())
+        net_status("saved & applied");
+    else
+        net_status("saved (apply failed)");
     return 0;
+}
+
+/* 显示内核实际生效的 IP/掩码/网关（文件缺失或非法时尤其有用）。
+ * DNS 仍以文件文本为准，因为内核只接受 IPv4。 */
+static void net_show_runtime(void)
+{
+    csos_netcfg_t c;
+
+    if (netcfg_get(&c) != 0 || c.ip == 0)
+        return;
+    net_quad_text(c.ip, g_net_bufs[0]);
+    net_quad_text(c.mask, g_net_bufs[1]);
+    net_quad_text(c.gw, g_net_bufs[2]);
+    g_net_dhcp = c.dhcp ? 1 : 0;
 }
 
 void ui_net_load(void)
@@ -514,7 +614,10 @@ void ui_net_load(void)
 
     fd = open(NET_CONF_PATH, O_RDONLY);
     if (fd < 0)
+    {
+        net_show_runtime();
         return;
+    }
     for (;;)
     {
         long r = read(fd, buf + n, sizeof(buf) - 1 - n);
@@ -589,6 +692,7 @@ void ui_net_load(void)
         }
         i = le + 1;
     }
+    net_show_runtime();
 }
 
 static int draw_save(uint32_t x0, uint32_t y0, uint32_t w)

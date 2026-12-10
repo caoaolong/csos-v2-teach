@@ -34,6 +34,8 @@
 #define SYS_ARP_LOOKUP 29
 #define SYS_ARP_TABLE 30
 #define SYS_ICMP_PING 31
+#define SYS_NETCFG_GET 32
+#define SYS_NETCFG_SET 33
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1
@@ -75,5 +77,6 @@
 #define ENOTEMPTY 39
 #define ENOTSUP 95
 #define ETIMEDOUT 110
+#define ENETUNREACH 101
 
 #endif
