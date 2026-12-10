@@ -26,8 +26,22 @@ extern uint32_t g_cw;
 extern uint32_t g_ch;
 
 extern long g_sel;
+extern long g_section;
 extern char g_status[128];
 extern int g_nrows;
+
+#define SET_NSECTIONS 2
+
+long ui_sidebar_hit(uint32_t x, uint32_t y);
+long ui_net_row_at(int cy);
+int ui_net_type(uint16_t code);
+int ui_save_at(int cx, int cy);
+int ui_net_do_save(void);
+void ui_net_load(void);
+extern long g_net_focus;
+extern int g_net_dhcp;
+int ui_div_hit(uint32_t x, uint32_t y);
+int ui_drag_to(uint32_t x);
 
 long ui_row_at(int cy);
 int ui_apply_at(int cx, int cy);

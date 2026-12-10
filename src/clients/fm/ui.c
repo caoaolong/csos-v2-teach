@@ -290,85 +290,150 @@ static int draw_toolbar(void)
 }
 
 
-static int draw_sidebar(uint32_t y0, uint32_t hgt)
+/* 侧栏：复用通用 cw_sidebar 组件。项 = This PC + 已挂载分区（未挂载的
+   分区只出现在右侧根视图，不进侧栏；与旧手写版条目顺序一致）。 */
+static const char *s_sb_items[1 + FM_MAX_PARTS];
+static uint8_t s_sb_icons[1 + FM_MAX_PARTS];
+static long g_side_cols = -1; /* 分隔条拖动后的侧栏列数；<0=自动 */
+
+static void layout_sidebar(cw_sidebar_t *sb, uint32_t y0, uint32_t hgt)
 {
-    cw_panel_t p;
-    uint32_t rows;
-    uint32_t i;
-    char label[CSOS_PART_MP_MAX];
+    uint32_t sc = side_cols();
+    uint32_t req;
+    uint32_t side_w;
+    unsigned long n = 0;
+    long i;
+    long sel;
 
-    cw_panel_init(&p, 0, y0, g_side_w, hgt, (uint8_t)g_cw);
-    p.base = FM_SIDE_BG;
-    p.border = FM_SIDE_BORDER;
-    p.surround = FM_BG;
-    cw_panel_paint(&p);
-
-    rows = hgt / g_ch;
-    if (rows == 0)
+    s_sb_items[0] = "This PC";
+    s_sb_icons[0] = CW_ICON_PC;
+    n = 1;
+    for (i = 0; i < g_nparts &&
+         n < sizeof(s_sb_items) / sizeof(s_sb_items[0]);
+         i++)
     {
-        g_side_rows = 0;
-        return 0;
-    }
-    {
-        cw_row_t r;
-
-        cw_row_init(&r, 0, y0, g_side_w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
-        r.text = "This PC";
-        r.icon = CW_ICON_PC;
-        r.icon_bg = FM_SIDE_BG;
-        r.icon_c1 = 0x0088AACCu;
-        r.icon_c2 = 0x001E3A5Fu;
-        r.fg = FM_FG;
-        r.state = g_is_root ? CW_ROW_SELECTED : CW_ROW_IDLE;
-        cw_row_paint(&r);
-        g_side_rows = 1;
-    }
-    for (i = 0; i < (uint32_t)g_nparts && g_side_rows < rows; i++)
-    {
-        cw_row_t r;
-        unsigned long k = 0;
-        int sel = 0;
-
         if (g_parts[i].mountpoint[0] == '\0')
             continue;
-        while (g_parts[i].mountpoint[k] != '\0' && k + 1 < sizeof(label))
-        {
-            label[k] = g_parts[i].mountpoint[k];
-            k++;
-        }
-        label[k] = '\0';
-        if (!g_is_root)
-        {
-            unsigned long ml = k;
+        s_sb_items[n] = g_parts[i].mountpoint;
+        s_sb_icons[n] = CW_ICON_DISK;
+        n++;
+    }
+    if (g_is_root)
+    {
+        sel = 0;
+    }
+    else
+    {
+        /* 当前路径归属哪个挂载点 → 该行选中；取最长前缀（最具体） */
+        unsigned long best = 0;
+        unsigned long bestml = 0;
+        unsigned long k;
 
-            if (strlen(g_path) >= ml)
+        sel = -1;
+        for (k = 1; k < n; k++)
+        {
+            unsigned long ml = strlen(s_sb_items[k]);
+            unsigned long j;
+
+            if (strlen(g_path) < ml)
+                continue;
+            for (j = 0; j < ml; j++)
             {
-                unsigned long j;
-
-                sel = 1;
-                for (j = 0; j < ml; j++)
-                {
-                    if (g_path[j] != label[j])
-                    {
-                        sel = 0;
-                        break;
-                    }
-                }
+                if (g_path[j] != s_sb_items[k][j])
+                    break;
+            }
+            if (j == ml && ml > bestml)
+            {
+                bestml = ml;
+                best = k;
             }
         }
-        cw_row_init(&r, 0, y0 + (uint32_t)g_side_rows * g_ch, g_side_w, g_ch,
-                    (uint8_t)g_cw, (uint8_t)g_ch);
-        r.text = label;
-        r.icon = CW_ICON_DISK;
-        r.icon_bg = FM_SIDE_BG;
-        r.icon_c1 = FM_DISK_ICON;
-        r.icon_c2 = FM_DISK_ICON2;
-        r.fg = FM_DIR_FG;
-        r.state = sel ? CW_ROW_SELECTED : CW_ROW_IDLE;
-        cw_row_paint(&r);
-        g_side_rows++;
+        if (bestml > 0)
+            sel = (long)best;
     }
-    return 0;
+    if (sc == 0)
+    {
+        /* 窄窗口：无侧栏（拖动宽度在此不生效） */
+        side_w = 0;
+    }
+    else
+    {
+        req = g_side_cols >= 0 ? (uint32_t)g_side_cols : sc;
+        if (req < 8)
+            req = 8;
+        side_w = req * g_cw;
+        while (side_w + 16 * g_cw > g_ww && side_w > 8 * g_cw)
+            side_w -= g_cw;
+    }
+    cw_sidebar_init(sb, 0, y0, g_ww, hgt, side_w, (uint8_t)g_cw,
+                    (uint8_t)g_ch);
+    sb->items = s_sb_items;
+    sb->icons = s_sb_icons;
+    sb->nitems = n;
+    sb->sel = sel;
+    sb->hover = -1;
+    sb->side_bg = FM_SIDE_BG;
+    sb->divider = FM_SIDE_BORDER;
+    sb->fg = FM_FG;
+    sb->fg_sel = 0x00FFFFFFu;
+    sb->base_sel = FM_SEL_BG;
+    sb->base_hover = FM_HOVER_BG;
+    sb->icon_c1 = FM_DISK_ICON;
+    sb->icon_c2 = FM_DISK_ICON2;
+    g_side_w = sb->side_w;
+    g_side_rows = (int)n;
+}
+
+long fm_sidebar_hit(uint32_t x, uint32_t y)
+{
+    cw_sidebar_t sb;
+    uint32_t mid_h;
+    long idx;
+    uint32_t rows;
+
+    if (g_rows < 3)
+        return -2;
+    mid_h = (g_rows - 2) * g_ch;
+    layout_sidebar(&sb, g_ch, mid_h);
+    idx = cw_sidebar_hit(&sb, x, y);
+    if (idx < 0)
+        return idx;
+    /* 组件只按 nitems 判定；超出可视高度的行没画出来，不响应 */
+    rows = sb.cell_h != 0 ? sb.h / sb.cell_h : 0;
+    if (idx >= (long)rows)
+        return -1;
+    return idx;
+}
+
+int fm_div_hit(uint32_t x, uint32_t y)
+{
+    cw_sidebar_t sb;
+    uint32_t mid_h;
+
+    if (g_rows < 3)
+        return 0;
+    mid_h = (g_rows - 2) * g_ch;
+    layout_sidebar(&sb, g_ch, mid_h);
+    return cw_sidebar_div_hit(&sb, x, y, g_cw);
+}
+
+/* 拖动分隔条：x 为窗口内横坐标；按列吸附，变化才回 1（需重绘） */
+int fm_drag_to(uint32_t x)
+{
+    long cols = (long)((x + g_cw / 2) / g_cw);
+    long lo = 8;
+    long hi = (long)g_cols - 16;
+
+    if (hi < lo)
+        hi = lo;
+    if (cols < lo)
+        cols = lo;
+    if (cols > hi)
+        cols = hi;
+    if (cols == g_side_cols)
+        return 0;
+    g_side_cols = cols;
+    return 1;
 }
 
 
@@ -602,24 +667,23 @@ int draw_status_row(void)
 
 int full_redraw(void)
 {
-    uint32_t sc = side_cols();
+    cw_sidebar_t sb;
     uint32_t mid_y;
     uint32_t mid_h;
 
     if (send_fill(0, 0, g_ww, g_wh, FM_BG) != 0)
         return -1;
-    g_side_w = sc * g_cw;
     if (draw_toolbar() != 0)
         return -1;
     mid_y = g_ch;
     mid_h = (g_rows - 2) * g_ch;
     if (mid_h < g_ch)
         return draw_status_row();
-    if (g_side_w != 0)
+    layout_sidebar(&sb, mid_y, mid_h);
+    if (sb.side_w != 0)
     {
-        if (draw_sidebar(mid_y, mid_h) != 0)
-            return -1;
-        if (draw_content(g_side_w, mid_y, g_ww - g_side_w, mid_h) != 0)
+        cw_sidebar_paint(&sb);
+        if (draw_content(sb.pane_x, mid_y, sb.pane_w, mid_h) != 0)
             return -1;
     }
     else

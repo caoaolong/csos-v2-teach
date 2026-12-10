@@ -88,6 +88,9 @@ int send_text(uint32_t x, uint32_t y, uint32_t color,
               const char *s, unsigned long n);
 int full_redraw(void);
 int draw_status_row(void);
+long fm_sidebar_hit(uint32_t x, uint32_t y);
+int fm_div_hit(uint32_t x, uint32_t y);
+int fm_drag_to(uint32_t x);
 
 extern uint32_t g_side_w;
 extern uint32_t g_btn_back_x0;

@@ -19,6 +19,8 @@ uint32_t g_mbuttons;
 uint32_t g_focused;
 uint64_t g_last_click_ms;
 long g_last_click_row = -1;
+static int g_drag; /* 分隔条拖动中 */
+static uint64_t g_drag_ms; /* 上次拖动位移的事件时间（看门狗用） */
 
 #define FM_DBL_MS 500
 
@@ -29,9 +31,19 @@ static int click_at(int cx, int cy, uint64_t now_ms)
     int dirty = 0;
 
     if (g_prompt_kind != FM_PROMPT_NONE)
+    {
+        g_drag = 0;
         return 0;
+    }
     if (ux >= g_ww || uy >= g_wh)
         return 0;
+    if (g_side_w != 0 && fm_div_hit(ux, uy) != 0)
+    {
+        g_drag = 1;
+        g_drag_ms = 0; /* 按下即清零：首次位移免看门狗判定 */
+        return 0;
+    }
+    g_drag = 0;
     if (uy < g_ch)
     {
         if (uy >= 2 && uy < g_ch - 2)
@@ -79,19 +91,19 @@ static int click_at(int cx, int cy, uint64_t now_ms)
         return 0;
     if (g_side_w != 0 && ux < g_side_w)
     {
-        long row = (long)(uy / g_ch) - 1;
+        long sec = fm_sidebar_hit(ux, uy);
 
-        if (row >= 0 && row < g_side_rows)
+        if (sec == 0)
         {
-            if (row == 0)
+            if (!g_is_root)
             {
-                if (!g_is_root)
-                {
-                    fm_to_root();
-                    dirty = 1;
-                }
+                fm_to_root();
+                dirty = 1;
             }
-            else if (fm_enter_mount(row - 1) == 0)
+        }
+        else if (sec > 0)
+        {
+            if (fm_enter_mount(sec - 1) == 0)
                 dirty = 1;
         }
         if (dirty)
@@ -509,12 +521,31 @@ int main()
 
                 for (k = 0; k < nev; k++)
                 {
+                    /* 看门狗：按下后 3s 无位移则释放拖动（防 release 包丢失导致粘滞）；
+                       g_drag_ms==0 表示按下后尚无位移，不判定 */
+                    if (g_drag && g_drag_ms != 0 &&
+                        evs[k].time_ms > g_drag_ms + 3000)
+                        g_drag = 0;
                     if (evs[k].type == INPUT_EV_REL)
                     {
                         if (evs[k].code == INPUT_REL_X)
                             g_ax += evs[k].value;
                         else if (evs[k].code == INPUT_REL_Y)
                             g_ay += evs[k].value;
+                        if (g_drag && g_prompt_kind == FM_PROMPT_NONE)
+                        {
+                            long cx = (long)g_ax - (long)g_wx;
+
+                            g_drag_ms = evs[k].time_ms;
+                            if (cx < 0)
+                                cx = 0;
+                            if (fm_drag_to((uint32_t)cx) != 0)
+                            {
+                                if (full_redraw() != 0)
+                                    goto reconnect;
+                                g_frame_inflight = 1;
+                            }
+                        }
                     }
                     else if (evs[k].type == INPUT_EV_KEY)
                     {
@@ -528,6 +559,10 @@ int main()
 
                                 if (r != 0)
                                     goto reconnect;
+                            }
+                            else if (g_drag)
+                            {
+                                g_drag = 0;
                             }
                             g_mbuttons =
                                 evs[k].value

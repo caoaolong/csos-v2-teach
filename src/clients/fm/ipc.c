@@ -11,9 +11,20 @@ comp_reader_t g_evtr;
 uint8_t g_evt_payload[COMP_MAX_PAYLOAD];
 comp_hdr_t g_evth;
 
-static int send_create(uint32_t w, uint32_t h, const char *name)
+/* 本次握手的 nonce：高位是 pid（区分并发进程），低 8 位是进程内
+   握手序号（区分同进程重连）。ASSIGN 必须回显它才认领。 */
+static uint32_t hs_cookie(void)
 {
-    uint8_t p[8 + 32];
+    static unsigned long seq = 0;
+    uint32_t pid = (uint32_t)(unsigned long)getpid();
+
+    return (pid << 8) | ((uint32_t)(++seq) & 0xFFu);
+}
+
+static int send_create(uint32_t w, uint32_t h, uint32_t cookie,
+                       const char *name)
+{
+    uint8_t p[12 + 32];
     unsigned long n = 0;
 
     p[0] = (uint8_t)w;
@@ -24,13 +35,17 @@ static int send_create(uint32_t w, uint32_t h, const char *name)
     p[5] = (uint8_t)(h >> 8);
     p[6] = (uint8_t)(h >> 16);
     p[7] = (uint8_t)(h >> 24);
+    p[8] = (uint8_t)cookie;
+    p[9] = (uint8_t)(cookie >> 8);
+    p[10] = (uint8_t)(cookie >> 16);
+    p[11] = (uint8_t)(cookie >> 24);
     while (n < 31 && name[n] != '\0')
     {
-        p[8 + n] = (uint8_t)name[n];
+        p[12 + n] = (uint8_t)name[n];
         n++;
     }
-    p[8 + n] = 0;
-    return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, 8 + n + 1);
+    p[12 + n] = 0;
+    return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, 12 + n + 1);
 }
 
 static int read_all_timeout(int fd, void *buf, unsigned long len)
@@ -109,24 +124,36 @@ int fm_handshake(void)
             ;
     }
     comp_reader_init(&g_evtr);
-    if (send_create(0, 0, "files") != 0)
-        return -1;
-    if (read_all_timeout(g_evtfd, &h, sizeof(h)) != 0)
     {
-        return -1;
-    }
-    if (h.magic != COMP_IPC_MAGIC || h.type != COMP_MSG_WIN_ASSIGN ||
-        h.len != sizeof(uint32_t))
-        return -1;
-    {
-        uint32_t win_id;
+        /* ASSIGN 认领：cookie 对得上才是自己的帧；并发/残留握手的
+           错配帧直接跳过（最多看 32 帧避免无限等）。 */
+        uint32_t cookie = hs_cookie();
+        uint32_t win_id = 0;
+        int got = 0;
         char cpath[64];
         char epath[64];
 
-        if (read_all_timeout(g_evtfd, &win_id, sizeof(win_id)) != 0)
-        {
+        if (send_create(0, 0, cookie, "files") != 0)
             return -1;
+        for (tries = 0; tries < 32; tries++)
+        {
+            comp_assign_t ua;
+
+            if (comp_read_all_budget(g_evtfd, &h, sizeof(h), 1500) != 0)
+                return -1;
+            if (h.magic != COMP_IPC_MAGIC || h.type != COMP_MSG_WIN_ASSIGN ||
+                h.len != sizeof(ua))
+                return -1;
+            if (comp_read_all_budget(g_evtfd, &ua, sizeof(ua), 1500) != 0)
+                return -1;
+            if (ua.cookie != cookie)
+                continue;
+            win_id = ua.win_id;
+            got = 1;
+            break;
         }
+        if (!got)
+            return -1;
         comp_pipe_path(cpath, sizeof(cpath), COMP_CMD_PAT, win_id);
         comp_pipe_path(epath, sizeof(epath), COMP_EVT_PAT, win_id);
         close(g_cmdfd);
@@ -159,7 +186,7 @@ int fm_handshake(void)
     }
     for (tries = 0; tries < 16; tries++)
     {
-        if (comp_read_all(g_evtfd, &h, sizeof(h)) != 0)
+        if (comp_read_all_budget(g_evtfd, &h, sizeof(h), 1500) != 0)
             return -1;
         if (h.magic != COMP_IPC_MAGIC)
             return -1;
@@ -167,12 +194,13 @@ int fm_handshake(void)
             break;
         if (h.len > sizeof(g_evt_payload))
             return -1;
-        if (h.len > 0 && comp_read_all(g_evtfd, g_evt_payload, h.len) != 0)
+        if (h.len > 0 &&
+            comp_read_all_budget(g_evtfd, g_evt_payload, h.len, 1500) != 0)
             return -1;
         if (tries >= 15)
             return -1;
     }
-    if (comp_read_all(g_evtfd, &w, sizeof(w)) != 0)
+    if (comp_read_all_budget(g_evtfd, &w, sizeof(w), 1500) != 0)
         return -1;
     g_wx = w.x;
     g_wy = w.y;

@@ -11,6 +11,8 @@ static uint32_t g_focused;
 static int g_ax;
 static int g_ay;
 static uint64_t g_last_click_ms;
+static int g_drag; /* 分隔条拖动中 */
+static uint64_t g_drag_ms; /* 上次拖动位移的事件时间（看门狗用） */
 
 static int click_at(int cx, int cy)
 {
@@ -20,22 +22,81 @@ static int click_at(int cx, int cy)
 
     if (ux >= g_ww || uy >= g_wh)
         return 0;
-    if (ui_apply_at((int)ux, (int)uy))
+    if (ui_div_hit(ux, uy))
     {
-        if (ui_do_apply() == 0)
-            dirty = 1;
+        g_drag = 1;
+        g_drag_ms = 0; /* 按下即清零：首次位移免看门狗判定 */
+        return 0;
+    }
+    g_drag = 0;
+    {
+        long sec = ui_sidebar_hit(ux, uy);
+
+        if (sec >= 0)
+        {
+            if (sec < (long)SET_NSECTIONS && sec != g_section)
+            {
+                g_section = sec;
+                dirty = 1;
+                g_status[0] = '\0';
+            }
+            goto done;
+        }
+    }
+    if (g_section == 0)
+    {
+        if (ui_apply_at((int)ux, (int)uy))
+        {
+            if (ui_do_apply() == 0)
+                dirty = 1;
+        }
+        else
+        {
+            long row = ui_row_at((int)uy);
+
+            if (row >= 1 && row <= (long)SET_NMODES)
+            {
+                g_sel = row - 1;
+                dirty = 1;
+                g_status[0] = '\0';
+            }
+        }
     }
     else
     {
-        long row = ui_row_at((int)uy);
-
-        if (row >= 1 && row <= (long)SET_NMODES)
+        /* 网络页：点单选行即选中该模式；点输入行聚焦；点 Save 保存 */
+        if (ui_save_at((int)ux, (int)uy))
         {
-            g_sel = row - 1;
-            dirty = 1;
-            g_status[0] = '\0';
+            g_net_focus = 7;
+            if (ui_net_do_save() == 0)
+                dirty = 1;
+        }
+        else
+        {
+            long fr = ui_net_row_at((int)uy);
+
+            if (fr == 0 || fr == 1)
+            {
+                g_net_focus = fr;
+                g_net_dhcp = (fr == 0) ? 1 : 0;
+                dirty = 1;
+                g_status[0] = '\0';
+            }
+            else if (fr >= 2 && fr <= 6)
+            {
+                g_net_focus = fr;
+                dirty = 1;
+                g_status[0] = '\0';
+            }
+            else if (fr == 7)
+            {
+                g_net_focus = 7;
+                dirty = 1;
+                g_status[0] = '\0';
+            }
         }
     }
+done:
     if (dirty)
     {
         if (full_redraw() != 0)
@@ -48,6 +109,77 @@ static int click_at(int cx, int cy)
 static int on_key_press(uint16_t code)
 {
     int dirty = 0;
+
+    if (code == INPUT_KEY_TAB)
+    {
+        /* Tab 在 Display/Network 分区之间切换（键盘可达性） */
+        g_section = g_section == 0 ? 1 : 0;
+        g_status[0] = '\0';
+        if (full_redraw() != 0)
+            return -1;
+        g_frame_inflight = 1;
+        return 0;
+    }
+    if (g_section == 1)
+    {
+        /* 网络页：Up/Down 换行；Left/Right 在输入框内移动光标；
+           Enter 在单选行选中、在输入行跳下一行、在 Save 行保存；
+           其它可打印键填入当前输入框 */
+        if (code == INPUT_KEY_UP)
+        {
+            g_net_focus = g_net_focus > 0 ? g_net_focus - 1 : 7;
+            dirty = 1;
+        }
+        else if (code == INPUT_KEY_DOWN)
+        {
+            g_net_focus = g_net_focus < 7 ? g_net_focus + 1 : 0;
+            dirty = 1;
+        }
+        else if (code == INPUT_KEY_LEFT || code == INPUT_KEY_RIGHT)
+        {
+            if (g_net_focus == 0 || g_net_focus == 1)
+            {
+                g_net_dhcp = g_net_focus == 0 ? 1 : 0;
+                dirty = 1;
+            }
+            else if (ui_net_type(code) != 0)
+            {
+                dirty = 1;
+            }
+        }
+        else if (code == INPUT_KEY_ENTER)
+        {
+            if (g_net_focus == 0 || g_net_focus == 1)
+            {
+                g_net_dhcp = g_net_focus == 0 ? 1 : 0;
+                dirty = 1;
+            }
+            else if (g_net_focus >= 2 && g_net_focus <= 6)
+            {
+                g_net_focus++;
+                dirty = 1;
+            }
+            else if (ui_net_do_save() == 0)
+            {
+                dirty = 1;
+            }
+        }
+        else if (ui_net_type(code) != 0)
+        {
+            dirty = 1;
+        }
+        else
+        {
+            return 0;
+        }
+        if (dirty)
+        {
+            if (full_redraw() != 0)
+                return -1;
+            g_frame_inflight = 1;
+        }
+        return 0;
+    }
 
     switch (code)
     {
@@ -86,6 +218,7 @@ int main()
     {
         exit(1);
     }
+    ui_net_load();
     if (full_redraw() != 0)
         exit(1);
     g_frame_inflight = 1;
@@ -196,12 +329,31 @@ int main()
 
                 for (k = 0; k < nev; k++)
                 {
+                    /* 看门狗：按下后 3s 无位移则释放拖动（防 release 包丢失导致粘滞）；
+                       g_drag_ms==0 表示按下后尚无位移，不判定 */
+                    if (g_drag && g_drag_ms != 0 &&
+                        evs[k].time_ms > g_drag_ms + 3000)
+                        g_drag = 0;
                     if (evs[k].type == INPUT_EV_REL)
                     {
                         if (evs[k].code == INPUT_REL_X)
                             g_ax += evs[k].value;
                         else if (evs[k].code == INPUT_REL_Y)
                             g_ay += evs[k].value;
+                        if (g_drag)
+                        {
+                            long cx = (long)g_ax - (long)g_wx;
+
+                            g_drag_ms = evs[k].time_ms;
+                            if (cx < 0)
+                                cx = 0;
+                            if (ui_drag_to((uint32_t)cx) != 0)
+                            {
+                                if (full_redraw() != 0)
+                                    goto reconnect;
+                                g_frame_inflight = 1;
+                            }
+                        }
                     }
                     else if (evs[k].type == INPUT_EV_KEY)
                     {
@@ -212,6 +364,10 @@ int main()
                                 if (click_at(g_ax - (int)g_wx,
                                              g_ay - (int)g_wy) != 0)
                                     goto reconnect;
+                            }
+                            else if (g_drag)
+                            {
+                                g_drag = 0;
                             }
                         }
                         else if (evs[k].value == INPUT_KEY_PRESS)

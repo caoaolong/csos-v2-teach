@@ -3,6 +3,7 @@
 #include <kernel/apic.h>
 #include <kernel/sched.h>
 #include <kernel/serial.h>
+#include <kernel/spinlock.h>
 #include <kernel/string.h>
 #include <kernel/user.h>
 #include <kernel/fs/vfs.h>
@@ -106,6 +107,27 @@ static uint32_t g_fb_height;
 static uint32_t g_fb_pitch;
 static uint32_t g_fb_phys_w_mm;
 static uint32_t g_fb_phys_h_mm;
+/* 模式切换可能发生在别的 CPU 上，读侧（/dev/fb0、fbmap）必须看到
+ * 同一组几何值，避免拿到「新宽度 + 旧高度」这种半更新快照 */
+static spinlock_t g_fb_lock = SPINLOCK_INIT;
+
+#define FB_DIM_MAX 8192u
+#define FB_BYTES_MAX (64ULL * 1024ULL * 1024ULL)
+
+static int fb_geometry_ok(uint32_t w, uint32_t h, uint32_t pitch_bytes)
+{
+    uint64_t bytes;
+
+    if (w == 0 || h == 0 || w > FB_DIM_MAX || h > FB_DIM_MAX)
+        return 0;
+    if (pitch_bytes < (uint64_t)w * 4ULL || pitch_bytes > FB_DIM_MAX * 4u ||
+        (pitch_bytes & 3u) != 0)
+        return 0;
+    bytes = (uint64_t)pitch_bytes * (uint64_t)h;
+    if (bytes == 0 || bytes > FB_BYTES_MAX)
+        return 0;
+    return 1;
+}
 
 static int map_framebuffer(boot_info_t *boot)
 {
@@ -113,6 +135,8 @@ static int map_framebuffer(boot_info_t *boot)
     uint64_t size;
     uint64_t pa;
     uint64_t end;
+    uint32_t pitch_px;
+    uint64_t flags;
 
     if (boot == NULL || boot->framebuffer_base == 0 ||
         boot->framebuffer_width == 0 || boot->framebuffer_height == 0)
@@ -120,18 +144,21 @@ static int map_framebuffer(boot_info_t *boot)
         return 0;
     }
 
-    base = boot->framebuffer_base & ~(PAGE_SIZE - 1);
-    size = (uint64_t)boot->framebuffer_pixels_per_scanline *
-           (uint64_t)boot->framebuffer_height * 4ULL;
-    end = (boot->framebuffer_base + size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    pitch_px = boot->framebuffer_pixels_per_scanline;
+    if (pitch_px < boot->framebuffer_width || pitch_px > FB_DIM_MAX)
+        pitch_px = boot->framebuffer_width;
+    if (!fb_geometry_ok(boot->framebuffer_width, boot->framebuffer_height,
+                        pitch_px * 4u))
+    {
+        log_failure("VMM", "bad framebuffer %ux%u pitch %u\n",
+                    boot->framebuffer_width, boot->framebuffer_height,
+                    pitch_px);
+        return 0;
+    }
 
-    g_fb_base = boot->framebuffer_base;
-    g_fb_size = size;
-    g_fb_width = boot->framebuffer_width;
-    g_fb_height = boot->framebuffer_height;
-    g_fb_pitch = boot->framebuffer_pixels_per_scanline * 4u;
-    g_fb_phys_w_mm = boot->framebuffer_phys_w_mm;
-    g_fb_phys_h_mm = boot->framebuffer_phys_h_mm;
+    base = boot->framebuffer_base & ~(PAGE_SIZE - 1);
+    size = (uint64_t)pitch_px * (uint64_t)boot->framebuffer_height * 4ULL;
+    end = (boot->framebuffer_base + size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
     for (pa = base; pa < end; pa += PAGE_SIZE)
     {
@@ -141,6 +168,18 @@ static int map_framebuffer(boot_info_t *boot)
             return -1;
         }
     }
+
+    /* 映射完成后再发布几何信息：读者要么看到旧快照（旧映射仍有效），
+     * 要么看到完整的新快照，不会拿到「新地址 + 未映射页」 */
+    flags = spin_lock_irqsave(&g_fb_lock);
+    g_fb_base = boot->framebuffer_base;
+    g_fb_size = size;
+    g_fb_width = boot->framebuffer_width;
+    g_fb_height = boot->framebuffer_height;
+    g_fb_pitch = pitch_px * 4u;
+    g_fb_phys_w_mm = boot->framebuffer_phys_w_mm;
+    g_fb_phys_h_mm = boot->framebuffer_phys_h_mm;
+    spin_unlock_irqrestore(&g_fb_lock, flags);
 
     log_success("VMM", "framebuffer 0x%llx size=0x%llx (%ux%u)\n",
                 boot->framebuffer_base, size,
@@ -153,8 +192,9 @@ int vmm_framebuffer_resize(uint64_t base, uint32_t w, uint32_t h)
     uint64_t size;
     uint64_t pa;
     uint64_t end;
+    uint64_t flags;
 
-    if (base == 0 || w == 0 || h == 0)
+    if (base == 0 || !fb_geometry_ok(w, h, w * 4u))
         return -1;
     size = (uint64_t)w * (uint64_t)h * 4ULL;
     end = (base + size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
@@ -166,11 +206,13 @@ int vmm_framebuffer_resize(uint64_t base, uint32_t w, uint32_t h)
             return -1;
         }
     }
+    flags = spin_lock_irqsave(&g_fb_lock);
     g_fb_base = base;
     g_fb_size = size;
     g_fb_width = w;
     g_fb_height = h;
     g_fb_pitch = w * 4u;
+    spin_unlock_irqrestore(&g_fb_lock, flags);
     log_success("VMM", "framebuffer resized 0x%llx (%ux%u)\n", base, w, h);
     return 0;
 }
@@ -180,20 +222,39 @@ void vmm_framebuffer_info(uint64_t *base_out, uint64_t *size_out,
                           uint32_t *pitch_out, uint32_t *phys_w_mm_out,
                           uint32_t *phys_h_mm_out)
 {
+    uint64_t base;
+    uint64_t size;
+    uint32_t width;
+    uint32_t height;
+    uint32_t pitch;
+    uint32_t pw;
+    uint32_t ph;
+    uint64_t flags;
+
+    flags = spin_lock_irqsave(&g_fb_lock);
+    base = g_fb_base;
+    size = g_fb_size;
+    width = g_fb_width;
+    height = g_fb_height;
+    pitch = g_fb_pitch;
+    pw = g_fb_phys_w_mm;
+    ph = g_fb_phys_h_mm;
+    spin_unlock_irqrestore(&g_fb_lock, flags);
+
     if (base_out != NULL)
-        *base_out = g_fb_base;
+        *base_out = base;
     if (size_out != NULL)
-        *size_out = g_fb_size;
+        *size_out = size;
     if (width_out != NULL)
-        *width_out = g_fb_width;
+        *width_out = width;
     if (height_out != NULL)
-        *height_out = g_fb_height;
+        *height_out = height;
     if (pitch_out != NULL)
-        *pitch_out = g_fb_pitch;
+        *pitch_out = pitch;
     if (phys_w_mm_out != NULL)
-        *phys_w_mm_out = g_fb_phys_w_mm;
+        *phys_w_mm_out = pw;
     if (phys_h_mm_out != NULL)
-        *phys_h_mm_out = g_fb_phys_h_mm;
+        *phys_h_mm_out = ph;
 }
 
 int vmm_framebuffer_update(boot_info_t *boot)

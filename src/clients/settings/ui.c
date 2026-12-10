@@ -13,13 +13,96 @@ uint32_t g_cw = COMP_FONT_W;
 uint32_t g_ch = COMP_FONT_H;
 
 long g_sel = 0;
+long g_section = 0;
+long g_side_cols = -1; /* 分隔条拖动后的侧栏列数；<0=自动 */
 char g_status[128];
 int g_nrows = 0;
+
+static const char *const g_sections[] = {
+    "Display",
+    "Network",
+};
+static const uint8_t g_sec_icons[] = {
+    CW_ICON_PC,
+    CW_ICON_NONE,
+};
+#define SET_NSECTIONS_ARR (sizeof(g_sections) / sizeof(g_sections[0]))
+typedef char set_nsections_check[(SET_NSECTIONS_ARR == SET_NSECTIONS) ? 1 : -1];
 
 static uint32_t g_apply_x0;
 static uint32_t g_apply_y0;
 static uint32_t g_apply_x1;
 static uint32_t g_apply_y1;
+
+/* 侧栏布局：默认宽取窗口的三分之一，夹在 [12,24] 列之间，并保证主面板
+   至少剩 16 列；分隔条拖动后用 g_side_cols（列数）覆盖，下限 8 列；
+   行列都按当前字号折算。 */
+static void layout_sidebar(cw_sidebar_t *sb)
+{
+    uint32_t cols = g_cols;
+    uint32_t req;
+    uint32_t side_w;
+
+    if (g_side_cols >= 0)
+        req = (uint32_t)g_side_cols;
+    else
+    {
+        req = cols / 3;
+        if (req < 12)
+            req = 12;
+        if (req > 24)
+            req = 24;
+    }
+    if (req < 8)
+        req = 8;
+    side_w = req * g_cw;
+    while (side_w + 16 * g_cw > g_ww && side_w > 8 * g_cw)
+        side_w -= g_cw;
+    cw_sidebar_init(sb, 0, 0, g_ww, g_wh, side_w, (uint8_t)g_cw,
+                    (uint8_t)g_ch);
+    sb->items = g_sections;
+    sb->icons = g_sec_icons;
+    sb->nitems = sizeof(g_sections) / sizeof(g_sections[0]);
+    if (g_section < 0 || (unsigned long)g_section >= sb->nitems)
+        g_section = 0;
+    sb->sel = g_section;
+    sb->hover = -1;
+}
+
+long ui_sidebar_hit(uint32_t x, uint32_t y)
+{
+    cw_sidebar_t sb;
+
+    layout_sidebar(&sb);
+    return cw_sidebar_hit(&sb, x, y);
+}
+
+int ui_div_hit(uint32_t x, uint32_t y)
+{
+    cw_sidebar_t sb;
+
+    layout_sidebar(&sb);
+    return cw_sidebar_div_hit(&sb, x, y, g_cw);
+}
+
+/* 拖动分隔条：x 为窗口内横坐标；按列吸附，变化才回 1（需重绘） */
+int ui_drag_to(uint32_t x)
+{
+    long cols = (long)((x + g_cw / 2) / g_cw);
+    long lo = 8;
+    long hi = (long)g_cols - 16;
+
+    if (hi < lo)
+        hi = lo;
+    if (cols < lo)
+        cols = lo;
+    if (cols > hi)
+        cols = hi;
+    if (cols == g_side_cols)
+        return 0;
+    g_side_cols = cols;
+    return 1;
+}
 
 static const uint32_t g_modes[][2] = {
     {1920, 1080},
@@ -115,19 +198,23 @@ static unsigned long put_dec(char *out, uint32_t v)
     return n;
 }
 
-static int draw_header(void)
+static int draw_title(uint32_t x0, uint32_t y0)
 {
-    cw_panel_t p;
+    unsigned long n = 0;
+    const char *t;
 
-    cw_panel_init(&p, 0, 0, g_ww, g_ch, (uint8_t)g_cw);
-    p.base = 0x002A2A32u;
-    p.hi = 0x00404048u;
-    p.surround = SET_BG;
-    cw_panel_paint(&p);
-    return send_text(4, 0, 0x00E8E8E8u, "Display", 7);
+    if (g_section < 0 || (unsigned long)g_section >=
+        sizeof(g_sections) / sizeof(g_sections[0]))
+        return 0;
+    t = g_sections[g_section];
+    while (t[n] != '\0')
+        n++;
+    if (x0 >= g_ww || y0 >= g_wh)
+        return 0;
+    return send_text(x0, y0, 0x00FFFFFFu, t, n);
 }
 
-static int draw_modes(uint32_t y0)
+static int draw_modes(uint32_t x0, uint32_t y0, uint32_t w)
 {
     unsigned long i;
 
@@ -138,7 +225,7 @@ static int draw_modes(uint32_t y0)
         unsigned long n = 0;
         int cur;
 
-        cw_row_init(&r, 0, y0 + (uint32_t)i * g_ch, g_ww, g_ch,
+        cw_row_init(&r, x0, y0 + (uint32_t)i * g_ch, w, g_ch,
                     (uint8_t)g_cw, (uint8_t)g_ch);
         r.icon_bg = SET_BG;
         label[n++] = (i == (unsigned long)g_sel) ? '*' : ' ';
@@ -147,6 +234,7 @@ static int draw_modes(uint32_t y0)
         label[n++] = 'x';
         n += put_dec(label + n, g_modes[i][1]);
         cur = (g_modes[i][0] == g_ww && g_modes[i][1] == g_wh);
+        label[n] = '\0';
         r.text = label;
         r.sub = cur ? "(current)" : NULL;
         r.fg = cur ? 0x0066CCFFu : 0x00E8E8E8u;
@@ -158,12 +246,437 @@ static int draw_modes(uint32_t y0)
     return 0;
 }
 
-static int draw_apply(uint32_t y0)
+/* ---- 网络配置（内存态 + /etc/network.conf 落盘；后端未接，先存起来） ---- */
+#define NET_CONF_PATH "/etc/network.conf"
+#define NET_NFIELDS 5
+#define NET_FOCUS_SAVE (2 + NET_NFIELDS)
+
+int g_net_dhcp = 1;
+static char g_net_bufs[NET_NFIELDS][16] = {
+    "192.168.70.2",
+    "255.255.255.0",
+    "192.168.70.1",
+    "",
+    "",
+};
+static const char *const g_net_labels[NET_NFIELDS] = {
+    "IP      ",
+    "Mask    ",
+    "Gateway ",
+    "DNS 1   ",
+    "DNS 2   ",
+};
+static cw_input_t g_net_in[NET_NFIELDS];
+static int g_net_inited = 0;
+long g_net_focus = 0; /* 0=DHCP 1=Static 2..6=输入 7=Save */
+static uint32_t g_save_x0;
+static uint32_t g_save_y0;
+static uint32_t g_save_x1;
+static uint32_t g_save_y1;
+
+static void net_inputs_ensure(void)
+{
+    unsigned long i;
+
+    if (g_net_inited)
+        return;
+    g_net_inited = 1;
+    for (i = 0; i < NET_NFIELDS; i++)
+        cw_input_init(&g_net_in[i], 0, 0, 0, 0, g_net_bufs[i],
+                      sizeof(g_net_bufs[i]), (uint8_t)g_cw, (uint8_t)g_ch);
+}
+
+static int net_is_digit_dot(char c)
+{
+    return (c >= '0' && c <= '9') || c == '.';
+}
+
+static int net_is_dnschar(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+           (c >= 'A' && c <= 'Z') || c == '.' || c == '-';
+}
+
+/* 喂字符给当前聚焦的输入框（按字段过滤）；返回 1=吃掉了 */
+int ui_net_type(uint16_t code)
+{
+    int fi = (int)g_net_focus - 2;
+    char ch;
+
+    if (fi < 0 || fi >= (int)NET_NFIELDS)
+        return 0;
+    if (code == INPUT_KEY_BACKSPACE)
+    {
+        cw_input_backspace(&g_net_in[fi]);
+        return 1;
+    }
+    if (code == INPUT_KEY_DELETE)
+    {
+        cw_input_delete(&g_net_in[fi]);
+        return 1;
+    }
+    if (code == INPUT_KEY_LEFT)
+    {
+        cw_input_move_left(&g_net_in[fi]);
+        return 1;
+    }
+    if (code == INPUT_KEY_RIGHT)
+    {
+        cw_input_move_right(&g_net_in[fi]);
+        return 1;
+    }
+    ch = input_key_to_ascii(code);
+    if (ch == 0)
+        return 0;
+    if (fi < 3)
+    {
+        if (!net_is_digit_dot(ch))
+            return 0;
+    }
+    else if (!net_is_dnschar(ch))
+    {
+        return 0;
+    }
+    if (cw_input_putc(&g_net_in[fi], ch) == 0)
+        return 0;
+    return 1;
+}
+
+/* dotted quad 校验：1=合法 */
+static int net_is_quad(const char *s)
+{
+    int parts = 0;
+    int digits = 0;
+    unsigned long v = 0;
+    int i = 0;
+
+    if (s == NULL || s[0] == '\0')
+        return 0;
+    for (;;)
+    {
+        char c = s[i];
+
+        if (c >= '0' && c <= '9')
+        {
+            v = v * 10 + (unsigned long)(c - '0');
+            if (v > 255 || ++digits > 3)
+                return 0;
+            i++;
+            continue;
+        }
+        if (c != '.' && c != '\0')
+            return 0;
+        if (digits == 0)
+            return 0;
+        parts++;
+        digits = 0;
+        v = 0;
+        if (c == '\0')
+            break;
+        i++;
+    }
+    return parts == 4;
+}
+
+static int net_is_dnsname(const char *s)
+{
+    int i = 0;
+
+    if (s == NULL)
+        return 0;
+    while (s[i] != '\0')
+    {
+        if (!net_is_dnschar(s[i]))
+            return 0;
+        i++;
+    }
+    return 1;
+}
+
+static void net_status(const char *m)
+{
+    unsigned long i = 0;
+
+    while (m[i] != '\0' && i + 1 < sizeof(g_status))
+    {
+        g_status[i] = m[i];
+        i++;
+    }
+    g_status[i] = '\0';
+}
+
+static int net_write_all(int fd, const char *s)
+{
+    unsigned long n = 0;
+    unsigned long i;
+
+    while (s[n] != '\0')
+        n++;
+    for (i = 0; i < n;)
+    {
+        long r = write(fd, s + i, n - i);
+
+        if (r <= 0)
+            return -1;
+        i += (unsigned long)r;
+    }
+    return 0;
+}
+
+int ui_net_do_save(void)
+{
+    int fd;
+    unsigned long i;
+    static const char *const keys[2 + NET_NFIELDS] = {
+        "dhcp", "mode", "ip", "mask", "gw", "dns1", "dns2",
+    };
+    char line[32];
+    unsigned long n;
+
+    if (!g_net_dhcp)
+    {
+        if (!net_is_quad(g_net_bufs[0]) || !net_is_quad(g_net_bufs[1]) ||
+            !net_is_quad(g_net_bufs[2]))
+        {
+            net_status("bad IP/mask/gw");
+            return 0;
+        }
+    }
+    for (i = 3; i < NET_NFIELDS; i++)
+    {
+        if (g_net_bufs[i][0] != '\0' && !net_is_dnsname(g_net_bufs[i]))
+        {
+            net_status("bad DNS");
+            return 0;
+        }
+    }
+    (void)mkdir("/etc", 0755);
+    fd = open(NET_CONF_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0)
+    {
+        net_status("save failed");
+        return 0;
+    }
+    n = 0;
+    line[n++] = 'd';
+    line[n++] = 'h';
+    line[n++] = 'c';
+    line[n++] = 'p';
+    line[n++] = '=';
+    line[n++] = (char)('0' + (g_net_dhcp ? 1 : 0));
+    line[n++] = '\n';
+    line[n] = '\0';
+    if (net_write_all(fd, line) != 0)
+    {
+        close(fd);
+        net_status("save failed");
+        return 0;
+    }
+    {
+        static const char *vals[NET_NFIELDS];
+
+        for (i = 0; i < NET_NFIELDS; i++)
+            vals[i] = g_net_bufs[i];
+        for (i = 0; i < NET_NFIELDS; i++)
+        {
+            unsigned long k = 0;
+            const char *key = keys[2 + i];
+            const char *val = vals[i];
+
+            while (*key != '\0' && k + 1 < sizeof(line))
+                line[k++] = *key++;
+            if (k + 1 < sizeof(line))
+                line[k++] = '=';
+            while (*val != '\0' && k + 1 < sizeof(line))
+                line[k++] = *val++;
+            if (k + 1 < sizeof(line))
+                line[k++] = '\n';
+            line[k] = '\0';
+            if (net_write_all(fd, line) != 0)
+            {
+                close(fd);
+                net_status("save failed");
+                return 0;
+            }
+        }
+    }
+    close(fd);
+    net_status("saved to /etc/network.conf");
+    return 0;
+}
+
+void ui_net_load(void)
+{
+    int fd;
+    char buf[256];
+    unsigned long n = 0;
+    unsigned long i = 0;
+
+    fd = open(NET_CONF_PATH, O_RDONLY);
+    if (fd < 0)
+        return;
+    for (;;)
+    {
+        long r = read(fd, buf + n, sizeof(buf) - 1 - n);
+
+        if (r <= 0)
+            break;
+        n += (unsigned long)r;
+        if (n + 1 >= sizeof(buf))
+            break;
+    }
+    close(fd);
+    buf[n] = '\0';
+    /* 逐行 k=v 解析；只认已知键 */
+    while (i < n)
+    {
+        unsigned long ls = i;
+        unsigned long le = i;
+
+        while (le < n && buf[le] != '\n')
+            le++;
+        {
+            unsigned long eq = ls;
+
+            while (eq < le && buf[eq] != '=')
+                eq++;
+            if (eq < le)
+            {
+                buf[le] = '\0';
+                if (eq - ls == 4 && buf[ls] == 'd' && buf[ls + 1] == 'h' &&
+                    buf[ls + 2] == 'c' && buf[ls + 3] == 'p')
+                {
+                    g_net_dhcp = buf[eq + 1] == '1' ? 1 : 0;
+                }
+                else
+                {
+                    static const char *const fkeys[NET_NFIELDS] = {
+                        "ip", "mask", "gw", "dns1", "dns2",
+                    };
+                    unsigned long f;
+
+                    for (f = 0; f < NET_NFIELDS; f++)
+                    {
+                        unsigned long kl = 0;
+                        const char *fk = fkeys[f];
+
+                        while (fk[kl] != '\0')
+                            kl++;
+                        if (eq - ls == kl)
+                        {
+                            unsigned long k;
+
+                            for (k = 0; k < kl; k++)
+                            {
+                                if (buf[ls + k] != fk[k])
+                                    break;
+                            }
+                            if (k == kl)
+                            {
+                                unsigned long v = 0;
+                                const char *vs = buf + eq + 1;
+
+                                while (*vs != '\0' &&
+                                       v + 1 < sizeof(g_net_bufs[f]))
+                                    g_net_bufs[f][v++] = *vs++;
+                                g_net_bufs[f][v] = '\0';
+                            }
+                        }
+                    }
+                }
+                buf[le] = '\n';
+            }
+        }
+        i = le + 1;
+    }
+}
+
+static int draw_save(uint32_t x0, uint32_t y0, uint32_t w)
 {
     cw_panel_t p;
     uint32_t bw = 12 * g_cw;
     uint32_t bh = g_ch;
-    uint32_t bx = 4;
+
+    if (x0 + bw > g_ww)
+        bw = g_ww > x0 ? g_ww - x0 : 0;
+    if (bw < 2 || bh < 2)
+        return 0;
+    cw_panel_init(&p, x0, y0, bw, bh, (uint8_t)g_cw);
+    p.base = 0x00353540u;
+    p.border = 0x00111118u;
+    p.hi = 0x00404048u;
+    p.surround = SET_BG;
+    cw_panel_paint(&p);
+    g_save_x0 = x0;
+    g_save_y0 = y0;
+    g_save_x1 = x0 + bw;
+    g_save_y1 = y0 + bh;
+    {
+        const char *t = "Save";
+        unsigned long n = 0;
+        uint32_t tx;
+
+        while (t[n] != '\0')
+            n++;
+        tx = x0 + (bw > n * g_cw ? (bw - n * g_cw) / 2 : 0);
+        cw_text(tx, y0, 0x00FFFFFFu, t, n);
+    }
+    return 0;
+}
+
+static int draw_network(uint32_t x0, uint32_t y0, uint32_t w)
+{
+    unsigned long i;
+    uint32_t y;
+    cw_radio_t rr;
+
+    net_inputs_ensure();
+    y = y0 + 2 * g_ch;
+    cw_radio_init(&rr, x0, y, w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
+    rr.text = "DHCP (auto)";
+    rr.checked = g_net_dhcp ? 1 : 0;
+    rr.focused = g_net_focus == 0 ? 1 : 0;
+    rr.bg = SET_BG;
+    cw_radio_paint(&rr);
+    y += g_ch;
+    cw_radio_init(&rr, x0, y, w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
+    rr.text = "Static IP";
+    rr.checked = g_net_dhcp ? 0 : 1;
+    rr.focused = g_net_focus == 1 ? 1 : 0;
+    rr.bg = SET_BG;
+    cw_radio_paint(&rr);
+    y += 2 * g_ch;
+    for (i = 0; i < NET_NFIELDS; i++)
+    {
+        unsigned long ln = 0;
+        uint32_t ix;
+        uint32_t iw;
+
+        while (g_net_labels[i][ln] != '\0')
+            ln++;
+        cw_text(x0, y, 0x00E8E8E8u, g_net_labels[i], ln);
+        ix = x0 + 9 * g_cw;
+        iw = x0 + w > ix + 4 * g_cw ? x0 + w - ix : 4 * g_cw;
+        cw_input_init(&g_net_in[i], ix, y, iw, g_ch, g_net_bufs[i],
+                      sizeof(g_net_bufs[i]), (uint8_t)g_cw, (uint8_t)g_ch);
+        /* init 会重读 buf 内容；保留光标 */
+        g_net_in[i].focused = g_net_focus == (long)(2 + i) ? 1 : 0;
+        g_net_in[i].muted = (g_net_dhcp && i < 3) ? 1 : 0;
+        cw_input_paint(&g_net_in[i]);
+        y += g_ch;
+    }
+    y += g_ch;
+    if (draw_save(x0, y, w) != 0)
+        return -1;
+    return 0;
+}
+
+static int draw_apply(uint32_t x0, uint32_t y0)
+{
+    cw_panel_t p;
+    uint32_t bw = 12 * g_cw;
+    uint32_t bh = g_ch;
+    uint32_t bx = x0;
 
     if (bx + bw > g_ww)
         bw = g_ww > bx ? g_ww - bx : 0;
@@ -208,14 +721,52 @@ static int draw_status(uint32_t y0)
     return send_text(4, y0, 0x00888888u, g_status, n);
 }
 
-long ui_row_at(int cy)
+long ui_net_row_at(int cy)
 {
+    cw_sidebar_t sb;
+    uint32_t y0;
     long r;
 
     if (cy < 0 || g_ch == 0)
         return -1;
-    r = (long)((uint32_t)cy / g_ch);
-    if (r < 0 || r > (long)SET_NMODES + 2)
+    layout_sidebar(&sb);
+    y0 = sb.pane_y;
+    if ((uint32_t)cy < y0 + 2 * g_ch)
+        return -1;
+    r = (long)(((uint32_t)cy - y0 - 2 * g_ch) / g_ch);
+    if (r < 0 || r > 9)
+        return -1;
+    if (r <= 1)
+        return r;
+    if (r >= 3 && r <= 7)
+        return r - 1;
+    if (r == 9)
+        return 7;
+    return -1;
+}
+
+int ui_save_at(int cx, int cy)
+{
+    uint32_t ux = (uint32_t)(cx < 0 ? 0 : cx);
+    uint32_t uy = (uint32_t)(cy < 0 ? 0 : cy);
+
+    return ux >= g_save_x0 && ux < g_save_x1 && uy >= g_save_y0 &&
+           uy < g_save_y1;
+}
+
+long ui_row_at(int cy)
+{
+    long r;
+    uint32_t modes_y0;
+
+    if (cy < 0 || g_ch == 0)
+        return -1;
+    /* 与 full_redraw 一致：标题占 2 行，模式列表从此起 */
+    modes_y0 = 2 * g_ch;
+    if ((uint32_t)cy < modes_y0)
+        return -1;
+    r = (long)(((uint32_t)cy - modes_y0) / g_ch) + 1;
+    if (r < 1 || r > (long)SET_NMODES)
         return -1;
     return r;
 }
@@ -276,20 +827,42 @@ int ui_do_apply(void)
 
 int full_redraw(void)
 {
-    uint32_t y0;
+    cw_sidebar_t sb;
+    uint32_t pad;
+    uint32_t x0;
+    uint32_t w;
+    uint32_t modes_y0;
+    uint32_t apply_y;
 
     if (g_rows < 4)
         return -1;
-    g_nrows = (int)SET_NMODES + 1;
     if (send_fill(0, 0, g_ww, g_wh, SET_BG) != 0)
         return -1;
-    if (draw_header() != 0)
+    layout_sidebar(&sb);
+    cw_sidebar_paint(&sb);
+    pad = g_cw;
+    x0 = sb.pane_x + pad;
+    if (x0 >= g_ww)
+        return 0;
+    w = g_ww > x0 + pad ? g_ww - x0 - pad : g_ww - x0;
+    if (draw_title(x0, sb.pane_y) != 0)
         return -1;
-    y0 = g_ch;
-    if (draw_modes(y0) != 0)
-        return -1;
-    if (draw_apply(y0 + (uint32_t)SET_NMODES * g_ch + g_ch / 2) != 0)
-        return -1;
+    if (g_section == 0)
+    {
+        g_nrows = (int)SET_NMODES + 1;
+        modes_y0 = sb.pane_y + 2 * g_ch;
+        if (draw_modes(x0, modes_y0, w) != 0)
+            return -1;
+        apply_y = modes_y0 + (uint32_t)SET_NMODES * g_ch + g_ch / 2;
+        if (draw_apply(x0, apply_y) != 0)
+            return -1;
+    }
+    else
+    {
+        g_nrows = 2 + NET_NFIELDS + 1;
+        if (draw_network(x0, sb.pane_y, w) != 0)
+            return -1;
+    }
     if (draw_status((g_rows - 1) * g_ch) != 0)
         return -1;
     return 0;

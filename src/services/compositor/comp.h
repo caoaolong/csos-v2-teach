@@ -136,8 +136,9 @@ extern uint32_t g_max_x;
 extern uint32_t g_max_y;
 extern int g_dirty;
 
-void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
-                 uint32_t phys_w_mm);
+int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h);
+int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
+                uint32_t phys_w_mm);
 void clear_screen(void);
 uint32_t clamp_u32(int v, uint32_t max);
 /* 裁剪绘制原语：按钮/窗框组件共用（坐标为屏坐标） */

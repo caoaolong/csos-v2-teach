@@ -40,8 +40,13 @@ int main()
         log_failure("COMP", "fbmap failed\n");
         exit(1);
     }
-    render_init(px, info.pitch / 4, info.width, info.height,
-                info.phys_w_mm);
+    if (render_init(px, info.pitch / 4, info.width, info.height,
+                    info.phys_w_mm) != 0)
+    {
+        log_failure("COMP", "bad fb geometry %ux%u pitch %u\n",
+                    info.width, info.height, info.pitch);
+        exit(1);
+    }
     mfd = (int)open("/dev/mouse0", O_RDONLY | O_NONBLOCK);
     if (mfd < 0)
     {

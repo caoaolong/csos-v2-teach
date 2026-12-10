@@ -39,28 +39,50 @@ static comp_rect_t g_clip_a[CLIP_RECTS_MAX];
 static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
 
 
-void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
-                 uint32_t phys_w_mm)
+int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h)
 {
     uint64_t npx;
+
+    if (w == 0 || h == 0 || w > 8192 || h > 8192)
+        return 0;
+    if (stride < w || stride > 16384)
+        return 0;
+    npx = (uint64_t)stride * (uint64_t)h;
+    if (npx == 0 || npx > (64ULL * 1024ULL * 1024ULL) / 4ULL)
+        return 0;
+    return 1;
+}
+
+int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
+                uint32_t phys_w_mm)
+{
+    uint64_t npx;
+    unsigned long i;
+    uint32_t *old_back = g_back;
+    int old_doublebuf = g_doublebuf;
+    uint32_t *back = NULL;
+    int doublebuf = 0;
+
+    if (px == NULL || !render_geometry_ok(stride, w, h))
+        return -1;
+    npx = (uint64_t)stride * (uint64_t)h;
+    back = (uint32_t *)malloc((unsigned long)(npx * 4));
+    if (back != NULL)
+        doublebuf = 1;
 
     g_front = px;
     g_stride = stride;
     g_width = w;
     g_height = h;
-    npx = (uint64_t)stride * (uint64_t)h;
-    if (npx != 0 && npx <= 64 * 1024 * 1024)
+    g_back = doublebuf ? back : NULL;
+    g_doublebuf = doublebuf;
+    if (old_doublebuf && old_back != NULL && old_back != g_back)
+        free(old_back);
+    if (g_doublebuf)
     {
-        g_back = (uint32_t *)malloc((unsigned long)(npx * 4));
-        if (g_back != NULL)
-        {
-            g_doublebuf = 1;
-            log_success("COMP", "double buffer %uKB\n",
-                        (unsigned)(npx * 4 / 1024));
-        }
+        log_success("COMP", "double buffer %uKB\n",
+                    (unsigned)(npx * 4 / 1024));
     }
-    if (!g_doublebuf)
-        g_back = NULL;
     g_px = g_doublebuf ? g_back : g_front;
     g_phys_w_mm = phys_w_mm;
     g_scale = 1;
@@ -79,17 +101,11 @@ void render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     cursor_init();
     g_max_x = g_width > 0 ? g_width - 1 : 0;
     g_max_y = g_height > 0 ? g_height - 1 : 0;
-    {
-        uint32_t x;
-        uint32_t y;
-
-        for (y = 0; y < g_height; y++)
-        {
-            for (x = 0; x < g_width; x++)
-                g_px[(unsigned long)y * g_stride + x] = COMP_BG_RGB;
-        }
-        g_dirty = 1;
-    }
+    /* 线性写：npx 已经校验并且绝不越过显存映射长度 */
+    for (i = 0; i < (unsigned long)npx; i++)
+        g_px[i] = COMP_BG_RGB;
+    g_dirty = 1;
+    return 0;
 }
 
 void present_frame(void)
@@ -107,39 +123,58 @@ void present_frame(void)
         g_front[i] = g_px[i];
 }
 
-int display_poll_reinit(void)
+static int read_fb_info(fb_info_t *info)
 {
     long fd;
     long n;
+
+    fd = open("/dev/fb0", O_RDONLY);
+    if (fd < 0)
+        return -1;
+    n = read(fd, info, sizeof(*info));
+    close((int)fd);
+    return n == (long)sizeof(*info) ? 0 : -1;
+}
+
+int display_poll_reinit(void)
+{
     fb_info_t info;
+    fb_info_t again;
     uint32_t ocx;
     uint32_t ocy;
     uint32_t *px;
     struct win *w;
 
-    fd = open("/dev/fb0", O_RDONLY);
-    if (fd < 0)
+    if (read_fb_info(&info) != 0)
         return 0;
-    n = read(fd, &info, sizeof(info));
-    close((int)fd);
-    if (n != (long)sizeof(info) || info.width == 0 || info.height == 0)
+    if (!render_geometry_ok(info.pitch / 4, info.width, info.height) ||
+        (info.pitch & 3u) != 0)
+    {
+        log_failure("COMP", "ignoring bad fb info %ux%u pitch %u\n",
+                    info.width, info.height, info.pitch);
         return 0;
+    }
     if (info.width == g_width && info.height == g_height &&
         info.pitch / 4 == g_stride)
         return 0;
     ocx = g_cx;
     ocy = g_cy;
-    if (g_doublebuf && g_back != NULL)
-    {
-        free(g_back);
-        g_back = NULL;
-        g_doublebuf = 0;
-    }
     px = (uint32_t *)fbmap();
     if (px == NULL || px == (void *)-1)
         return -1;
-    render_init(px, info.pitch / 4, info.width, info.height,
-                info.phys_w_mm);
+    /* fbmap 与第一次读之间可能又切换了模式：映射长度必须和即将
+     * 渲染的几何一致，否则等下一轮（映射可能偏小，绝不能写越界） */
+    if (read_fb_info(&again) != 0)
+        return 0;
+    if (again.width != info.width || again.height != info.height ||
+        again.pitch != info.pitch)
+    {
+        log_failure("COMP", "fb changed during reinit, retry\n");
+        return 0;
+    }
+    if (render_init(px, info.pitch / 4, info.width, info.height,
+                    info.phys_w_mm) != 0)
+        return -1;
     g_cx = clamp_u32((int)ocx, g_max_x);
     g_cy = clamp_u32((int)ocy, g_max_y);
     cursor_invalidate();

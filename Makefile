@@ -13,6 +13,7 @@ KERNEL     = $(BUILD_DIR)/kernel.elf
 USER_LD    = $(SRC_DIR)/user.ld
 
 include $(SRC_DIR)/lib/Makefile
+include $(SRC_DIR)/widgets/Makefile
 include $(SRC_DIR)/init/Makefile
 include $(SRC_DIR)/services/compositor/Makefile
 include $(SRC_DIR)/clients/term/Makefile
@@ -45,7 +46,7 @@ PING_DST   = /bin/ping
 ROOT_MIXED := $(shell cygpath -m "$(CURDIR)" 2>/dev/null || printf %s "$(CURDIR)")
 PREFIX_MAP = -fdebug-prefix-map=$(ROOT_MIXED)=/csos
 CFLAGS = -ffreestanding -mno-red-zone -g -O0 -mcmodel=large -fno-asynchronous-unwind-tables -I$(INC_DIR) -MMD -MP $(PREFIX_MAP)
-UFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O0 -I$(LIB_DIR) -I$(INC_DIR) -MMD -MP $(PREFIX_MAP)
+UFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O0 -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR) -MMD -MP $(PREFIX_MAP)
 
 KERNEL_SRCS_C = $(wildcard $(KERNEL_DIR)/*.c) \
                 $(wildcard $(KERNEL_DIR)/*/*.c)
@@ -64,6 +65,7 @@ all: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(L
 -include $(FM_DEPS)
 -include $(SETTINGS_DEPS)
 -include $(LIB_DEPS)
+-include $(WIDGET_DEPS)
 -include $(CMD_DEPS)
 
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c

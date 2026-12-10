@@ -106,8 +106,17 @@ typedef struct comp_create_req
 {
     uint32_t w;
     uint32_t h;
+    uint32_t cookie; /* 客户端选的握手 nonce；compositor 原样回在 ASSIGN 里 */
     char name[32];
 } comp_create_req_t;
+
+/* WIN_ASSIGN 负载：窗口号 + 回显的 cookie（客户端借此认领自己的 ASSIGN，
+   忽略并发/残留握手的错配帧） */
+typedef struct comp_assign
+{
+    uint32_t win_id;
+    uint32_t cookie;
+} comp_assign_t;
 
 typedef struct comp_cursor
 {
@@ -156,6 +165,39 @@ static inline long comp_read_all(int fd, void *buf, unsigned long len)
         {
             if (errno == EAGAIN)
             {
+                sleep(2);
+                continue;
+            }
+            return -1;
+        }
+        off += (unsigned long)r;
+    }
+    return 0;
+}
+
+/* 限时读完 len 字节：EAGAIN 退避最多 budget 次（每次 sleep(2)），
+ * 读满回 0，超时或失败回 -1。握手阶段用它代替无限等待，
+ * 把"静默卡死"变成"快速失败"（调用方 exit，INIT 会回收并打日志）。 */
+static inline long comp_read_all_budget(int fd, void *buf, unsigned long len,
+                                        int budget)
+{
+    char *p = (char *)buf;
+    unsigned long off = 0;
+
+    while (off < len)
+    {
+        long r;
+
+        errno = 0;
+        r = read(fd, p + off, len - off);
+        if (r == 0)
+            return -1;
+        if (r < 0)
+        {
+            if (errno == EAGAIN)
+            {
+                if (budget-- <= 0)
+                    return -1;
                 sleep(2);
                 continue;
             }

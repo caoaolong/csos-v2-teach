@@ -220,12 +220,25 @@ static int on_create(const uint8_t *p, unsigned long len)
     comp_reader_init(&w->cmdr);
     w->established = 0;
     w->eof_grace = 0;
-    wid = (uint32_t)id;
-    if (evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, &wid, sizeof(wid)) != 0)
     {
-        log_failure("COMP", "ASSIGN failed\n");
-        win_teardown(w, "ASSIGN failed", 0);
-        return -1;
+        /* ASSIGN 回显客户端 nonce：[win_id, cookie]，8 字节 */
+        uint32_t ua[2];
+        uint32_t cookie = 0;
+
+        if (len >= 12)
+        {
+            cookie = (uint32_t)p[8] | ((uint32_t)p[9] << 8) |
+                     ((uint32_t)p[10] << 16) | ((uint32_t)p[11] << 24);
+        }
+        wid = (uint32_t)id;
+        ua[0] = wid;
+        ua[1] = cookie;
+        if (evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua)) != 0)
+        {
+            log_failure("COMP", "ASSIGN failed\n");
+            win_teardown(w, "ASSIGN failed", 0);
+            return -1;
+        }
     }
     if (len < 8)
         return -1;
@@ -233,9 +246,9 @@ static int on_create(const uint8_t *p, unsigned long len)
              ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
     want_h = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
              ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
-    for (i = 0; i < 31 && i + 8 < len; i++)
+    for (i = 0; i < 31 && i + 12 < len; i++)
     {
-        char c = (char)p[8 + i];
+        char c = (char)p[12 + i];
 
         if (c == '\0')
             break;

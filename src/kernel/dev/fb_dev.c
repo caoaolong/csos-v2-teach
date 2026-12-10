@@ -21,6 +21,14 @@ static int64_t fb_read(vdev_t *dev, vfs_file_t *f, void *buf, uint64_t len)
     info.bpp = 32;
     if (info.phys_base == 0)
         return VFS_ERR_NODEV;
+    if (info.width == 0 || info.height == 0 || info.width > 8192 ||
+        info.height > 8192 || info.pitch < info.width * 4u ||
+        info.pitch > 8192u * 4u || (info.pitch & 3u) != 0)
+    {
+        log_failure("FB", "bad fb info %ux%u pitch %u\n",
+                    info.width, info.height, info.pitch);
+        return VFS_ERR_NODEV;
+    }
     avail = sizeof(info) > f->pos ? sizeof(info) - f->pos : 0;
     if (len > avail)
         len = avail;
