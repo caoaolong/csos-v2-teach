@@ -4,6 +4,7 @@
 #include <kernel/idt.h>
 #include <stdint.h>
 #include <kernel/fd.h>
+#include <kernel/fpu.h>
 
 #define SCHED_YIELD_VECTOR 34
 
@@ -49,7 +50,12 @@ typedef struct task
     uint8_t pinned;        /* 绑定 CPU：不允许被其他核窃取（用户任务用） */
     uint8_t cpu;           /* 所属就绪队列的 apic_id（最后运行核） */
     fd_entry_t *fds[FD_MAX]; /* 本任务 fd 表（NULL=空闲；共享描述引用计数） */
+    /* FPU/SSE 现场：上下文切换时 fxsave/fxrstor；必须 16 字节对齐 */
+    uint8_t fpu[FPU_STATE_SIZE] __attribute__((aligned(16)));
 } task_t;
+
+_Static_assert(__builtin_offsetof(task_t, fpu) % 16 == 0,
+               "task fpu state must stay 16-byte aligned for fxsave");
 
 task_t *sched_current();
 #define current (sched_current())

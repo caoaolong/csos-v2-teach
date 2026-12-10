@@ -90,6 +90,7 @@ static void idle_init(task_t *idle)
     idle->is_idle = 1;
     idle->pinned = 0;
     idle->cpu = 0;
+    fpu_state_init(idle->fpu);
 }
 
 static void ready_enqueue_locked(unsigned cpu, task_t *t)
@@ -211,6 +212,8 @@ void init_sched()
     unsigned cpu = cpu_index();
     unsigned i;
 
+    init_fpu();
+
     for (i = 0; i < SCHED_MAX_CPUS; i++)
     {
         g_current[i] = NULL;
@@ -233,6 +236,7 @@ void sched_cpu_init()
 {
     unsigned cpu = cpu_index();
 
+    init_fpu();
     idle_init(&g_idle[cpu]);
     g_current[cpu] = &g_idle[cpu];
 }
@@ -261,6 +265,7 @@ task_t *task_create_ex(void (*entry)(void), const char *name, int pinned)
 
     kernel_memset(stack, 0, (uint32_t)PAGE_SIZE);
     kernel_memset(t, 0, sizeof(*t));
+    fpu_state_init(t->fpu);
 
     top = (uintptr_t)stack + (uintptr_t)PAGE_SIZE;
     f = (exception_frame_t *)(top - sizeof(exception_frame_t));
@@ -459,6 +464,10 @@ uint64_t schedule_from_irq(exception_frame_t *frame)
     if (next != cur)
     {
         g_switch_prev[cpu] = cur;
+        /* 任务切换时保存/恢复 FPU（SSE/x87）现场；内核自身不用浮点，
+         * 用户态 XMM 寄存器只能靠这里跨任务隔离 */
+        fpu_save(cur->fpu);
+        fpu_restore(next->fpu);
         if (!next->is_idle)
         {
             next->on_cpu = 1;
@@ -531,6 +540,8 @@ task_t *task_alloc_fork(exception_frame_t *frame)
     }
     kernel_memset(kstack, 0, (uint32_t)USER_KSTACK_SIZE);
     kernel_memset(t, 0, sizeof(*t));
+    fpu_save(parent->fpu);
+    kernel_memcpy(t->fpu, parent->fpu, FPU_STATE_SIZE);
     f = (exception_frame_t *)(kstack + USER_KSTACK_SIZE - sizeof(*f));
     *f = *frame;
     f->rax = 0;

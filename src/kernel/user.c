@@ -582,6 +582,9 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
 
     stack_page = alloc_user_stack_page();
     heap_reset_for_task(sched_current(), eimg.image_end);
+    /* exec 后新程序从干净的 FPU 状态开始，避免继承旧程序的 x87/SSE 现场 */
+    fpu_state_init(sched_current()->fpu);
+    fpu_restore(sched_current()->fpu);
 
     *entry_out = eimg.entry;
     *rsp_out = exec_setup_stack(stack_page, kargv, kargc, kenvp, kenvc);
