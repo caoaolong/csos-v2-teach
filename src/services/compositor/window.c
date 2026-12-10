@@ -94,6 +94,7 @@ struct win *win_new(void)
     w->established = 0;
     w->eof_grace = 0;
     w->cursor_sent = 0;
+    w->cursor_hint = 0xFF;
     w->tnext = NULL;
     w->tprev = NULL;
     w->buf = NULL;

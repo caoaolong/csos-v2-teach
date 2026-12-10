@@ -104,6 +104,10 @@ typedef struct input_event
 #define INPUT_KEY_UP 103
 #define INPUT_KEY_DOWN 108
 #define INPUT_KEY_DELETE 111
+/* 小键盘（数字键盘）。除数字/点/减/斜杠复用主键区键码外，
+ * 乘号和加号需要独立键码，否则会被当成数字或等号。 */
+#define INPUT_KEY_KPASTERISK 55
+#define INPUT_KEY_KPPLUS 78
 
 #define INPUT_KEY_PRESS 1
 #define INPUT_KEY_RELEASE 0
@@ -205,6 +209,10 @@ static inline char input_key_to_ascii_shift(uint16_t code, int shift)
         return shift ? '<' : ',';
     case INPUT_KEY_DOT:
         return shift ? '>' : '.';
+    case INPUT_KEY_KPASTERISK:
+        return '*';
+    case INPUT_KEY_KPPLUS:
+        return '+';
     case INPUT_KEY_SLASH:
         return shift ? '?' : '/';
     case INPUT_KEY_SPACE:
@@ -318,6 +326,10 @@ static inline char input_key_to_ascii(uint16_t code)
         return ',';
     case INPUT_KEY_DOT:
         return '.';
+    case INPUT_KEY_KPASTERISK:
+        return '*';
+    case INPUT_KEY_KPPLUS:
+        return '+';
     case INPUT_KEY_SLASH:
         return '/';
     case INPUT_KEY_SPACE:

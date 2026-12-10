@@ -24,6 +24,56 @@ static uint64_t g_drag_ms; /* 上次拖动位移的事件时间（看门狗用�
 
 #define FM_DBL_MS 500
 
+static int g_cursor_shape = -1;
+
+/* 客户区光标：分隔条=横向缩放；工具栏/侧栏可点项=手型；文件条目=普通箭头 */
+static void sync_cursor(void)
+{
+    int shape = COMP_CURSOR_ARROW;
+    int ux = g_ax - (int)g_wx;
+    int uy = g_ay - (int)g_wy;
+
+    if (ux >= 0 && uy >= 0 && ux < (int)g_ww && uy < (int)g_wh)
+    {
+        if (g_side_w != 0 && fm_div_hit((uint32_t)ux, (uint32_t)uy))
+            shape = COMP_CURSOR_EW;
+        else if (uy < (int)g_ch)
+        {
+            if (uy >= 2 && uy < (int)g_ch - 2)
+            {
+                int i;
+
+                if (!g_is_root &&
+                    ux >= (int)g_btn_back_x0 &&
+                    ux < (int)g_btn_back_x0 + (int)g_btn_w)
+                    shape = COMP_CURSOR_HAND;
+                else if (!g_is_root &&
+                         ux >= (int)g_btn_root_x0 &&
+                         ux < (int)g_btn_root_x0 + (int)g_btn_w)
+                    shape = COMP_CURSOR_HAND;
+                else
+                {
+                    for (i = 1; i < g_nsegs; i++)
+                    {
+                        if (ux >= (int)g_seg_x0[i] && ux < (int)g_seg_x1[i])
+                        {
+                            shape = COMP_CURSOR_HAND;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        else if (g_side_w != 0 && ux < (int)g_side_w &&
+                 fm_sidebar_hit((uint32_t)ux, (uint32_t)uy) >= 0)
+            shape = COMP_CURSOR_HAND;
+    }
+    if (shape == g_cursor_shape)
+        return;
+    g_cursor_shape = shape;
+    comp_set_cursor(g_cmdfd, shape);
+}
+
 static int click_at(int cx, int cy, uint64_t now_ms)
 {
     uint32_t ux = (uint32_t)cx;
@@ -478,6 +528,7 @@ int main()
                         goto reconnect;
                     g_frame_inflight = 1;
                 }
+                sync_cursor();
                 continue;
             }
             if (h->type == COMP_MSG_CURSOR)
@@ -492,6 +543,7 @@ int main()
                                  ((uint32_t)payload[5] << 8) |
                                  ((uint32_t)payload[6] << 16) |
                                  ((uint32_t)payload[7] << 24));
+                    sync_cursor();
                 }
                 continue;
             }
@@ -584,6 +636,7 @@ int main()
                         }
                     }
                 }
+                sync_cursor();
             }
         }
         sleep(5);

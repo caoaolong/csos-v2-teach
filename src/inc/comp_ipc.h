@@ -2,6 +2,8 @@
 #define CSOS_COMP_IPC_H
 
 #include <stdint.h>
+#include <errno.h>
+#include <unistd.h>
 
 #define COMP_CMD_FIFO "/pipe/comp-cmd"
 #define COMP_EVT_FIFO "/pipe/comp-evt"
@@ -24,9 +26,24 @@
 #define COMP_MSG_CLOSE 7
 #define COMP_MSG_WIN_ASSIGN 8
 #define COMP_MSG_FRAME_DONE 9
+#define COMP_MSG_WIN_CURSOR 10 /* 客户端上报指针形状：1 字节 shape */
+
+/* 客户端光标形状（与 compositor 的 CURSOR_SHAPE_* 一一对应） */
+#define COMP_CURSOR_ARROW 0
+#define COMP_CURSOR_IBEAM 1
+#define COMP_CURSOR_HAND 2
+#define COMP_CURSOR_MOVE 3
+#define COMP_CURSOR_EW 4
+#define COMP_CURSOR_NS 5
+#define COMP_CURSOR_NESW 6
+#define COMP_CURSOR_NWSE 7
+#define COMP_CURSOR_COUNT 8
 
 #define COMP_CMD_PAT "/pipe/comp-cmd."
 #define COMP_EVT_PAT "/pipe/comp-evt."
+/* 客户端私有握手管：CREATE 时把路径带给 compositor，ASSIGN 只写这条 pipe，
+ * 并发启动多个程序时不会互相读到对方的窗口号。 */
+#define COMP_HS_PAT "/pipe/comp-hs."
 
 /* compositor -> init 的应用启动请求通道：compositor 只投递请求，
  * 由常驻的 init fork+exec 拉起应用（避免从体积庞大的 compositor 反复 fork） */
@@ -252,7 +269,11 @@ static inline int comp_try_send(int fd, uint16_t type, const void *payload,
         return 0;
     if (r < 0 && errno == EAGAIN)
         return 1;
-    return -1;
+    if (r == -EIO)
+        return -2; /* 对端无读者：客户端已退出或还没打开事件管 */
+    if (r >= 0)
+        return -3; /* 短写：帧已部分写入，流不可恢复 */
+    return -4;
 }
 
 #define COMP_RBUFSZ 2048
@@ -354,6 +375,14 @@ static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out
         }
         r->n += (unsigned long)rr;
     }
+}
+
+/* 客户端 -> compositor：声明指针在自己客户区内的形状 */
+static inline long comp_set_cursor(int fd, int shape)
+{
+    uint8_t s = (uint8_t)shape;
+
+    return comp_send(fd, COMP_MSG_WIN_CURSOR, &s, 1);
 }
 
 #endif

@@ -27,6 +27,8 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
         r = comp_try_send(fd, type, payload, len, g_sendb);
         if (r == 0)
             return 0;
+        /* r==-2（对端暂无读者）在握手阶段是正常的：GEOM/ASSIGN 之后客户端才
+         * 打开私有 evt 读端，所以这里继续重试，不能立即判失败。 */
         if (retries-- <= 0)
         {
             g_evt_drops++;
@@ -100,6 +102,8 @@ int send_cursor(struct win *w)
             g_evt_drops++;
             return 0;
         }
+        if (r == -2)
+            return 0; /* 对端已关闭：交给 cmd EOF/DESTROY 收尾，不误判为写失败 */
         return -1;
     }
 }
@@ -224,16 +228,39 @@ static int on_create(const uint8_t *p, unsigned long len)
         /* ASSIGN 回显客户端 nonce：[win_id, cookie]，8 字节 */
         uint32_t ua[2];
         uint32_t cookie = 0;
+        char hs[64];
+        int hsfd = -1;
+        int ar;
 
+        hs[0] = '\0';
         if (len >= 12)
         {
+            unsigned long off = 12;
+            unsigned long k = 0;
+
             cookie = (uint32_t)p[8] | ((uint32_t)p[9] << 8) |
                      ((uint32_t)p[10] << 16) | ((uint32_t)p[11] << 24);
+            while (off < len && p[off] != 0)
+                off++;
+            if (off < len)
+            {
+                off++;
+                while (off < len && p[off] != 0 && k + 1 < sizeof(hs))
+                    hs[k++] = (char)p[off++];
+                hs[k] = '\0';
+            }
         }
+        if (hs[0] == '/')
+            hsfd = (int)open(hs, O_WRONLY | O_NONBLOCK);
         wid = (uint32_t)id;
         ua[0] = wid;
         ua[1] = cookie;
-        if (evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua)) != 0)
+        ar = hsfd >= 0
+                 ? evt_send_fd(hsfd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua))
+                 : evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua));
+        if (hsfd >= 0)
+            close(hsfd);
+        if (ar != 0)
         {
             log_failure("COMP", "ASSIGN failed\n");
             win_teardown(w, "ASSIGN failed", 0);
@@ -596,10 +623,20 @@ int ipc_poll_privates(void)
                 exec_text(payload, h->len);
             else if (h->type == COMP_MSG_DESTROY)
             {
-                win_teardown(cw, "DESTROY", 1);
+                /* 客户端主动退出：属于正常关闭，不该按失败上报 */
+                win_teardown(cw, "closed", 1);
                 refocus_top();
                 layout_changed();
                 break;
+            }
+            else if (h->type == COMP_MSG_WIN_CURSOR)
+            {
+                if (h->len >= 1 && payload[0] < COMP_CURSOR_COUNT)
+                {
+                    cw->cursor_hint = payload[0];
+                    if (hit_top(g_cx, g_cy) == cw)
+                        cursor_update();
+                }
             }
             else if (h->type == COMP_MSG_MOVE_REQ)
             {

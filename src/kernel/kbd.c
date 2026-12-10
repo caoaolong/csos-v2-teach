@@ -1,4 +1,5 @@
 #include <kernel/kbd.h>
+#include <kernel/mouse.h>
 #include <kernel/apic.h>
 #include <kernel/apic/ioapic.h>
 #include <kernel/kernel.h>
@@ -17,6 +18,7 @@
 
 #define KBD_STAT_OBF (1u << 0)
 #define KBD_STAT_IBF (1u << 1)
+#define KBD_STAT_AUX (1u << 5)
 
 #define KBD_CMD_DISABLE_PORT1 0xAD
 #define KBD_CMD_DISABLE_PORT2 0xA7
@@ -90,6 +92,22 @@ static const uint16_t g_set1_keycode[128] = {
     [0x30] = INPUT_KEY_B,
     [0x31] = INPUT_KEY_N,
     [0x32] = INPUT_KEY_M,
+    /* 小键盘：无 E0 前缀时 0x47..0x53 就是数字键；
+     * 带 E0 的同一组扫描码由 kbd_e0_keycode() 映射成方向键 */
+    [0x37] = INPUT_KEY_KPASTERISK,
+    [0x47] = INPUT_KEY_7,
+    [0x48] = INPUT_KEY_8,
+    [0x49] = INPUT_KEY_9,
+    [0x4A] = INPUT_KEY_MINUS,
+    [0x4B] = INPUT_KEY_4,
+    [0x4C] = INPUT_KEY_5,
+    [0x4D] = INPUT_KEY_6,
+    [0x4E] = INPUT_KEY_KPPLUS,
+    [0x4F] = INPUT_KEY_1,
+    [0x50] = INPUT_KEY_2,
+    [0x51] = INPUT_KEY_3,
+    [0x52] = INPUT_KEY_0,
+    [0x53] = INPUT_KEY_DOT,
 };
 
 static uint16_t kbd_e0_keycode(uint8_t sc)
@@ -198,28 +216,16 @@ static uint8_t kbd_read_data()
     return inb(KBD_DATA);
 }
 
-void handler_kbd(exception_frame_t *frame)
+static void kbd_feed_byte(uint8_t sc)
 {
-    uint8_t sc;
     uint16_t code;
     int press;
     uint64_t now;
     task_t *w;
 
-    (void)frame;
-
-    if ((inb(KBD_STATUS) & KBD_STAT_OBF) == 0)
-    {
-        lapic_eoi();
-        return;
-    }
-
-    sc = inb(KBD_DATA);
-
     if (sc == 0xE0)
     {
         g_kbd_e0 = 1;
-        lapic_eoi();
         return;
     }
     press = (sc & 0x80) == 0 ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE;
@@ -227,7 +233,6 @@ void handler_kbd(exception_frame_t *frame)
     if (sc >= 128)
     {
         g_kbd_e0 = 0;
-        lapic_eoi();
         return;
     }
     if (g_kbd_e0)
@@ -249,8 +254,43 @@ void handler_kbd(exception_frame_t *frame)
         if (w != NULL)
             sched_unblock(w);
     }
+}
+
+void handler_kbd(exception_frame_t *frame)
+{
+    (void)frame;
+
+    /* 与鼠标共用 8042 输出口：统一排空，按 AUX 位分派；
+     * ISA IRQ 边沿触发，一次可能积压多个字节，必须读到 OBF 清空。 */
+    i8042_drain();
 
     lapic_eoi();
+}
+
+/* 键盘与鼠标 IRQ 可能同时落在不同 CPU 上，读 8042 必须串行化，
+ * 否则 status/data 交叉读取会让扫描码流错位（表现为光标/按键卡死）。 */
+static spinlock_t g_i8042_lock = SPINLOCK_INIT;
+
+void i8042_drain(void)
+{
+    uint64_t flags = spin_lock_irqsave(&g_i8042_lock);
+
+    for (;;)
+    {
+        uint8_t st = inb(KBD_STATUS);
+
+        if ((st & KBD_STAT_OBF) == 0)
+            break;
+        {
+            uint8_t b = inb(KBD_DATA);
+
+            if ((st & KBD_STAT_AUX) != 0)
+                mouse_handle_byte(b);
+            else
+                kbd_feed_byte(b);
+        }
+    }
+    spin_unlock_irqrestore(&g_i8042_lock, flags);
 }
 
 void init_kbd()

@@ -81,6 +81,38 @@ static int pipefs_mkfifo(vfs_mount_t *m, const char *rel)
     return rc;
 }
 
+static int pipefs_unlink(vfs_mount_t *m, const char *rel)
+{
+    pipefs_sb_t *sb = (pipefs_sb_t *)m->priv;
+    pipefs_node_t *n;
+    pipefs_node_t *prev = NULL;
+    uint64_t irq;
+
+    if (sb == NULL || rel == NULL || rel[0] == '\0')
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    for (n = sb->head; n != NULL; n = n->next)
+    {
+        if (kernel_strcmp(n->name, rel) == 0)
+            break;
+        prev = n;
+    }
+    if (n == NULL)
+    {
+        spin_unlock_irqrestore(&sb->lock, irq);
+        return VFS_ERR_NOENT;
+    }
+    if (prev != NULL)
+        prev->next = n->next;
+    else
+        sb->head = n->next;
+    spin_unlock_irqrestore(&sb->lock, irq);
+    /* 已打开的端点各自持有 sh 引用，这里释放节点自己的一份 */
+    pipe_shared_release(n->sh);
+    kfree(n);
+    return VFS_OK;
+}
+
 static int pipefs_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
 {
     pipefs_sb_t *sb = (pipefs_sb_t *)m->priv;
@@ -225,6 +257,7 @@ const fs_driver_t pipefs_driver = {
     .unmount = pipefs_unmount,
     .open = pipefs_open,
     .mkfifo = pipefs_mkfifo,
+    .unlink = pipefs_unlink,
     .stat = pipefs_stat,
     .opendir = pipefs_opendir,
     .readdir = pipefs_readdir,

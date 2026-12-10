@@ -12,6 +12,9 @@ void init_mouse();
 
 void handler_mouse(exception_frame_t *frame);
 
+/* 由 i8042 排空逻辑调用：解析一个 AUX（鼠标）数据字节 */
+void mouse_handle_byte(uint8_t b);
+
 void init_mouse_dev();
 
 #endif

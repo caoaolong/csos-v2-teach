@@ -14,6 +14,9 @@
 #define CURSOR_SAVE_W 32
 #define CURSOR_SAVE_H 32
 
+/* 共享协议里的形状编号必须与这里枚举顺序一致 */
+typedef char cursor_shape_id_check[(COMP_CURSOR_COUNT == CURSOR_SHAPE_COUNT) ? 1 : -1];
+
 struct cursor_shape
 {
     const uint32_t *px;
@@ -171,7 +174,13 @@ static int cursor_pick(void)
         if (hit == FRAME_HIT_CAPTION)
             return CURSOR_SHAPE_HAND;
         if (hit == FRAME_HIT_CLIENT)
-            return CURSOR_SHAPE_IBEAM;
+        {
+            /* 客户区形状由客户端按自身控件命中上报；未上报时用普通箭头，
+             * 避免文件列表等全被当作文本区显示 I 型光标 */
+            if (w->cursor_hint < COMP_CURSOR_COUNT)
+                return (int)w->cursor_hint;
+            return CURSOR_SHAPE_ARROW;
+        }
         if (FRAME_HIT_IS_RESIZE(hit) && !w->maximized)
             return resize_shape(hit);
         return CURSOR_SHAPE_ARROW;

@@ -35,6 +35,7 @@ extern int g_nrows;
 long ui_sidebar_hit(uint32_t x, uint32_t y);
 long ui_net_row_at(int cy);
 int ui_net_type(uint16_t code);
+int ui_net_input_at(int cx, int cy);
 int ui_save_at(int cx, int cy);
 int ui_net_do_save(void);
 void ui_net_load(void);

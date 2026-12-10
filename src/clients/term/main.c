@@ -7,6 +7,21 @@
 
 static int g_frame_inflight;
 static int g_expose_pending;
+static int g_cursor_shape = -1;
+
+/* 终端客户区整片是文本网格：指针在窗口内即 I 型光标 */
+static void sync_cursor(void)
+{
+    int shape = COMP_CURSOR_ARROW;
+
+    if (g_mx >= (int)g_wx && g_my >= (int)g_wy &&
+        g_mx < (int)(g_wx + g_ww) && g_my < (int)(g_wy + g_wh))
+        shape = COMP_CURSOR_IBEAM;
+    if (shape == g_cursor_shape)
+        return;
+    g_cursor_shape = shape;
+    comp_set_cursor(g_cmdfd, shape);
+}
 
 int main()
 {
@@ -121,6 +136,7 @@ int main()
                                  ((uint32_t)payload[5] << 8) |
                                  ((uint32_t)payload[6] << 16) |
                                  ((uint32_t)payload[7] << 24));
+                    sync_cursor();
                     if (draw_status() != 0)
                         goto reconnect;
                 }

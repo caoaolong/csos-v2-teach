@@ -22,10 +22,11 @@ static uint32_t hs_cookie(void)
 }
 
 static int send_create(uint32_t w, uint32_t h, uint32_t cookie,
-                       const char *name)
+                       const char *name, const char *hs)
 {
-    uint8_t p[12 + 32];
+    uint8_t p[12 + 32 + 64];
     unsigned long n = 0;
+    unsigned long o;
 
     p[0] = (uint8_t)w;
     p[1] = (uint8_t)(w >> 8);
@@ -45,7 +46,17 @@ static int send_create(uint32_t w, uint32_t h, uint32_t cookie,
         n++;
     }
     p[12 + n] = 0;
-    return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, 12 + n + 1);
+    /* 名字之后附上私有握手管道路径：ASSIGN 只投递到这条 pipe，
+     * 多个客户端同时握手时不会互相抢走对方的窗口号。 */
+    o = 12 + n + 1;
+    n = 0;
+    while (hs != NULL && hs[n] != '\0' && o + n + 1 < sizeof(p))
+    {
+        p[o + n] = (uint8_t)hs[n];
+        n++;
+    }
+    p[o + n] = 0;
+    return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, o + n + 1);
 }
 
 static int read_all_timeout(int fd, void *buf, unsigned long len)
@@ -125,33 +136,62 @@ int fm_handshake(void)
     }
     comp_reader_init(&g_evtr);
     {
-        /* ASSIGN 认领：cookie 对得上才是自己的帧；并发/残留握手的
-           错配帧直接跳过（最多看 32 帧避免无限等）。 */
+        /* ASSIGN 认领：cookie 对得上才是自己的帧；ASSIGN 走本进程私有
+           握手管，避免并发握手时读到别人的窗口号。 */
         uint32_t cookie = hs_cookie();
         uint32_t win_id = 0;
         int got = 0;
+        int hsfd;
+        int hsw;
         char cpath[64];
         char epath[64];
+        char hpath[64];
 
-        if (send_create(0, 0, cookie, "files") != 0)
+        comp_pipe_path(hpath, sizeof(hpath), COMP_HS_PAT,
+                       (((uint32_t)(unsigned long)getpid()) << 8) ^
+                           (cookie & 0xFFu));
+        (void)unlink(hpath);
+        if (mkfifo(hpath, 0) != 0)
             return -1;
+        hsfd = (int)open(hpath, O_RDONLY | O_NONBLOCK);
+        if (hsfd < 0)
+            return -1;
+        /* 也持一个写端：FIFO 无写端时 read 返回 0（EOF），
+         * 会被误判成握手失败；保持 writers>0 直到读完 ASSIGN。 */
+        hsw = (int)open(hpath, O_WRONLY | O_NONBLOCK);
+        if (send_create(0, 0, cookie, "files", hpath) != 0)
+        {
+            close(hsfd);
+            if (hsw >= 0)
+                close(hsw);
+            (void)unlink(hpath);
+            return -1;
+        }
         for (tries = 0; tries < 32; tries++)
         {
             comp_assign_t ua;
 
-            if (comp_read_all_budget(g_evtfd, &h, sizeof(h), 1500) != 0)
+            if (comp_read_all_budget(hsfd, &h, sizeof(h), 1500) != 0 ||
+                h.magic != COMP_IPC_MAGIC || h.type != COMP_MSG_WIN_ASSIGN ||
+                h.len != sizeof(ua) ||
+                comp_read_all_budget(hsfd, &ua, sizeof(ua), 1500) != 0)
+            {
+                close(hsfd);
+                if (hsw >= 0)
+                    close(hsw);
+                (void)unlink(hpath);
                 return -1;
-            if (h.magic != COMP_IPC_MAGIC || h.type != COMP_MSG_WIN_ASSIGN ||
-                h.len != sizeof(ua))
-                return -1;
-            if (comp_read_all_budget(g_evtfd, &ua, sizeof(ua), 1500) != 0)
-                return -1;
+            }
             if (ua.cookie != cookie)
                 continue;
             win_id = ua.win_id;
             got = 1;
             break;
         }
+        close(hsfd);
+        if (hsw >= 0)
+            close(hsw);
+        (void)unlink(hpath);
         if (!got)
             return -1;
         comp_pipe_path(cpath, sizeof(cpath), COMP_CMD_PAT, win_id);

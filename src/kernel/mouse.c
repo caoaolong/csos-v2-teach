@@ -88,37 +88,14 @@ static int mouse_cmd_ack(uint8_t cmd)
     return r == AUX_REPLY_ACK ? 0 : -1;
 }
 
-void handler_mouse(exception_frame_t *frame)
+/* 处理一个 AUX 数据字节；凑满 3 字节包后入队 */
+void mouse_handle_byte(uint8_t b)
 {
-    uint8_t status;
-    uint8_t b;
-
-    (void)frame;
-
-    status = inb(AUX_STATUS);
-    if ((status & AUX_STAT_OBF) == 0)
-    {
-        lapic_eoi();
-        return;
-    }
-    if ((status & AUX_STAT_MOUSE) == 0)
-    {
-        lapic_eoi();
-        return;
-    }
-    b = inb(AUX_DATA);
-
     if (g_pkt_idx == 0 && (b & 0x08) == 0)
-    {
-        lapic_eoi();
-        return;
-    }
+        return; /* 丢同步 */
     g_pkt[g_pkt_idx++] = b;
     if (g_pkt_idx < 3)
-    {
-        lapic_eoi();
         return;
-    }
 
     g_pkt_idx = 0;
     {
@@ -169,7 +146,13 @@ void handler_mouse(exception_frame_t *frame)
 #undef MOUSE_PUSH
         spin_unlock_irqrestore(&g_mouse_lock, flags);
     }
+}
 
+void handler_mouse(exception_frame_t *frame)
+{
+    (void)frame;
+
+    i8042_drain(); /* 与键盘共用 8042 输出口，统一排空后分派 */
     lapic_eoi();
 }
 

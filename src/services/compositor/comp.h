@@ -35,6 +35,7 @@ struct win
     int cursor_sent; /* 光标已同步 */
     uint32_t sent_cx;
     uint32_t sent_cy;
+    uint8_t cursor_hint; /* 客户端声明形状；0xFF=未声明（默认箭头） */
     struct win *tnext; /* 创建顺序链表（任务栏用） */
     struct win *tprev;
     uint32_t *buf;        /* 后备像素，客户区坐标，bw*bh 个 u32 */

@@ -858,6 +858,22 @@ int ui_save_at(int cx, int cy)
            uy < g_save_y1;
 }
 
+/* hit test：返回命中的网络输入框序号，未命中 -1（坐标相对客户区） */
+int ui_net_input_at(int cx, int cy)
+{
+    unsigned long i;
+
+    if (cx < 0 || cy < 0)
+        return -1;
+    net_inputs_ensure();
+    for (i = 0; i < NET_NFIELDS; i++)
+    {
+        if (cw_input_hit(&g_net_in[i], (uint32_t)cx, (uint32_t)cy))
+            return (int)i;
+    }
+    return -1;
+}
+
 long ui_row_at(int cy)
 {
     long r;

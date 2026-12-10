@@ -13,6 +13,39 @@ static int g_ay;
 static uint64_t g_last_click_ms;
 static int g_drag; /* 分隔条拖动中 */
 static uint64_t g_drag_ms; /* 上次拖动位移的事件时间（看门狗用） */
+static int g_cursor_shape = -1;
+
+/* 客户区光标形状：分隔条=横向缩放，可点行/按钮=手型，
+ * 输入框=I 型，其余普通箭头（默认）。 */
+static void sync_cursor(void)
+{
+    int shape = COMP_CURSOR_ARROW;
+    int ux = g_ax - (int)g_wx;
+    int uy = g_ay - (int)g_wy;
+
+    if (ux >= 0 && uy >= 0 && ux < (int)g_ww && uy < (int)g_wh)
+    {
+        if (ui_div_hit((uint32_t)ux, (uint32_t)uy))
+            shape = COMP_CURSOR_EW;
+        else if (ui_sidebar_hit((uint32_t)ux, (uint32_t)uy) >= 0)
+            shape = COMP_CURSOR_HAND;
+        else if (g_section == 0)
+        {
+            if (ui_apply_at(ux, uy) || ui_row_at(uy) >= 1)
+                shape = COMP_CURSOR_HAND;
+        }
+        else if (ui_save_at(ux, uy))
+            shape = COMP_CURSOR_HAND;
+        else if (ui_net_row_at(uy) == 0 || ui_net_row_at(uy) == 1)
+            shape = COMP_CURSOR_HAND;
+        else if (ui_net_input_at(ux, uy) >= 0)
+            shape = COMP_CURSOR_IBEAM;
+    }
+    if (shape == g_cursor_shape)
+        return;
+    g_cursor_shape = shape;
+    comp_set_cursor(g_cmdfd, shape);
+}
 
 static int click_at(int cx, int cy)
 {
@@ -286,6 +319,7 @@ int main()
                         goto reconnect;
                     g_frame_inflight = 1;
                 }
+                sync_cursor();
                 continue;
             }
             if (h->type == COMP_MSG_CURSOR)
@@ -300,6 +334,7 @@ int main()
                                  ((uint32_t)payload[5] << 8) |
                                  ((uint32_t)payload[6] << 16) |
                                  ((uint32_t)payload[7] << 24));
+                    sync_cursor();
                 }
                 continue;
             }
@@ -377,6 +412,7 @@ int main()
                         }
                     }
                 }
+                sync_cursor();
             }
         }
         sleep(5);
