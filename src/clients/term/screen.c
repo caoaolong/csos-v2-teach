@@ -39,7 +39,7 @@ int g_ansi_st;
 int g_ansi_params[8];
 int g_ansi_n;
 
-int g_cursor_on;
+bool g_cursor_on;
 unsigned long g_tick;
 unsigned long g_last_toggle;
 

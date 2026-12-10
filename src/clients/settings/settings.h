@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
@@ -40,7 +41,7 @@ int ui_save_at(int cx, int cy);
 int ui_net_do_save(void);
 void ui_net_load(void);
 extern long g_net_focus;
-extern int g_net_dhcp;
+extern bool g_net_dhcp;
 int ui_div_hit(uint32_t x, uint32_t y);
 int ui_drag_to(uint32_t x);
 

@@ -1,4 +1,6 @@
+#include <stdbool.h>
 #include <kernel/mouse.h>
+#include <kernel/kbd.h>
 #include <input.h>
 #include <kernel/apic.h>
 #include <kernel/apic/ioapic.h>
@@ -41,7 +43,7 @@ static uint32_t g_mouse_buttons;
 static uint8_t g_pkt[3];
 static uint32_t g_pkt_idx;
 
-static int mouse_available;
+static bool mouse_available;
 
 static void mouse_wait_ibf_clear()
 {

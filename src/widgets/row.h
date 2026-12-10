@@ -3,6 +3,7 @@
 
 
 #include <stdint.h>
+#include <stdbool.h>
 
 enum
 {
@@ -38,7 +39,7 @@ typedef struct cw_row
     uint32_t icon_bg; /* 折角/圆角处露出的行面色 */
     uint8_t icon;
     uint8_t state;
-    uint8_t muted;   /* 变暗（仍可交互） */
+    bool muted;      /* 变暗（仍可交互） */
     uint8_t cell_w;  /* 字体格宽（8*scale） */
     uint8_t cell_h;  /* 字体格高（16*scale）：图标垂直居中用 */
 } cw_row_t;

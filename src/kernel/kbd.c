@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <kernel/kbd.h>
 #include <kernel/mouse.h>
 #include <kernel/apic.h>
@@ -34,7 +35,7 @@ static uint32_t g_kbd_count;
 static spinlock_t g_kbd_lock = SPINLOCK_INIT;
 static task_t *g_kbd_waiter = NULL;
 
-static int g_kbd_e0;
+static bool g_kbd_e0;
 
 static const uint16_t g_set1_keycode[128] = {
     [0x01] = INPUT_KEY_ESC,

@@ -3,6 +3,7 @@
 
 
 #include <stdint.h>
+#include <stdbool.h>
 
 /* ---- 单选框：圆环 + 选中圆点 + 文本 ----
  * 选择集语义由调用方维护（同一组里同时只置一个 checked）。
@@ -14,8 +15,8 @@ typedef struct cw_radio
     uint32_t w;
     uint32_t h; /* 一行高（一般 = 字体格高） */
     const char *text; /* 选项文本 */
-    uint8_t checked; /* 1=选中 */
-    uint8_t focused; /* 1=键盘焦点（画焦点框） */
+    bool checked; /* 1=选中 */
+    bool focused; /* 1=键盘焦点（画焦点框） */
     uint32_t fg;     /* 文本常态色 */
     uint32_t ring;   /* 圆环色 */
     uint32_t dot;    /* 选中点色 */

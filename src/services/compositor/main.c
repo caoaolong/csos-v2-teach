@@ -1,7 +1,6 @@
 #include "comp.h"
 #include "tfont.h"
 #include <stdio.h>
-#include <errno.h>
 #include <unistd.h>
 #include <fbinfo.h>
 #include <input.h>
@@ -16,12 +15,15 @@ int main()
     int mfd;
     int kfd;
 
+    /* 打开FrameBuffer */
     fd = open("/dev/fb0", O_RDONLY);
     if (fd < 0)
     {
         log_failure("COMP", "open /dev/fb0 failed\n");
         exit(1);
     }
+
+    /* 获取FrameBuffer信息 */
     n = read(fd, &info, sizeof(info));
     if (n != (long)sizeof(info))
     {
@@ -29,24 +31,22 @@ int main()
         exit(1);
     }
     close((int)fd);
-    if (info.bpp != 32 || info.width < 16 || info.height < 16 ||
-        info.pitch < info.width * 4u || (info.pitch & 3u) != 0)
-    {
-        log_failure("COMP", "bad fb info %ux%u pitch %u bpp %u\n",
-                    info.width, info.height, info.pitch, info.bpp);
-        exit(1);
-    }
+
+    /* 获取屏幕绘制归属权 */
     if (fbctl(FB_ACQUIRE) != 0)
     {
         log_failure("COMP", "fb acquire failed\n");
         exit(1);
     }
+
+    /* 获取FrameBuffer映射地址 */
     px = (uint32_t *)fbmap();
     if (px == (void *)0 || px == (void *)-1)
     {
         log_failure("COMP", "fbmap failed\n");
         exit(1);
     }
+
     if (render_init(px, info.pitch / 4, info.width, info.height,
                     info.phys_w_mm) != 0)
     {

@@ -17,20 +17,34 @@
 #define WINBTN_LABEL_W 10
 #define WINBTN_LABEL_MINW 44
 
-uint32_t *g_px;
-uint32_t g_stride;
-uint32_t g_width;
-uint32_t g_height;
 uint32_t g_scale = 1;
+
+/* 每行在内存里占多少个 4Bytes */
+uint32_t g_stride;
+
+/* 屏幕可见宽度（像素） */
+uint32_t g_width;
+/* 屏幕可见高度（像素） */
+uint32_t g_height;
+
+/* 显示器物理宽度（毫米）*/
 uint32_t g_phys_w_mm;
+
+/* 屏幕中心坐标 */
 uint32_t g_cx;
 uint32_t g_cy;
+
+/* 屏幕最大坐标 */
 uint32_t g_max_x;
 uint32_t g_max_y;
 
+/* 前台缓冲区（显存映射） */
 uint32_t *g_front;
+/* 后台缓冲区（双缓冲） */
 static uint32_t *g_back;
-static int g_doublebuf;
+/* 当前显示的缓冲区：g_front / g_back */
+uint32_t *g_px;
+
 int g_dirty;
 
 #define CLIP_RECTS_MAX 64
@@ -58,31 +72,26 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     uint64_t npx;
     unsigned long i;
     uint32_t *old_back = g_back;
-    int old_doublebuf = g_doublebuf;
     uint32_t *back = NULL;
-    int doublebuf = 0;
 
     if (px == NULL || !render_geometry_ok(stride, w, h))
         return -1;
     npx = (uint64_t)stride * (uint64_t)h;
+
+    /* 分配后台缓冲区（双缓冲） */
     back = (uint32_t *)malloc((unsigned long)(npx * 4));
-    if (back != NULL)
-        doublebuf = 1;
 
     g_front = px;
+    g_back = back;
     g_stride = stride;
     g_width = w;
     g_height = h;
-    g_back = doublebuf ? back : NULL;
-    g_doublebuf = doublebuf;
-    if (old_doublebuf && old_back != NULL && old_back != g_back)
+    if (old_back != NULL && old_back != g_back)
         free(old_back);
-    if (g_doublebuf)
-    {
-        log_success("COMP", "double buffer %uKB\n",
-                    (unsigned)(npx * 4 / 1024));
-    }
-    g_px = g_doublebuf ? g_back : g_front;
+    if (g_back != NULL)
+        log_success("COMP", "double buffer %uKB\n", (unsigned)(npx * 4 / 1024));
+
+    g_px = g_back != NULL ? g_back : g_front;
     g_phys_w_mm = phys_w_mm;
     g_scale = 1;
     if (g_phys_w_mm != 0 && g_width != 0)
@@ -100,14 +109,13 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     cursor_init();
     g_max_x = g_width > 0 ? g_width - 1 : 0;
     g_max_y = g_height > 0 ? g_height - 1 : 0;
-    /* 线性写：npx 已经校验并且绝不越过显存映射长度 */
     for (i = 0; i < (unsigned long)npx; i++)
         g_px[i] = COMP_BG_RGB;
     g_dirty = 1;
     return 0;
 }
 
-void present_frame(void)
+void present_frame()
 {
     unsigned long n;
     unsigned long i;
@@ -115,7 +123,7 @@ void present_frame(void)
     if (!g_dirty)
         return;
     g_dirty = 0;
-    if (!g_doublebuf || g_front == NULL || g_px == g_front)
+    if (g_front == NULL || g_px == g_front)
         return;
     n = (unsigned long)g_stride * g_height;
     for (i = 0; i < n; i++)

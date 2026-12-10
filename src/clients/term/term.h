@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
@@ -50,7 +51,7 @@ extern int g_ansi_st;
 extern int g_ansi_params[8];
 extern int g_ansi_n;
 
-extern int g_cursor_on;
+extern bool g_cursor_on;
 extern unsigned long g_tick;
 extern unsigned long g_last_toggle;
 
@@ -83,8 +84,8 @@ extern uint8_t g_cap[256];
 extern char g_cwd_buf[256];
 extern char g_exec_path[256 + 6];
 
-extern int g_shift;
-extern int g_ctrl;
+extern bool g_shift;
+extern bool g_ctrl;
 
 extern unsigned long g_cur;
 extern uint32_t g_lsx;

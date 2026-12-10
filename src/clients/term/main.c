@@ -5,8 +5,8 @@
 #include <unistd.h>
 
 
-static int g_frame_inflight;
-static int g_expose_pending;
+static bool g_frame_inflight;
+static bool g_expose_pending;
 static int g_cursor_shape = -1;
 
 /* 终端客户区整片是文本网格：指针在窗口内即 I 型光标 */

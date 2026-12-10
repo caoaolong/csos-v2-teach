@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <kernel/fs/pipe.h>
 #include <kernel/fs/vfs.h>
 #include <kernel/memory/heap.h>
@@ -22,7 +23,7 @@ typedef struct pipe_shared
 typedef struct pipe_end
 {
     pipe_shared_t *sh;
-    int is_write; /* 读写端标志 */
+    bool is_write; /* 读写端标志 */
 } pipe_end_t;
 
 static vfs_mount_t g_pipe_mount;

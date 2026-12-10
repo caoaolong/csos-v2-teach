@@ -18,7 +18,7 @@ struct win *g_btnwin = NULL;
 int g_btnid = -1;
 struct win *g_resizewin = NULL;
 int g_resize_mode = -1;
-int g_settings_armed;
+bool g_settings_armed;
 int g_spawn_pending;
 uint64_t g_spawn_deadline[SPAWN_SLOT_N];
 uint64_t g_now_ms;

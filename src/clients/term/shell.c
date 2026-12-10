@@ -14,8 +14,8 @@ uint8_t g_cap[256];
 char g_cwd_buf[256];
 char g_exec_path[256 + 6];
 
-int g_shift;
-int g_ctrl;
+bool g_shift;
+bool g_ctrl;
 
 unsigned long g_cur;
 uint32_t g_lsx;

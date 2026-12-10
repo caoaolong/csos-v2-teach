@@ -5,13 +5,13 @@
 #include <unistd.h>
 
 
-static int g_frame_inflight;
-static int g_expose_pending;
+static bool g_frame_inflight;
+static bool g_expose_pending;
 
 int g_prompt_kind;
 char g_prompt_buf[FM_PROMPT_MAX];
 unsigned long g_prompt_len;
-int g_shift;
+bool g_shift;
 
 int g_ax;
 int g_ay;
@@ -19,7 +19,7 @@ uint32_t g_mbuttons;
 uint32_t g_focused;
 uint64_t g_last_click_ms;
 long g_last_click_row = -1;
-static int g_drag; /* 分隔条拖动中 */
+static bool g_drag; /* 分隔条拖动中 */
 static uint64_t g_drag_ms; /* 上次拖动位移的事件时间（看门狗用） */
 
 #define FM_DBL_MS 500

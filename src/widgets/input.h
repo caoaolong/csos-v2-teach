@@ -3,6 +3,7 @@
 
 
 #include <stdint.h>
+#include <stdbool.h>
 
 /* ---- 单行输入框：边框 + 文本 + 光标 ----
  * 缓冲由调用方持有（buf/cap），组件只读写 [0, len)，永不越界；
@@ -18,9 +19,9 @@ typedef struct cw_input
     unsigned long cap; /* 含 NUL 的总容量 */
     unsigned long len; /* 当前字节数（不含 NUL） */
     unsigned long cursor; /* 光标字节偏移 0..len */
-    uint8_t focused; /* 1=键盘焦点（画光标） */
-    uint8_t muted;   /* 1=置灰（仍可聚焦查看，不建议编辑） */
-    uint8_t passwd;  /* 非 0 则回显 '*' */
+    bool focused; /* 1=键盘焦点（画光标） */
+    bool muted;   /* 1=置灰（仍可聚焦查看，不建议编辑） */
+    bool passwd;  /* 非 0 则回显 '*' */
     uint32_t fg;     /* 文本色 */
     uint32_t fg_dim;  /* 置灰文本色 */
     uint32_t bg;     /* 框内底色 */

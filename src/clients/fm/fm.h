@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
@@ -43,7 +44,7 @@ extern uint32_t g_rows;
 extern uint32_t g_cw;
 extern uint32_t g_ch;
 
-extern int g_is_root;
+extern bool g_is_root;
 extern csos_part_t g_parts[FM_MAX_PARTS];
 extern long g_nparts;
 extern csos_dirent_t g_ents[FM_MAX_ENTS];
@@ -74,7 +75,7 @@ int fm_mount_at(int k);
 extern int g_prompt_kind;
 extern char g_prompt_buf[FM_PROMPT_MAX];
 extern unsigned long g_prompt_len;
-extern int g_shift;
+extern bool g_shift;
 
 int fm_reload(void);
 int fm_sel_path(char *out, unsigned long cap, int *is_dir);

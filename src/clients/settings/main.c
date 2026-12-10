@@ -5,13 +5,13 @@
 #include <unistd.h>
 
 
-static int g_frame_inflight;
-static int g_expose_pending;
+static bool g_frame_inflight;
+static bool g_expose_pending;
 static uint32_t g_focused;
 static int g_ax;
 static int g_ay;
 static uint64_t g_last_click_ms;
-static int g_drag; /* 分隔条拖动中 */
+static bool g_drag; /* 分隔条拖动中 */
 static uint64_t g_drag_ms; /* 上次拖动位移的事件时间（看门狗用） */
 static int g_cursor_shape = -1;
 

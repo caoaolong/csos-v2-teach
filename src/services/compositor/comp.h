@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <unistd.h>
 #include <errno.h>
 #include <input.h>
@@ -19,20 +20,20 @@
 
 struct win
 {
-    int focused;
+    bool focused;
     comp_rect_t frame; /* 含标题栏/边框 */
     comp_rect_t win;   /* 客户区（裁剪与坐标原点） */
     char title[32];
     unsigned long seq; /* 建窗序号：任务栏按它稳定排列，聚焦/置顶不改变 */
-    int minimized;     /* 最小化：不绘制、不参与命中，任务栏标签常驻 */
-    int maximized;     /* 最大化：frame 铺满桌面，restore 存还原几何 */
+    bool minimized;     /* 最小化：不绘制、不参与命中，任务栏标签常驻 */
+    bool maximized;     /* 最大化：frame 铺满桌面，restore 存还原几何 */
     comp_rect_t restore;
     int cmdfd; /* C→S 读端（私有对） */
     int evtfd; /* S→C 写端（私有对） */
     comp_reader_t cmdr;
-    int established; /* 私有 cmd 上收到过完整帧 */
-    int eof_grace;   /* 未建立期的 EOF 计数 */
-    int cursor_sent; /* 光标已同步 */
+    bool established; /* 私有 cmd 上收到过完整帧 */
+    int eof_grace;    /* 未建立期的 EOF 计数 */
+    bool cursor_sent; /* 光标已同步 */
     uint32_t sent_cx;
     uint32_t sent_cy;
     uint8_t cursor_hint; /* 客户端声明形状；0xFF=未声明（默认箭头） */
@@ -42,9 +43,9 @@ struct win
     uint32_t bw;          /* 后备宽（像素，应 == win.w） */
     uint32_t bh;          /* 后备高（像素，应 == win.h） */
     comp_rect_t dirty;    /* 脏包围盒（客户区坐标），dirty_valid 时有效 */
-    int dirty_valid;      /* 有未合成的脏区 */
-    int has_content;      /* 收到过第一笔客户绘制，可合成 */
-    int damage_shown;     /* 本轮 present 已上屏脏区，待发 FRAME_DONE */
+    bool dirty_valid;     /* 有未合成的脏区 */
+    bool has_content;     /* 收到过第一笔客户绘制，可合成 */
+    bool damage_shown;    /* 本轮 present 已上屏脏区，待发 FRAME_DONE */
     unsigned long dirty_seq; /* 累脏单调序号 */
     unsigned long shown_seq; /* 已上屏到的 dirty_seq */
     unsigned long acked_seq; /* 已确认到的 dirty_seq */
@@ -98,7 +99,7 @@ int desktop_icon_at(uint32_t x, uint32_t y);
 /* 重画整列图标（选中态变化时用） */
 void repaint_desktop_icons(void);
 
-extern int g_settings_armed;
+extern bool g_settings_armed;
 void settings_btn_rect(comp_rect_t *r);
 int in_settings_btn(uint32_t x, uint32_t y);
 

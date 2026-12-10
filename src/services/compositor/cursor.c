@@ -46,7 +46,7 @@ static const struct cursor_shape g_shapes[CURSOR_SHAPE_COUNT] = {
 };
 
 static uint32_t g_cursor_save[CURSOR_SAVE_W * CURSOR_SAVE_H];
-static int g_cursor_visible;
+static bool g_cursor_visible;
 static uint32_t g_cursor_px;
 static uint32_t g_cursor_py;
 static int g_cursor_drawn;

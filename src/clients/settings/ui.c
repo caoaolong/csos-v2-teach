@@ -252,7 +252,7 @@ static int draw_modes(uint32_t x0, uint32_t y0, uint32_t w)
 #define NET_NFIELDS 5
 #define NET_FOCUS_SAVE (2 + NET_NFIELDS)
 
-int g_net_dhcp = 1;
+bool g_net_dhcp = 1;
 static char g_net_bufs[NET_NFIELDS][16] = {
     "192.168.70.2",
     "255.255.255.0",
@@ -268,7 +268,7 @@ static const char *const g_net_labels[NET_NFIELDS] = {
     "DNS 2   ",
 };
 static cw_input_t g_net_in[NET_NFIELDS];
-static int g_net_inited = 0;
+static bool g_net_inited = 0;
 long g_net_focus = 0; /* 0=DHCP 1=Static 2..6=输入 7=Save */
 static uint32_t g_save_x0;
 static uint32_t g_save_y0;

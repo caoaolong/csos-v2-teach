@@ -2,7 +2,7 @@
 #include <stdio.h>
 
 
-int g_is_root = 1;
+bool g_is_root = 1;
 csos_part_t g_parts[FM_MAX_PARTS];
 long g_nparts = 0;
 csos_dirent_t g_ents[FM_MAX_ENTS];
