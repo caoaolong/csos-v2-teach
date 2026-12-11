@@ -338,6 +338,19 @@ long netcfg_set(const csos_netcfg_t *in)
     return 0;
 }
 
+/* 读取 csos.cfg 里的矢量字体路径：which 0=主字体 1=CJK */
+long font_path(int which, char *buf, unsigned long cap)
+{
+    long r = syscall3(SYS_FONT_PATH, (long)which, (long)buf, (long)cap);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
+}
+
 long modeset(unsigned long w, unsigned long h)
 {
     long r = syscall2(SYS_MODESET, (long)w, (long)h);

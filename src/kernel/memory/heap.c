@@ -147,18 +147,28 @@ static void freelist_remove(heap_block_t *block)
 static int heap_expand(size_t need_total)
 {
     size_t pages;
-    size_t i;
+    uint64_t base;
+    heap_block_t *block;
 
     pages = (need_total + (size_t)PAGE_SIZE - 1u) / (size_t)PAGE_SIZE;
     if (pages == 0)
         pages = 1;
 
-    for (i = 0; i < pages; i++)
-    {
-        if (heap_add_page() == NULL)
-            return -1;
-    }
+    /* 必须一次拿一段连续页：逐个 alloc_page 在并发/碎片化之后拿到的页
+     * 未必相邻，无法合并成一个大空闲块，结果就是“物理内存充足但
+     * kmalloc(4096) 失败”。 */
+    base = alloc_pages((uint64_t)pages);
+    if (base == PMM_INVALID_ADDR)
+        return -1;
 
+    block = (heap_block_t *)(uintptr_t)base;
+    block->size = pages * (size_t)PAGE_SIZE;
+    block->magic = HEAP_MAGIC;
+    block->used = 0;
+    block->next_free = NULL;
+    block->_pad = 0;
+
+    freelist_insert(block);
     return 0;
 }
 
@@ -235,6 +245,10 @@ void *kmalloc(size_t size)
     ret = block_payload(block);
 out:
     spin_unlock_irqrestore(&g_heap_lock, flags);
+    if (ret == NULL)
+        log_failure("HEAP", "kmalloc %lu failed free_pages=%llu\n",
+                    (unsigned long)size,
+                    (unsigned long long)pmm_free_pages());
     return ret;
 }
 

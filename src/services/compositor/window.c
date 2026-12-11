@@ -103,6 +103,8 @@ struct win *win_new(void)
     w->dirty_valid = 0;
     w->has_content = 0;
     w->damage_shown = 0;
+    w->geom_pending = 0;
+    w->expose_pending = 0;
     w->dirty_seq = 0;
     w->shown_seq = 0;
     w->acked_seq = 0;
@@ -323,8 +325,6 @@ static void dirty_uncovered(struct win *o, const comp_rect_t *r)
 int win_focus_raise(struct win *w)
 {
     struct win *old;
-    uint32_t one = 1;
-    uint32_t zero = 0;
 
     if (w == NULL)
         return 0;
@@ -338,13 +338,13 @@ int win_focus_raise(struct win *w)
     if (old != NULL && old != w)
     {
         old->focused = 0;
-        evt_send_on(old, COMP_MSG_FOCUS, &zero, sizeof(zero));
+        ipc_send_focus(old, 0);
     }
     win_unlink_z(w);
     g_z[g_nwin++] = w;
     w->focused = 1;
     g_focus = w;
-    evt_send_on(w, COMP_MSG_FOCUS, &one, sizeof(one));
+    ipc_send_focus(w, 1);
     cursor_paint(g_cx, g_cy, 1);
     if (old != NULL && old != w)
         frame_paint(old);
@@ -365,13 +365,12 @@ void refocus_top(void)
     for (zi = g_nwin - 1; zi >= 0; zi--)
     {
         struct win *top = g_z[zi];
-        uint32_t one = 1;
 
         if (top == NULL || top->minimized)
             continue;
         top->focused = 1;
         g_focus = top;
-        evt_send_on(top, COMP_MSG_FOCUS, &one, sizeof(one));
+        ipc_send_focus(top, 1);
         return;
     }
 }
@@ -521,7 +520,10 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
                 dirty_uncovered(o, &oldf);
         }
     }
-    return send_win_geom(w);
+    /* 缩放期间不阻塞等客户端：登记 GEOM+EXPOSE，由主循环非阻塞补发 */
+    w->geom_pending = 1;
+    w->expose_pending = 1;
+    return 0;
 }
 
 void win_minimize(struct win *w)

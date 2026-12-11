@@ -17,9 +17,9 @@ enum
     CURSOR_SHAPE_COUNT
 };
 
-void cursor_init(void);
-void cursor_update(void);
-void cursor_invalidate(void);
+void cursor_init();
+void cursor_update();
+void cursor_invalidate();
 void cursor_paint(uint32_t cx, uint32_t cy, int erase);
 
 #endif

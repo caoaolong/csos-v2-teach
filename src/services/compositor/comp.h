@@ -46,6 +46,8 @@ struct win
     bool dirty_valid;     /* 有未合成的脏区 */
     bool has_content;     /* 收到过第一笔客户绘制，可合成 */
     bool damage_shown;    /* 本轮 present 已上屏脏区，待发 FRAME_DONE */
+    bool geom_pending;    /* 挪动/缩放后待补发的 WIN_GEOM（非阻塞，可合并） */
+    bool expose_pending;  /* 缩放后待补发的 EXPOSE */
     unsigned long dirty_seq; /* 累脏单调序号 */
     unsigned long shown_seq; /* 已上屏到的 dirty_seq */
     unsigned long acked_seq; /* 已确认到的 dirty_seq */
@@ -197,6 +199,10 @@ int forward_events(struct win *w, const input_event_t *evs, long nev);
 int send_cursor(struct win *w);
 int send_win_geom(struct win *w);
 int send_win_geom_move(struct win *w);
+/* 焦点通知只影响客户端自绘状态，丢失不致命：非阻塞发送 */
+void ipc_send_focus(struct win *w, uint32_t on);
+/* 把待发的 WIN_GEOM 用非阻塞方式补发（客户端管道满时合并到下一轮） */
+void ipc_flush_geoms(void);
 void composite_ack(void);
 void spawn_term(void);
 void spawn_fm(void);

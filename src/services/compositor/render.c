@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "fatal.h"
 #include "cursor.h"
 #include "frame.h"
 #include "widget.h"
@@ -66,6 +67,7 @@ int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h)
     return 1;
 }
 
+/* 渲染参数初始化 */
 int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
                 uint32_t phys_w_mm)
 {
@@ -96,14 +98,16 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     g_scale = 1;
     if (g_phys_w_mm != 0 && g_width != 0)
     {
-        if ((uint64_t)254 * (uint64_t)g_width >
-            (uint64_t)1400 * (uint64_t)g_phys_w_mm)
+        /* DPI计算公式：dpi = g_width * 25.4 / g_phys_w_mm */
+        float dpi = (float)g_width * 25.4f / (float)g_phys_w_mm;
+        if (dpi > 140.0f)
             g_scale = 2;
     }
     else if (g_height >= 1600)
     {
         g_scale = 2;
     }
+
     g_cx = g_width / 2;
     g_cy = g_height / 2;
     cursor_init();
@@ -111,6 +115,7 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     g_max_y = g_height > 0 ? g_height - 1 : 0;
     for (i = 0; i < (unsigned long)npx; i++)
         g_px[i] = COMP_BG_RGB;
+    /* 标记为脏帧触发后备缓冲区更新 */
     g_dirty = 1;
     return 0;
 }
@@ -337,7 +342,7 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
     {
         log_failure("FONT", "glyph 0x%x unavailable, halting\n",
                     (unsigned)(unsigned char)ch);
-        tfont_die();
+        comp_fatal("font: glyph unavailable");
     }
     {
         uint32_t cw = COMP_FONT_W * g_scale;
@@ -399,7 +404,7 @@ static void comp_glyph_cp_clip(uint32_t x, uint32_t y, uint32_t cp,
     if (a == NULL)
     {
         log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-        tfont_die();
+        comp_fatal("font: glyph unavailable");
     }
     if (cells < 1)
         cells = 1;
@@ -472,7 +477,7 @@ static uint32_t comp_text_run_clip(uint32_t x, uint32_t y,
         if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            tfont_die();
+            comp_fatal("font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
@@ -515,7 +520,7 @@ uint32_t comp_text_width(const char *s, unsigned long n)
         if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            tfont_die();
+            comp_fatal("font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
@@ -1319,7 +1324,7 @@ static void buf_glyph_cp(uint32_t *buf, uint32_t stride, uint32_t bw,
     if (a == NULL)
     {
         log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-        tfont_die();
+        comp_fatal("font: glyph unavailable");
     }
     if (cells < 1)
         cells = 1;
@@ -1489,7 +1494,7 @@ void exec_text(const uint8_t *p, unsigned long len)
             {
                 log_failure("FONT", "glyph U+%x unavailable, halting\n",
                             cp);
-                tfont_die();
+                comp_fatal("font: glyph unavailable");
             }
             if (cells < 1)
                 cells = 1;

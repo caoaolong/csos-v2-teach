@@ -10,7 +10,6 @@
 #include <gfx/cursors/nesw.h>
 #include <gfx/cursors/nwse.h>
 
-
 #define CURSOR_SAVE_W 32
 #define CURSOR_SAVE_H 32
 
@@ -49,7 +48,10 @@ static uint32_t g_cursor_save[CURSOR_SAVE_W * CURSOR_SAVE_H];
 static bool g_cursor_visible;
 static uint32_t g_cursor_px;
 static uint32_t g_cursor_py;
+
+/* 已经渲染的光标状态 */
 static int g_cursor_drawn;
+/* 即将要渲染的鼠标状态 */
 static int g_cursor_cur = CURSOR_SHAPE_ARROW;
 
 static void restore_at(uint32_t cx, uint32_t cy, int shape)
@@ -109,14 +111,14 @@ static void draw_at(uint32_t cx, uint32_t cy, int shape)
     }
 }
 
-void cursor_init(void)
+void cursor_init()
 {
     g_cursor_visible = 0;
     g_cursor_drawn = CURSOR_SHAPE_ARROW;
     g_cursor_cur = CURSOR_SHAPE_ARROW;
 }
 
-void cursor_invalidate(void)
+void cursor_invalidate()
 {
     g_cursor_visible = 0;
 }
@@ -158,7 +160,7 @@ static int resize_shape(int hit)
     return CURSOR_SHAPE_NESW;
 }
 
-static int cursor_pick(void)
+static int cursor_pick()
 {
     struct win *w;
 
@@ -175,8 +177,6 @@ static int cursor_pick(void)
             return CURSOR_SHAPE_HAND;
         if (hit == FRAME_HIT_CLIENT)
         {
-            /* 客户区形状由客户端按自身控件命中上报；未上报时用普通箭头，
-             * 避免文件列表等全被当作文本区显示 I 型光标 */
             if (w->cursor_hint < COMP_CURSOR_COUNT)
                 return (int)w->cursor_hint;
             return CURSOR_SHAPE_ARROW;
@@ -192,7 +192,7 @@ static int cursor_pick(void)
     return CURSOR_SHAPE_ARROW;
 }
 
-void cursor_update(void)
+void cursor_update()
 {
     int s = cursor_pick();
 

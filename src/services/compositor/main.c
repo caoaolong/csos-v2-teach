@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "fatal.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <unistd.h>
@@ -6,10 +7,28 @@
 #include <input.h>
 #include <comp_ipc.h>
 
+/* 用户态致命错误阻断：compositor 已无法继续，交还帧缓冲让内核 console
+ * 显示错误，然后永久 sleep；内核、网络与其他任务不受影响。 */
+void comp_fatal(const char *reason)
+{
+    /* 先清屏上屏，再交还帧缓冲：console 重绘文本区后，LOGO 区不会再残留 */
+    if (g_width != 0 && g_height != 0 && g_px != NULL)
+    {
+        comp_fill(0, 0, g_width, g_height, 0x000F0F12u);
+        fbctl(FB_WAIT_VBLANK);
+        present_frame();
+        fbctl(FB_FLUSH);
+    }
+    (void)fbctl(FB_RELEASE);
+    printf("COMP: fatal: %s\n", reason);
+    printf("compositor blocked; kernel keeps running\n");
+    for (;;)
+        sleep(1000);
+}
+
 int main()
 {
-    fb_info_t info;
-    long fd;
+    fb_info_t info;    long fd;
     long n;
     uint32_t *px;
     int mfd;
@@ -46,7 +65,7 @@ int main()
         log_failure("COMP", "fbmap failed\n");
         exit(1);
     }
-
+    /* 初始化渲染参数 */
     if (render_init(px, info.pitch / 4, info.width, info.height,
                     info.phys_w_mm) != 0)
     {
@@ -54,12 +73,14 @@ int main()
                     info.width, info.height, info.pitch);
         exit(1);
     }
+    /* 打开鼠标事件读取通道 */
     mfd = (int)open("/dev/mouse0", O_RDONLY | O_NONBLOCK);
     if (mfd < 0)
     {
         log_failure("COMP", "open /dev/mouse0 failed\n");
         exit(1);
     }
+    /* 打开键盘事件读取通道 */
     kfd = (int)open("/dev/kbd0", O_RDONLY | O_NONBLOCK);
     if (kfd < 0)
     {
@@ -69,7 +90,7 @@ int main()
 
     tfont_init();
     if (!g_tfont_ok)
-        tfont_die();
+        comp_fatal("font: vector font unavailable");
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
     if (ipc_handshake() != 0)
@@ -88,6 +109,7 @@ int main()
         busy |= poll_keyboard(kfd);
         busy |= ipc_poll_rendezvous();
         busy |= ipc_poll_privates();
+        ipc_flush_geoms();
         composite_pending();
         if (g_dirty)
         {

@@ -220,6 +220,7 @@ int poll_mouse(int mfd)
                     {
                         move_window(g_dragwin, (int)g_cx - g_drag_ox,
                                     (int)g_cy - g_drag_oy);
+                        send_win_geom_move(g_dragwin); /* 最终位置必发 */
                         log_success("COMP", "drag end\n");
                         g_dragwin = NULL;
                     }
@@ -230,6 +231,12 @@ int poll_mouse(int mfd)
                         {
                             g_resizewin = NULL;
                             g_resize_mode = -1;
+                        }
+                        else
+                        {
+                            /* 最终尺寸必发；补一次 EXPOSE 让客户端整窗重画 */
+                            send_win_geom_move(g_resizewin);
+                            g_resizewin->expose_pending = 1;
                         }
                         log_success("COMP", "resize end\n");
                         g_resizewin = NULL;

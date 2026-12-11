@@ -1,12 +1,27 @@
 #include "tfont.h"
+#include "fatal.h"
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
-
 int g_tfont_ok;
 int g_cjk_ok;
+
+#define TFONT_PATH_MAX 128
+
+static char g_font_path[TFONT_PATH_MAX];
+static char g_cjk_path[TFONT_PATH_MAX];
+
+static void tfont_load_paths()
+{
+    g_font_path[0] = '\0';
+    g_cjk_path[0] = '\0';
+    if (font_path(0, g_font_path, sizeof(g_font_path)) < 0)
+        g_font_path[0] = '\0';
+    if (font_path(1, g_cjk_path, sizeof(g_cjk_path)) < 0)
+        g_cjk_path[0] = '\0';
+}
 
 typedef struct
 {
@@ -49,7 +64,6 @@ static tface_t g_face[2] = {{.fd = -1}, {.fd = -1}};
 static int g_parsed;
 static int g_sel;
 
-/* 兼容旧全局：全部转到当前选中面；ASCII 路径 g_sel=0 字节一致 */
 #define g_file (g_face[g_sel].file)
 #define g_fsize (g_face[g_sel].fsize)
 #define g_tabs (g_face[g_sel].tabs)
@@ -82,11 +96,6 @@ static int tf_read_at(tface_t *f, uint32_t off, uint8_t *dst, uint32_t len)
     return 0;
 }
 
-/* 全模块唯一的内存访问入口：成功返回指向 [off, off+len) 的指针，
- * 越界或读失败返回 NULL（与驻留面时语义完全一致，上层调用点不感知）。
- * 驻留面直接给整文件缓冲；按需面按区间派发：
- *   cmap format4 子表 / loca / hmtx 三张小表驻留，glyf 字形数据现读
- *   进 glyph 缓冲，其余零碎元数据限长现读进 scratch。 */
 static const uint8_t *tf_at_f(tface_t *f, uint32_t off, uint32_t len)
 {
     uint64_t end;
@@ -124,8 +133,7 @@ static const uint8_t *tf_at_f(tface_t *f, uint32_t off, uint32_t len)
         }
         return f->cmap4_buf + (off - f->cmap4_off);
     }
-    /* 2) loca / hmtx 两张驻留小表（初始化时由 tf_stage_small_tables 填好，
-     *    没填上就说明本面不可用，直接判失败） */
+
     {
         int i;
 
@@ -148,7 +156,7 @@ static const uint8_t *tf_at_f(tface_t *f, uint32_t off, uint32_t len)
             }
         }
     }
-    /* 3) glyf 字形数据：现读进 glyph 缓冲（已覆盖的区间复用不重读） */
+
     {
         int i;
 
@@ -174,17 +182,14 @@ static const uint8_t *tf_at_f(tface_t *f, uint32_t off, uint32_t len)
             break;
         }
     }
-    /* 4) 其余零碎元数据（文件头、各表头、cmap 记录等解析期小段） */
+
     if (len <= sizeof(f->scratch))
     {
         if (tf_read_at(f, off, f->scratch, len) != 0)
             return NULL;
         return f->scratch;
     }
-    /* 5) 超出小缓冲、又不属于上面各驻留区间的整段读：整个解析流程里
-     * 只会发生在 tf_parse_cmap 首次整段取 format4 子表——它在取指针之后
-     * 才把区间记进 cmap4_off/len，因此这里在读入的同时顺手登记，
-     * 运行期再访问同区间即命中分支 1 的驻留。 */
+
     if (len > 128u * 1024u)
         return NULL;
     free(f->cmap4_buf);
@@ -238,10 +243,6 @@ static const ttab_t *tf_find(uint32_t tag)
     return tf_find_f(&g_face[g_sel], tag);
 }
 
-/* 按需面：目录解析（tf_parse_dir）摸清各表位置后，把运行期高频随机
- * 访问的 loca、hmtx 两张小表整段读入驻留（合计约百 KB 量级，一次读完）。
- * cmap format4 子表的位置要等 tf_parse_cmap 选出最优子表后才定，
- * 由 tf_at_f 在首次命中其区间时整段读入，不在此处处理。 */
 static int tf_stage_small_tables(tface_t *f)
 {
     const ttab_t *t;
@@ -261,7 +262,7 @@ static int tf_stage_small_tables(tface_t *f)
     return 0;
 }
 
-#define TAG4(a, b, c, d) \
+#define TAG4(a, b, c, d)                             \
     (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | \
      ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -271,9 +272,12 @@ static int tf_parse_dir(void)
     uint16_t num_tables;
     uint16_t i;
     static const uint32_t want[] = {
-        TAG4('h', 'e', 'a', 'd'), TAG4('m', 'a', 'x', 'p'),
-        TAG4('h', 'h', 'e', 'a'), TAG4('c', 'm', 'a', 'p'),
-        TAG4('l', 'o', 'c', 'a'), TAG4('g', 'l', 'y', 'f'),
+        TAG4('h', 'e', 'a', 'd'),
+        TAG4('m', 'a', 'x', 'p'),
+        TAG4('h', 'h', 'e', 'a'),
+        TAG4('c', 'm', 'a', 'p'),
+        TAG4('l', 'o', 'c', 'a'),
+        TAG4('g', 'l', 'y', 'f'),
         TAG4('h', 'm', 't', 'x'),
     };
     unsigned long w;
@@ -592,7 +596,6 @@ static uint16_t tf_advance(uint16_t gid)
     return tf_advance_f(&g_face[g_sel], gid);
 }
 
-
 #define TF_SS 4
 #define TF_MAX_SCALE 4
 #define TF_MAX_PTS 1024
@@ -644,10 +647,6 @@ static int32_t tf_y4(int32_t yf)
 
 static int32_t tf_floordiv(int32_t num, int32_t dy);
 
-/* 轻量 grid-fit：把字形里最长的那条竖边吸附到像素边界。
- * 8px 下竖笔宽约 1.33px，若正好劈在像素中间，就会摊成两个 0.67 的灰列，
- * 看着又粗又糊；吸附之后变成"1 个整像素 + 一条淡边"，和相邻字母一致。
- * 只对有明显主竖笔的字形生效，圆形/斜线字（o/e/C/A）保持原样。 */
 static int32_t tf_gridfit_x(const int *cont_offs, int ncont, int total_pts,
                             int32_t wpx)
 {
@@ -694,7 +693,7 @@ static int32_t tf_gridfit_x(const int *cont_offs, int ncont, int total_pts,
             if (y4 > ymax)
                 ymax = y4;
             if (adx > (ady >> 3))
-                continue;               /* 只要近竖边 */
+                continue; /* 只要近竖边 */
             if (ady > best)
             {
                 best = ady;
@@ -953,9 +952,11 @@ static int tf_extract_simple(tf_cur_t *c, int ncont, const uint32_t *ends,
         }
         {
             int64_t X = ((int64_t)g_px[g_pn + i] * m00 +
-                         (int64_t)y * m01) >> 16;
+                         (int64_t)y * m01) >>
+                        16;
             int64_t Y = ((int64_t)g_px[g_pn + i] * m10 +
-                         (int64_t)y * m11) >> 16;
+                         (int64_t)y * m11) >>
+                        16;
 
             if (X > 1000000 || X < -1000000 || Y > 1000000 || Y < -1000000)
                 return -1;
@@ -1752,14 +1753,9 @@ static void tf_unload(void)
         g_parsed = 0;
 }
 
-void tfont_die(void)
-{
-    log_failure("FONT", "vector font unavailable, halting\n");
-    for (;;)
-        sleep(1000);
-}
+/* 字体错误一律按致命处理：调用方先打详细日志，再 comp_fatal */
 
-void tfont_init(void)
+void tfont_init()
 {
     long fd;
     long size;
@@ -1771,43 +1767,49 @@ void tfont_init(void)
     g_parsed = 0;
     g_cjk_ok = 0;
     g_sel = 0;
-    fd = open(TFONT_PATH, O_RDONLY);
+    tfont_load_paths();
+    if (g_font_path[0] != '/')
+    {
+        log_failure("FONT", "csos.cfg: font= missing, halting\n");
+        comp_fatal("font: vector font unavailable");
+    }
+    fd = open(g_font_path, O_RDONLY);
     if (fd < 0)
     {
         log_failure("FONT", "%s missing (open rc=%ld), halting\n",
-                    TFONT_PATH, fd);
-        tfont_die();
+                    g_font_path, fd);
+        comp_fatal("font: vector font unavailable");
     }
     size = lseek(fd, 0, SEEK_END);
     if (size <= 0 || size > (long)TFONT_MAX_BYTES)
     {
         log_failure("FONT", "%s bad size %ld, halting\n",
-                    TFONT_PATH, size);
+                    g_font_path, size);
         close((int)fd);
-        tfont_die();
+        comp_fatal("font: vector font unavailable");
     }
     if (lseek(fd, 0, SEEK_SET) != 0)
     {
         log_failure("FONT", "%s rewind failed, halting\n",
-                    TFONT_PATH);
+                    g_font_path);
         close((int)fd);
-        tfont_die();
+        comp_fatal("font: vector font unavailable");
     }
     if (tf_load_file(fd, size) != 0)
     {
-        log_failure("FONT", "read %s failed, halting\n", TFONT_PATH);
+        log_failure("FONT", "read %s failed, halting\n", g_font_path);
         close((int)fd);
-        tfont_die();
+        comp_fatal("font: vector font unavailable");
     }
     close((int)fd);
-    log_success("FONT", "%s %ld bytes staged\n", TFONT_PATH, size);
+    log_success("FONT", "%s %ld bytes staged\n", g_font_path, size);
 
     if (tf_parse_dir() != 0 || tf_parse_head_maxp_hhea() != 0 ||
         tf_parse_cmap() != 0)
     {
         log_failure("FONT", "parse failed, halting\n");
         tf_unload();
-        tfont_die();
+        comp_fatal("font: vector font unavailable");
     }
     gid_a = g_ascii_gid['A' - 32];
     pts_a = tf_glyph_npoints(gid_a);
@@ -1816,7 +1818,7 @@ void tfont_init(void)
     {
         log_failure("FONT", "no 'A' glyph, halting\n");
         tf_unload();
-        tfont_die();
+        comp_fatal("font: vector font unavailable");
     }
     g_parsed = 1;
     log_success("FONT", "upem=%u glyphs=%u adv=%u A: gid=%u pts=%d\n",
@@ -1833,7 +1835,7 @@ void tfont_init(void)
     if (tfont_glyph_alpha('A', 1) == NULL)
     {
         log_failure("FONT", "raster self-test failed, halting\n");
-        tfont_die();
+        comp_fatal("font: vector font unavailable");
     }
     g_tfont_ok = 1;
     g_face[0].parsed = 1;
@@ -1841,11 +1843,17 @@ void tfont_init(void)
     /* ---- CJK 面：缺失不断 ASCII，只记不可用（中文出现即按政策 halt） ---- */
     g_cjk_ok = 0;
     g_sel = 1;
-    fd = open(TFONT_CJK_PATH, O_RDONLY);
+    if (g_cjk_path[0] != '/')
+    {
+        log_failure("FONT", "csos.cfg: font_cjk= missing, CJK unavailable\n");
+        g_sel = 0;
+        return;
+    }
+    fd = open(g_cjk_path, O_RDONLY);
     if (fd < 0)
     {
         log_failure("FONT", "%s missing, CJK unavailable\n",
-                    TFONT_CJK_PATH);
+                    g_cjk_path);
         g_sel = 0;
         return;
     }
@@ -1853,7 +1861,7 @@ void tfont_init(void)
     if (size <= 0 || size > (long)TFONT_CJK_MAX_BYTES)
     {
         log_failure("FONT", "%s bad size %ld, CJK unavailable\n",
-                    TFONT_CJK_PATH, size);
+                    g_cjk_path, size);
         close((int)fd);
         g_sel = 0;
         return;
@@ -1861,7 +1869,7 @@ void tfont_init(void)
     if (lseek(fd, 0, SEEK_SET) != 0)
     {
         log_failure("FONT", "%s rewind failed, CJK unavailable\n",
-                    TFONT_CJK_PATH);
+                    g_cjk_path);
         close((int)fd);
         g_sel = 0;
         return;
@@ -1881,7 +1889,7 @@ void tfont_init(void)
         return;
     }
     log_success("FONT", "%s %ld bytes on-demand (glyphs lazy)\n",
-                TFONT_CJK_PATH, size);
+                g_cjk_path, size);
     g_face[1].parsed = 1;
     {
         uint16_t gid_z = tf_cjk_lookup(0x4E2Du);

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <errno.h>
 #include <unistd.h>
+#include <string.h>
 
 #define COMP_CMD_FIFO "/pipe/comp-cmd"
 #define COMP_EVT_FIFO "/pipe/comp-evt"
@@ -225,22 +226,30 @@ static inline long comp_read_all_budget(int fd, void *buf, unsigned long len,
     return 0;
 }
 
-/* 发一帧（阻塞写完） */
+/* 发一帧（阻塞写完）。
+ * 注意：共享 rendezvous CMD 管道有多个客户端同时写，header 和 payload
+ * 必须放进同一次 write，否则两个客户端的帧会交错，compositor 解析到
+ * 坏帧后丢弃 CREATE，客户端就会静默等到超时。 */
 static inline long comp_send(int fd, uint16_t type, const void *payload,
                              unsigned long len)
 {
-    comp_hdr_t h;
+    uint8_t buf[sizeof(comp_hdr_t) + COMP_MAX_PAYLOAD];
+    unsigned long total;
 
     if (len > COMP_MAX_PAYLOAD)
         return -1;
-    h.magic = COMP_IPC_MAGIC;
-    h.type = type;
-    h.len = (uint16_t)len;
-    if (comp_write_all(fd, &h, sizeof(h)) != 0)
-        return -1;
-    if (len > 0 && comp_write_all(fd, payload, len) != 0)
-        return -1;
-    return 0;
+    buf[0] = (uint8_t)COMP_IPC_MAGIC;
+    buf[1] = (uint8_t)(COMP_IPC_MAGIC >> 8);
+    buf[2] = (uint8_t)(COMP_IPC_MAGIC >> 16);
+    buf[3] = (uint8_t)(COMP_IPC_MAGIC >> 24);
+    buf[4] = (uint8_t)type;
+    buf[5] = (uint8_t)(type >> 8);
+    buf[6] = (uint8_t)len;
+    buf[7] = (uint8_t)(len >> 8);
+    if (len > 0)
+        memcpy(buf + sizeof(comp_hdr_t), payload, len);
+    total = sizeof(comp_hdr_t) + len;
+    return comp_write_all(fd, buf, total);
 }
 
 static inline int comp_try_send(int fd, uint16_t type, const void *payload,

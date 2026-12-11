@@ -17,18 +17,22 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
     int retries;
     int r;
 
+    /* 逐帧/光标/确认帧必须非阻塞：丢一帧不影响正确性。
+     * 其余控制帧（ASSIGN/GEOM/EXPOSE/CLOSE）也只给很短的窗口：
+     * 对端正常时一拍就能写入；对端已死时快速放弃，绝不能在这里
+     * 用 sleep 把 compositor 主循环卡住（曾经是 500*2 tick ≈ 10s）。 */
     if (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR ||
         type == COMP_MSG_FRAME_DONE)
         retries = 0;
     else
-        retries = 500;
+        retries = 10;
     for (;;)
     {
         r = comp_try_send(fd, type, payload, len, g_sendb);
         if (r == 0)
             return 0;
         /* r==-2（对端暂无读者）在握手阶段是正常的：GEOM/ASSIGN 之后客户端才
-         * 打开私有 evt 读端，所以这里继续重试，不能立即判失败。 */
+         * 打开私有 evt 读端，但主循环的 pending 补发会兜底。 */
         if (retries-- <= 0)
         {
             g_evt_drops++;
@@ -108,51 +112,90 @@ int send_cursor(struct win *w)
     }
 }
 
+void ipc_send_focus(struct win *w, uint32_t on)
+{
+    if (w == NULL || w->evtfd < 0)
+        return;
+    (void)comp_try_send(w->evtfd, COMP_MSG_FOCUS, &on, sizeof(on), g_sendb);
+}
+
+/* 拖动/缩放/最大化/恢复期间只登记，不阻塞等待客户端消费；主循环用
+ * 非阻塞方式补发，客户端慢或管道满时自动合并成最后一次几何。 */
 int send_win_geom(struct win *w)
 {
-    comp_win_t gw;
-    comp_rect_t dmg;
-    uint32_t focused;
-
     if (w == NULL)
         return -1;
-    focused = w->focused ? 1u : 0u;
+    w->geom_pending = 1;
+    w->expose_pending = 1;
+    return 0;
+}
+
+/* 拖动/缩放期间只登记，不阻塞等待客户端消费；主循环用非阻塞方式补发，
+ * 客户端慢或管道满时自动合并成最后一次几何。 */
+int send_win_geom_move(struct win *w)
+{
+    if (w == NULL)
+        return -1;
+    w->geom_pending = 1;
+    return 0;
+}
+
+static int try_send_geom(struct win *w)
+{
+    comp_win_t gw;
+    int r;
+
     gw.x = w->win.x;
     gw.y = w->win.y;
     gw.w = w->win.w;
     gw.h = w->win.h;
     gw.scale = g_scale;
-    if (evt_send_on(w, COMP_MSG_WIN_GEOM, &gw, sizeof(gw)) != 0)
-        return -1;
-    if (evt_send_on(w, COMP_MSG_FOCUS, &focused, sizeof(focused)) != 0)
-        return -1;
+    r = comp_try_send(w->evtfd, COMP_MSG_WIN_GEOM, &gw, sizeof(gw), g_sendb);
+    if (r == 0)
+    {
+        w->geom_pending = 0;
+        return 0;
+    }
+    return r == -2 ? -2 : -1;
+}
+
+static int try_send_expose(struct win *w)
+{
+    comp_rect_t dmg;
+    int r;
+
     dmg.x = 0;
     dmg.y = 0;
     dmg.w = 0;
     dmg.h = 0;
-    if (evt_send_on(w, COMP_MSG_EXPOSE, &dmg, sizeof(dmg)) != 0)
-        return -1;
-    return send_cursor(w);
+    r = comp_try_send(w->evtfd, COMP_MSG_EXPOSE, &dmg, sizeof(dmg), g_sendb);
+    if (r == 0)
+    {
+        w->expose_pending = 0;
+        return 0;
+    }
+    return r == -2 ? -2 : -1;
 }
 
-int send_win_geom_move(struct win *w)
+void ipc_flush_geoms(void)
 {
-    comp_win_t gw;
-    uint32_t focused;
+    struct win *w;
+    struct win *nx;
 
-    if (w == NULL)
-        return -1;
-    focused = w->focused ? 1u : 0u;
-    gw.x = w->win.x;
-    gw.y = w->win.y;
-    gw.w = w->win.w;
-    gw.h = w->win.h;
-    gw.scale = g_scale;
-    if (evt_send_on(w, COMP_MSG_WIN_GEOM, &gw, sizeof(gw)) != 0)
-        return -1;
-    if (evt_send_on(w, COMP_MSG_FOCUS, &focused, sizeof(focused)) != 0)
-        return -1;
-    return send_cursor(w);
+    for (w = win_first(); w != NULL; w = nx)
+    {
+        nx = win_next(w);
+        if (w->evtfd < 0)
+            continue;
+        if (w->geom_pending)
+        {
+            if (try_send_geom(w) != 0)
+                continue; /* 管道仍满：保留标记，下一轮再试 */
+            (void)send_cursor(w);
+        }
+        if (w->expose_pending)
+            (void)try_send_expose(w);
+    }
 }
 
 void composite_ack(void)
@@ -255,14 +298,17 @@ static int on_create(const uint8_t *p, unsigned long len)
         wid = (uint32_t)id;
         ua[0] = wid;
         ua[1] = cookie;
+        /* ASSIGN 只能走客户端带来的私有握手管：它已经在等这条消息。
+         * 私有管不存在说明客户端已经放弃/退出，此时不要再往共享 evt
+         * 管道里写（那里平时没有读者，会白等且让主循环卡住）。 */
         ar = hsfd >= 0
                  ? evt_send_fd(hsfd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua))
-                 : evt_send_fd(g_evtfd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua));
+                 : -1;
         if (hsfd >= 0)
             close(hsfd);
         if (ar != 0)
         {
-            log_failure("COMP", "ASSIGN failed\n");
+            log_failure("COMP", "ASSIGN failed (hs=%d)\n", hsfd >= 0);
             win_teardown(w, "ASSIGN failed", 0);
             return -1;
         }
@@ -337,11 +383,10 @@ static int on_create(const uint8_t *p, unsigned long len)
     win_focus_raise(w);
     log_success("COMP", "window %lu '%s' %ux%u scale %u (phys %umm)\n",
                 w->seq, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
-    if (send_win_geom(w) != 0)
-    {
-        win_teardown(w, "GEOM failed", 1);
-        return -1;
-    }
+    /* 客户端可能还没打开 evt 读端；不在建窗路径阻塞等待，也不因此拆窗：
+     * GEOM 未到客户端无法完成握手，用主循环的非阻塞补发保证必达。 */
+    w->geom_pending = 1;
+    w->expose_pending = 1;
     return 0;
 }
 
@@ -480,20 +525,20 @@ void do_close(struct win *w)
     g_resize_mode = -1;
     if (w->evtfd >= 0)
     {
+        /* 先清掉排队的几何/事件帧，让 CLOSE 有机会写进去；写不进也不阻塞 */
         drain_evt_pipe_slot(id);
-        evt_send_fd(w->evtfd, COMP_MSG_CLOSE, NULL, 0);
+        (void)comp_try_send(w->evtfd, COMP_MSG_CLOSE, NULL, 0, g_sendb);
     }
     win_teardown(w, "closed", 0);
     if (g_focus == NULL && g_nwin > 0)
     {
         struct win *top = g_z[g_nwin - 1];
-        uint32_t one = 1;
 
         if (top != NULL)
         {
             top->focused = 1;
             g_focus = top;
-            evt_send_on(top, COMP_MSG_FOCUS, &one, sizeof(one));
+            ipc_send_focus(top, 1);
         }
     }
     layout_changed();
@@ -579,6 +624,8 @@ int ipc_poll_rendezvous(void)
     return busy;
 }
 
+#define COMP_PRIV_FRAME_BUDGET 64
+
 int ipc_poll_privates(void)
 {
     int busy = 0;
@@ -590,12 +637,19 @@ int ipc_poll_privates(void)
 
     for (cw = win_first(); cw != NULL; cw = nx)
     {
+        int budget = COMP_PRIV_FRAME_BUDGET;
+
         nx = win_next(cw);
         if (cw->cmdfd < 0)
             continue;
         g_curw = cw;
         for (;;)
         {
+            /* 一个客户端一次最多处理 64 帧就回到主循环：
+             * 否则持续整窗重绘的客户端会把 rendezvous/键盘/鼠标饿死，
+             * 新客户端握手拿不到 ASSIGN 就会超时退出。 */
+            if (budget-- <= 0)
+                break;
             errno = 0;
             fr = comp_reader_feed(&cw->cmdr, cw->cmdfd, h, payload,
                                   sizeof(g_payload));
@@ -606,7 +660,11 @@ int ipc_poll_privates(void)
             }
             if (fr < 0)
             {
-                if (cw->established || ++cw->eof_grace > 200)
+                /* 建窗到客户端打开私有 cmd 写端之间有一个空窗期：此时读
+                 * 到 EOF 是正常的。established 之后才把 EOF 当成真正退出。
+                 * 未建立连接时给足够长的宽限，避免忙循环里几百次迭代就
+                 * 误拆刚建好的窗口。 */
+                if (cw->established || ++cw->eof_grace > 5000)
                 {
                     win_teardown(cw, "cmd EOF", 1);
                     refocus_top();

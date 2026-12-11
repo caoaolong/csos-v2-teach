@@ -78,6 +78,9 @@ long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms);
 long netcfg_get(csos_netcfg_t *out);
 long netcfg_set(const csos_netcfg_t *in);
 
+/* 读取 csos.cfg 里的矢量字体路径（which 0=主字体 1=CJK），返回长度或 -1 */
+long font_path(int which, char *buf, unsigned long cap);
+
 long modeset(unsigned long w, unsigned long h);
 
 #endif
