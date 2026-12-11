@@ -10,7 +10,6 @@
 #define BOOT_CONFIG_MP_MAX 64
 #define BOOT_CONFIG_FSTYPE_MAX 16
 #define BOOT_CONFIG_INIT_MAX 256
-#define BOOT_CONFIG_PATH_MAX 128
 
 typedef struct config_mount
 {
@@ -35,9 +34,6 @@ typedef struct boot_config
     int timeout;                     /* 默认 3（秒，预留） */
     uint32_t disp_w;                 /* 期望分辨率宽，0=自动取最大 */
     uint32_t disp_h;                 /* 期望分辨率高，0=自动取最大 */
-    /* 矢量字体在根文件系统上的路径（csos.cfg 必填，空=未配置） */
-    char font[BOOT_CONFIG_PATH_MAX];
-    char font_cjk[BOOT_CONFIG_PATH_MAX];
 } boot_config_t;
 
 extern boot_config_t g_boot_config;

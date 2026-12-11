@@ -36,7 +36,6 @@
 #define SYS_ICMP_PING 31
 #define SYS_NETCFG_GET 32
 #define SYS_NETCFG_SET 33
-#define SYS_FONT_PATH 34
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1

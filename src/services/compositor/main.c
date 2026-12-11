@@ -26,7 +26,7 @@ void comp_fatal(const char *reason)
         sleep(1000);
 }
 
-int main()
+int main(int argc, char **argv)
 {
     fb_info_t info;    long fd;
     long n;
@@ -88,6 +88,8 @@ int main()
         exit(1);
     }
 
+    /* 字体路径由 init 从 /etc/system/font.cfg 读出后经 argv 传入 */
+    tfont_set_paths(argc > 1 ? argv[1] : "", argc > 2 ? argv[2] : "");
     tfont_init();
     if (!g_tfont_ok)
         comp_fatal("font: vector font unavailable");

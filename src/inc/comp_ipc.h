@@ -42,22 +42,16 @@
 
 #define COMP_CMD_PAT "/pipe/comp-cmd."
 #define COMP_EVT_PAT "/pipe/comp-evt."
-/* 客户端私有握手管：CREATE 时把路径带给 compositor，ASSIGN 只写这条 pipe，
- * 并发启动多个程序时不会互相读到对方的窗口号。 */
 #define COMP_HS_PAT "/pipe/comp-hs."
 
-/* compositor -> init 的应用启动请求通道：compositor 只投递请求，
- * 由常驻的 init fork+exec 拉起应用（避免从体积庞大的 compositor 反复 fork） */
 #define SPAWN_FIFO "/pipe/spawn-req"
 
-/* 启动请求（定长，单次 write 投递一整条） */
 typedef struct spawn_req
 {
     char path[56]; /* 可执行文件路径，如 "/bin/term" */
     char name[24]; /* argv[0]，如 "term" */
 } spawn_req_t;
 
-/* 拼出私有管道路径（无 snprintf，用手写 utoa；dst 须 ≥64B） */
 static inline void comp_pipe_path(char *dst, unsigned long cap,
                                   const char *base, unsigned id)
 {

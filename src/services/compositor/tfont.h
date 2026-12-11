@@ -9,6 +9,9 @@
 extern int g_tfont_ok;
 extern int g_cjk_ok;
 
+/* 由 compositor main 从 argv（init 传入的用户态系统配置）设置字体路径。 */
+void tfont_set_paths(const char *font, const char *cjk);
+
 void tfont_init();
 
 /* Step 1 解析成果查询（Step 2 光栅化用；未解析成功全回安全值） */

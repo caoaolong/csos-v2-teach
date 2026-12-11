@@ -133,14 +133,6 @@ static void cfg_parse_kv(const char *s, const char *end)
     else if (kn == 5 && kernel_strncmp(ks, "debug", 5) == 0)
         cfg_copy(g_boot_config.debug, sizeof(g_boot_config.debug), vs,
                  (uint32_t)(ve - vs));
-    else if (kn == 4 && kernel_strncmp(ks, "font", 4) == 0 && vs < ve &&
-             vs[0] == '/')
-        cfg_copy(g_boot_config.font, sizeof(g_boot_config.font), vs,
-                 (uint32_t)(ve - vs));
-    else if (kn == 8 && kernel_strncmp(ks, "font_cjk", 8) == 0 && vs < ve &&
-             vs[0] == '/')
-        cfg_copy(g_boot_config.font_cjk, sizeof(g_boot_config.font_cjk), vs,
-                 (uint32_t)(ve - vs));
     else if (kn == 10 && kernel_strncmp(ks, "resolution", 10) == 0)
     {
         uint32_t w = 0;
@@ -282,8 +274,6 @@ void boot_config_summary()
                     g_boot_config.mounts[i].mountpoint,
                     g_boot_config.mounts[i].fstype);
     }
-    log_success("CFG", "font=%s font_cjk=%s\n", g_boot_config.font,
-                g_boot_config.font_cjk);
     if (kernel_strcmp(g_boot_config.pmm, "bitmap") != 0)
         log_success("CFG", "unknown pmm '%s', using bitmap\n", g_boot_config.pmm);
     if (kernel_strcmp(g_boot_config.disk, "ide") != 0 &&

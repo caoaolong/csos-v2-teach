@@ -33,6 +33,8 @@ FONT_SRC   = qemu/hda-contents/fonts/mono.ttf
 FONT_DST   = /fonts/mono.ttf
 FONT_CJK_SRC = qemu/hda-contents/fonts/cjk.ttf
 FONT_CJK_DST = /fonts/cjk.ttf
+FONT_CFG_SRC = qemu/hda-contents/font.cfg
+FONT_CFG_DST = /etc/system/font.cfg
 LS_DST     = /bin/ls
 CAT_DST    = /bin/cat
 RM_DST     = /bin/rm
@@ -85,7 +87,7 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) $(PING_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch install-arp install-ping
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) $(PING_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-font-cfg install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch install-arp install-ping
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -132,6 +134,14 @@ ifneq ($(wildcard $(FONT_CJK_SRC)),)
 	$(CSFS) $(INIT_IMG) cp $(FONT_CJK_SRC) $(FONT_CJK_DST) --partition $(INIT_PART) --mkdirs --overwrite
 else
 	@echo "install-cjk: $(FONT_CJK_SRC) not staged, skip (CJK unavailable)"
+endif
+
+# 字体配置：直接安装到最终系统配置路径，init 启动时读取
+install-font-cfg:
+ifneq ($(wildcard $(FONT_CFG_SRC)),)
+	$(CSFS) $(INIT_IMG) cp $(FONT_CFG_SRC) $(FONT_CFG_DST) --partition $(INIT_PART) --mkdirs --overwrite
+else
+	@echo "install-font-cfg: $(FONT_CFG_SRC) not staged, skip (compositor will halt)"
 endif
 
 install-ls: $(LS_ELF)

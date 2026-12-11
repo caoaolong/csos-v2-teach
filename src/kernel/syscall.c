@@ -26,7 +26,6 @@
 #include <kernel/net/icmp.h>
 #include <kernel/net/netcfg.h>
 #include <kernel/net/netdev.h>
-#include <kernel/config.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
 #include <icmp.h>
@@ -1102,38 +1101,7 @@ static void do_sys_netcfg_set(exception_frame_t *frame)
     frame->rax = r == 0 ? 0 : (uint64_t)(int64_t)r;
 }
 
-/* rdi=0 主字体 / 1 CJK，rsi=用户缓冲，rdx=容量；返回字节数（不含 NUL） */
-static void do_sys_font_path(exception_frame_t *frame)
-{
-    uint64_t which = frame->rdi;
-    uint64_t ubuf = frame->rsi;
-    uint64_t cap = frame->rdx;
-    const char *src;
-    uint32_t len = 0;
-
-    if (which > 1 || cap == 0)
-    {
-        frame->rax = (uint64_t)-EINVAL;
-        return;
-    }
-    src = which != 0 ? g_boot_config.font_cjk : g_boot_config.font;
-    while (src[len] != '\0')
-        len++;
-    if ((uint64_t)len + 1 > cap)
-    {
-        frame->rax = (uint64_t)-ERANGE;
-        return;
-    }
-    if (!user_range_ok(ubuf, (uint64_t)len + 1) ||
-        copy_to_user(ubuf, src, (uint64_t)len + 1) != 0)
-    {
-        frame->rax = (uint64_t)-EFAULT;
-        return;
-    }
-    frame->rax = (uint64_t)len;
-}
-
-static const sys_fn_t g_sys_table[SYS_FONT_PATH + 1] = {
+static const sys_fn_t g_sys_table[SYS_NETCFG_SET + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1167,8 +1135,9 @@ static const sys_fn_t g_sys_table[SYS_FONT_PATH + 1] = {
     [SYS_ICMP_PING] = do_sys_icmp_ping,
     [SYS_NETCFG_GET] = do_sys_netcfg_get,
     [SYS_NETCFG_SET] = do_sys_netcfg_set,
-    [SYS_FONT_PATH] = do_sys_font_path,
 };
+
+#define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))
 
 #define EXEC_ARG_BUNDLE 4096U
 
@@ -1252,7 +1221,7 @@ void handler_syscall(exception_frame_t *frame)
     uint64_t num = frame->rax;
     sys_fn_t fn;
 
-    if (num > SYS_FONT_PATH || g_sys_table[num] == NULL)
+    if (num >= (uint64_t)SYS_TABLE_N || g_sys_table[num] == NULL)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);

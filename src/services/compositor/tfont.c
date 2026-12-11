@@ -13,14 +13,18 @@ int g_cjk_ok;
 static char g_font_path[TFONT_PATH_MAX];
 static char g_cjk_path[TFONT_PATH_MAX];
 
-static void tfont_load_paths()
+/* 字体路径来自用户态系统配置（init 读取 /etc/system/font.cfg 后经 argv
+ * 传入），内核不再解析字体配置。 */
+void tfont_set_paths(const char *font, const char *cjk)
 {
     g_font_path[0] = '\0';
     g_cjk_path[0] = '\0';
-    if (font_path(0, g_font_path, sizeof(g_font_path)) < 0)
-        g_font_path[0] = '\0';
-    if (font_path(1, g_cjk_path, sizeof(g_cjk_path)) < 0)
-        g_cjk_path[0] = '\0';
+    if (font != NULL)
+        strncpy(g_font_path, font, sizeof(g_font_path) - 1);
+    if (cjk != NULL)
+        strncpy(g_cjk_path, cjk, sizeof(g_cjk_path) - 1);
+    g_font_path[sizeof(g_font_path) - 1] = '\0';
+    g_cjk_path[sizeof(g_cjk_path) - 1] = '\0';
 }
 
 typedef struct
@@ -1753,8 +1757,6 @@ static void tf_unload(void)
         g_parsed = 0;
 }
 
-/* 字体错误一律按致命处理：调用方先打详细日志，再 comp_fatal */
-
 void tfont_init()
 {
     long fd;
@@ -1767,10 +1769,9 @@ void tfont_init()
     g_parsed = 0;
     g_cjk_ok = 0;
     g_sel = 0;
-    tfont_load_paths();
     if (g_font_path[0] != '/')
     {
-        log_failure("FONT", "csos.cfg: font= missing, halting\n");
+        log_failure("FONT", "font path missing (font.cfg), halting\n");
         comp_fatal("font: vector font unavailable");
     }
     fd = open(g_font_path, O_RDONLY);
@@ -1845,7 +1846,7 @@ void tfont_init()
     g_sel = 1;
     if (g_cjk_path[0] != '/')
     {
-        log_failure("FONT", "csos.cfg: font_cjk= missing, CJK unavailable\n");
+        log_failure("FONT", "font_cjk path missing, CJK unavailable\n");
         g_sel = 0;
         return;
     }
