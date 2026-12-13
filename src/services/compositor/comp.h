@@ -110,7 +110,7 @@ struct win *win_first(void);
 struct win *win_next(struct win *w);
 void win_unlink_z(struct win *w);
 struct win *win_by_seq(unsigned long seq);
-void win_teardown(struct win *w, const char *why, int drain_evt);
+void win_teardown(struct win *w, const char *why);
 void repaint_all(void);
 void repaint_layout(void);
 void layout_changed(void);
@@ -190,9 +190,7 @@ void cursor_paint(uint32_t cx, uint32_t cy, int erase);
 void exec_fill(const uint8_t *p);
 void exec_text(const uint8_t *p, unsigned long len);
 
-/* ipc.c：与客户端的管道协议 */
-void drain_fd(int fd);
-void drain_evt_pipe_slot(unsigned id);
+/* ipc.c：与客户端的 socket 协议 */
 int evt_send_on(struct win *w, uint16_t type, const void *payload,
                 unsigned long len);
 int forward_events(struct win *w, const input_event_t *evs, long nev);
@@ -201,7 +199,7 @@ int send_win_geom(struct win *w);
 int send_win_geom_move(struct win *w);
 /* 焦点通知只影响客户端自绘状态，丢失不致命：非阻塞发送 */
 void ipc_send_focus(struct win *w, uint32_t on);
-/* 把待发的 WIN_GEOM 用非阻塞方式补发（客户端管道满时合并到下一轮） */
+/* 把待发的 WIN_GEOM 用非阻塞方式补发（客户端慢时合并到下一轮） */
 void ipc_flush_geoms(void);
 void composite_ack(void);
 void spawn_term(void);
@@ -209,9 +207,10 @@ void spawn_fm(void);
 void spawn_settings(void);
 /* slot 传 -1 表示不受启动闸门约束（调试/一次性启动用） */
 void spawn_prog(const char *path, const char *name, int slot);
+void spawn_poll_resp(void);
 void do_close(struct win *w);
-int ipc_handshake(void);
-int ipc_poll_rendezvous(void);
+int ipc_listen(void);
+int ipc_poll_accept(void);
 int ipc_poll_privates(void);
 
 /* input.c：输入解释（返回 1 表示本轮有活干，主循环据此决定是否 sleep） */

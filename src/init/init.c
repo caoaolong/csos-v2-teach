@@ -118,6 +118,56 @@ static void load_system_cfg()
     log_success("INIT", "font=%s font_cjk=%s\n", g_font_main, g_font_cjk);
 }
 
+/* ---- 应用启动通道：init 监听 /run/spawn，compositor 连接后投递启动请求。
+ * 不再依赖继承的固定 fd；compositor 重启后可以重新连接。 ---- */
+static int g_spawn_listen = -1;
+static int g_spawnfd = -1;
+
+static void make_spawn_listener(void)
+{
+    if (g_spawn_listen >= 0)
+        return;
+    g_spawn_listen = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
+    if (g_spawn_listen < 0)
+    {
+        log_failure("INIT", "spawn socket failed errno=%d\n", errno);
+        return;
+    }
+    if (bind(g_spawn_listen, COMP_SPAWN_SOCK) != 0)
+    {
+        log_failure("INIT", "spawn bind %s failed errno=%d\n", COMP_SPAWN_SOCK,
+                    errno);
+        close(g_spawn_listen);
+        g_spawn_listen = -1;
+        return;
+    }
+    if (listen(g_spawn_listen, 4) != 0)
+    {
+        log_failure("INIT", "spawn listen failed errno=%d\n", errno);
+        close(g_spawn_listen);
+        g_spawn_listen = -1;
+        return;
+    }
+    log_success("INIT", "spawn service on %s\n", COMP_SPAWN_SOCK);
+}
+
+static void spawn_accept_poll(void)
+{
+    if (g_spawn_listen < 0)
+        return;
+    for (;;)
+    {
+        int fd = accept(g_spawn_listen);
+
+        if (fd < 0)
+            break;
+        if (g_spawnfd >= 0)
+            close(g_spawnfd);
+        g_spawnfd = fd;
+        log_success("INIT", "spawn client connected\n");
+    }
+}
+
 static long start_compositor()
 {
     long pid = fork();
@@ -129,6 +179,10 @@ static long start_compositor()
     {
         char *const argv[] = {"compositor", g_font_main, g_font_cjk, NULL};
 
+        if (g_spawn_listen >= 0)
+            close(g_spawn_listen);
+        if (g_spawnfd >= 0)
+            close(g_spawnfd);
         execve("/sbin/compositor", argv, NULL);
 
         log_failure("INIT", "execve compositor failed\n");
@@ -160,12 +214,39 @@ static long start_term()
     return pid;
 }
 
-/* ---- 应用启动服务：compositor 把启动请求写入 SPAWN_FIFO，init 在此统一
- * fork+exec。init 本身体积小，fork 成本低；应用成为 init 的子进程，
- * 退出后由下面主循环的收割逻辑回收（与此前过继给 init 的行为一致）。 ---- */
-static int g_spawnfd = -1;
-static uint8_t g_reqbuf[sizeof(spawn_req_t) * 4];
-static unsigned long g_reqlen;
+/* ---- 应用启动服务：compositor 通过 socketpair 投递启动请求，init 在此
+ * 统一 fork+exec。init 本身体积小，fork 成本低；应用成为 init 的子进程，
+ * 退出后由主循环的收割逻辑回收。 ---- */
+static void send_spawn_resp(uint32_t req_id, int32_t status, int32_t pid)
+{
+    spawn_resp_t resp;
+    int tries;
+
+    if (g_spawnfd < 0)
+        return;
+    resp.magic = COMP_SPAWN_MAGIC;
+    resp.version = COMP_SPAWN_VERSION;
+    resp.op = COMP_SPAWN_OP;
+    resp.req_id = req_id;
+    resp.status = status;
+    resp.pid = pid;
+    for (tries = 0; tries < 20; tries++)
+    {
+        long w;
+
+        errno = 0;
+        w = write(g_spawnfd, &resp, sizeof(resp));
+        if (w == (long)sizeof(resp))
+            return;
+        if (w < 0 && errno == EAGAIN)
+        {
+            sleep(2);
+            continue;
+        }
+        break;
+    }
+    log_failure("INIT", "spawn response failed\n");
+}
 
 static void handle_spawn(const spawn_req_t *req)
 {
@@ -174,6 +255,7 @@ static void handle_spawn(const spawn_req_t *req)
     if (pid < 0)
     {
         log_failure("INIT", "spawn %s fork failed\n", req->path);
+        send_spawn_resp(req->req_id, -1, 0);
         return;
     }
     if (pid == 0)
@@ -188,36 +270,47 @@ static void handle_spawn(const spawn_req_t *req)
         exit(1);
     }
     log_success("INIT", "spawn %s pid=%ld\n", req->path, pid);
+    send_spawn_resp(req->req_id, 0, (int32_t)pid);
 }
 
 /* 读一轮启动请求（非阻塞），返回本轮处理条数 */
 static int spawn_service_poll(void)
 {
-    long n;
+    spawn_req_t req;
     int handled = 0;
 
+    spawn_accept_poll();
     if (g_spawnfd < 0)
         return 0;
-    n = read(g_spawnfd, g_reqbuf + g_reqlen, sizeof(g_reqbuf) - g_reqlen);
-    if (n <= 0)
-        return 0;
-    g_reqlen += (unsigned long)n;
-    while (g_reqlen >= sizeof(spawn_req_t))
+    for (;;)
     {
-        spawn_req_t req;
-        unsigned long rest;
+        long n;
 
-        memcpy(&req, g_reqbuf, sizeof(req));
-        rest = g_reqlen - sizeof(spawn_req_t);
-        if (rest > 0)
+        errno = 0;
+        n = read(g_spawnfd, &req, sizeof(req));
+        if (n < 0)
         {
-            /* 无 memmove，手写前移（源在后、非重叠方向安全） */
-            unsigned long i;
-
-            for (i = 0; i < rest; i++)
-                g_reqbuf[i] = g_reqbuf[sizeof(spawn_req_t) + i];
+            if (errno == EAGAIN)
+                break;
+            log_failure("INIT", "spawn read failed errno=%d\n", errno);
+            close(g_spawnfd);
+            g_spawnfd = -1;
+            break;
         }
-        g_reqlen = rest;
+        if (n == 0)
+        {
+            /* compositor 退出/重启：关闭旧连接，监听器继续等待新连接 */
+            log_failure("INIT", "spawn channel EOF\n");
+            close(g_spawnfd);
+            g_spawnfd = -1;
+            break;
+        }
+        if (n != (long)sizeof(req) || req.magic != COMP_SPAWN_MAGIC ||
+            req.version != COMP_SPAWN_VERSION || req.op != COMP_SPAWN_OP)
+        {
+            log_failure("INIT", "bad spawn request n=%ld\n", n);
+            continue;
+        }
         req.path[sizeof(req.path) - 1] = '\0';
         req.name[sizeof(req.name) - 1] = '\0';
         handle_spawn(&req);
@@ -234,12 +327,7 @@ int main()
     /* 装载用户态系统配置 */
     load_system_cfg();
 
-    if (mkfifo(SPAWN_FIFO, 0) != 0 && errno != EEXIST)
-        log_failure("INIT", "mkfifo spawn fifo failed\n");
-    g_spawnfd = (int)open(SPAWN_FIFO, O_RDONLY | O_NONBLOCK);
-    if (g_spawnfd < 0)
-        log_failure("INIT", "open spawn fifo failed\n");
-
+    make_spawn_listener();
     compositor_pid = start_compositor();
 
     for (;;)

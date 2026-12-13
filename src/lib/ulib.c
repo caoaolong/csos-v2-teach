@@ -144,6 +144,21 @@ long pipe(int fds[2])
     return syscall3(SYS_PIPE, (long)fds, 0, 0);
 }
 
+/* AF_UNIX SOCK_SEQPACKET；protocol 目前只支持 0。 */
+long socketpair(int domain, int type, int protocol, int sv[2])
+{
+    long r;
+
+    (void)protocol;
+    r = syscall3(SYS_SOCKETPAIR, (long)domain, (long)type, (long)sv);
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
 static long syscall2(long num, long a, long b)
 {
     long ret;
@@ -159,6 +174,69 @@ static long syscall2(long num, long a, long b)
 long mkfifo(const char *path, int mode)
 {
     long r = syscall2(SYS_MKFIFO, (long)path, (long)mode);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+/* AF_UNIX SOCK_SEQPACKET 命名 socket 的最小集合。 */
+int socket(int domain, int type, int protocol)
+{
+    long r;
+
+    (void)protocol;
+    r = syscall3(SYS_SOCKET, (long)domain, (long)type, 0);
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return (int)r;
+}
+
+int bind(int fd, const char *name)
+{
+    long r = syscall2(SYS_BIND, (long)fd, (long)name);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+int listen(int fd, int backlog)
+{
+    long r = syscall2(SYS_LISTEN, (long)fd, (long)backlog);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return 0;
+}
+
+int accept(int fd)
+{
+    long r = syscall1(SYS_ACCEPT, (long)fd);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return (int)r;
+}
+
+int connect(int fd, const char *name)
+{
+    long r = syscall2(SYS_CONNECT, (long)fd, (long)name);
 
     if (r < 0)
     {

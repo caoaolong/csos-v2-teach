@@ -36,6 +36,12 @@
 #define SYS_ICMP_PING 31
 #define SYS_NETCFG_GET 32
 #define SYS_NETCFG_SET 33
+#define SYS_SOCKETPAIR 34
+#define SYS_SOCKET 35
+#define SYS_BIND 36
+#define SYS_LISTEN 37
+#define SYS_ACCEPT 38
+#define SYS_CONNECT 39
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1
@@ -54,6 +60,10 @@
 #define O_APPEND 0x400
 #define O_NONBLOCK 0x800
 #define O_DIRECTORY 0x1000
+
+#define AF_UNIX 1
+#define SOCK_SEQPACKET 5
+#define SOCK_NONBLOCK 0x800
 
 #define SEEK_SET 0
 #define SEEK_CUR 1

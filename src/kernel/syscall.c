@@ -26,6 +26,7 @@
 #include <kernel/net/icmp.h>
 #include <kernel/net/netcfg.h>
 #include <kernel/net/netdev.h>
+#include <kernel/fs/sock.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
 #include <icmp.h>
@@ -1101,7 +1102,190 @@ static void do_sys_netcfg_set(exception_frame_t *frame)
     frame->rax = r == 0 ? 0 : (uint64_t)(int64_t)r;
 }
 
-static const sys_fn_t g_sys_table[SYS_NETCFG_SET + 1] = {
+/* socketpair(domain, type, sv)：rdi=domain, rsi=type, rdx=用户 sv[2]。
+ * 当前只支持 AF_UNIX + SOCK_SEQPACKET；protocol 固定 0（由 libc 丢弃）。 */
+static void do_sys_socketpair(exception_frame_t *frame)
+{
+    uint64_t domain = frame->rdi;
+    uint64_t type = frame->rsi;
+    uint64_t usv = frame->rdx;
+    vfs_file_t *a = NULL;
+    vfs_file_t *b = NULL;
+    int fa;
+    int fb;
+    int sv[2];
+
+    if (domain != AF_UNIX || (type & 0xFu) != SOCK_SEQPACKET)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (!user_range_ok(usv, sizeof(sv)))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    if (sockpair_create(&a, &b,
+                        (type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0) != 0)
+    {
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    fa = fd_install(a);
+    if (fa < 0)
+    {
+        vfs_close(a);
+        vfs_close(b);
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    fb = fd_install(b);
+    if (fb < 0)
+    {
+        vfs_close(b);
+        fd_close(fa);
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    sv[0] = fa;
+    sv[1] = fb;
+    if (copy_to_user(usv, sv, sizeof(sv)) != 0)
+    {
+        fd_close(fa);
+        fd_close(fb);
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static uint64_t sock_rc_to_errno(int rc)
+{
+    switch (rc)
+    {
+    case VFS_OK:
+        return 0;
+    case VFS_ERR_NOENT:
+        return (uint64_t)-ENOENT;
+    case VFS_ERR_AGAIN:
+        return (uint64_t)-EAGAIN;
+    case VFS_ERR_NOMEM:
+        return (uint64_t)-ENOMEM;
+    case VFS_ERR_EXIST:
+        return (uint64_t)-EEXIST;
+    default:
+        return (uint64_t)-EINVAL;
+    }
+}
+
+static void do_sys_socket(exception_frame_t *frame)
+{
+    uint64_t domain = frame->rdi;
+    uint64_t type = frame->rsi;
+    vfs_file_t *f = NULL;
+    int rc;
+    int fd;
+
+    if (domain != AF_UNIX || (type & 0xFu) != SOCK_SEQPACKET)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    rc = sock_socket((type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0, &f);
+    if (rc != VFS_OK)
+    {
+        frame->rax = sock_rc_to_errno(rc);
+        return;
+    }
+    fd = fd_install(f);
+    if (fd < 0)
+    {
+        vfs_close(f);
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    frame->rax = (uint64_t)fd;
+}
+
+static void do_sys_bind(exception_frame_t *frame)
+{
+    char kname[VFS_PATH_MAX];
+    vfs_file_t *f;
+
+    if (copy_str_from_user(frame->rsi, kname, (uint32_t)sizeof(kname)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    f = fd_get((int)frame->rdi);
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    frame->rax = sock_rc_to_errno(sock_bind(f, kname));
+}
+
+static void do_sys_listen(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    frame->rax = sock_rc_to_errno(sock_listen(f, (int)frame->rsi));
+}
+
+static void do_sys_accept(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+    vfs_file_t *nf = NULL;
+    int rc;
+    int fd;
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    rc = sock_accept(f, &nf);
+    if (rc != VFS_OK)
+    {
+        frame->rax = sock_rc_to_errno(rc);
+        return;
+    }
+    fd = fd_install(nf);
+    if (fd < 0)
+    {
+        vfs_close(nf);
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    frame->rax = (uint64_t)fd;
+}
+
+static void do_sys_connect(exception_frame_t *frame)
+{
+    char kname[VFS_PATH_MAX];
+    vfs_file_t *f;
+
+    if (copy_str_from_user(frame->rsi, kname, (uint32_t)sizeof(kname)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    f = fd_get((int)frame->rdi);
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    frame->rax = sock_rc_to_errno(sock_connect(f, kname));
+}
+
+static const sys_fn_t g_sys_table[SYS_CONNECT + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1135,6 +1319,12 @@ static const sys_fn_t g_sys_table[SYS_NETCFG_SET + 1] = {
     [SYS_ICMP_PING] = do_sys_icmp_ping,
     [SYS_NETCFG_GET] = do_sys_netcfg_get,
     [SYS_NETCFG_SET] = do_sys_netcfg_set,
+    [SYS_SOCKETPAIR] = do_sys_socketpair,
+    [SYS_SOCKET] = do_sys_socket,
+    [SYS_BIND] = do_sys_bind,
+    [SYS_LISTEN] = do_sys_listen,
+    [SYS_ACCEPT] = do_sys_accept,
+    [SYS_CONNECT] = do_sys_connect,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

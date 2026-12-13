@@ -1,5 +1,4 @@
 #include "comp.h"
-#include "fatal.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <unistd.h>
@@ -7,8 +6,6 @@
 #include <input.h>
 #include <comp_ipc.h>
 
-/* 用户态致命错误阻断：compositor 已无法继续，交还帧缓冲让内核 console
- * 显示错误，然后永久 sleep；内核、网络与其他任务不受影响。 */
 void comp_fatal(const char *reason)
 {
     /* 先清屏上屏，再交还帧缓冲：console 重绘文本区后，LOGO 区不会再残留 */
@@ -28,7 +25,8 @@ void comp_fatal(const char *reason)
 
 int main(int argc, char **argv)
 {
-    fb_info_t info;    long fd;
+    fb_info_t info;
+    long fd;
     long n;
     uint32_t *px;
     int mfd;
@@ -95,7 +93,7 @@ int main(int argc, char **argv)
         comp_fatal("font: vector font unavailable");
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
-    if (ipc_handshake() != 0)
+    if (ipc_listen() != 0)
         exit(1);
     repaint_all();
     /* 首帧桌面上屏：启动过程自 LOGO 直接跳变至这一帧 */
@@ -109,8 +107,9 @@ int main(int argc, char **argv)
         busy |= display_poll_reinit();
         busy |= poll_mouse(mfd);
         busy |= poll_keyboard(kfd);
-        busy |= ipc_poll_rendezvous();
+        busy |= ipc_poll_accept();
         busy |= ipc_poll_privates();
+        spawn_poll_resp();
         ipc_flush_geoms();
         composite_pending();
         if (g_dirty)

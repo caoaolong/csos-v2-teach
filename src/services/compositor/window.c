@@ -200,7 +200,7 @@ int win_sync_buffer(struct win *w)
     return 0;
 }
 
-void win_teardown(struct win *w, const char *why, int drain_evt)
+void win_teardown(struct win *w, const char *why)
 {
     unsigned id;
 
@@ -214,12 +214,10 @@ void win_teardown(struct win *w, const char *why, int drain_evt)
         log_failure("COMP", "window %u lost (%s, evt drops %lu)\n", id,
                     why != NULL ? why : "?", g_evt_drops);
     g_evt_drops = 0;
-    drain_fd(w->cmdfd);
+    /* cmdfd 与 evtfd 是同一条全双工 socket：只关闭一次 */
     if (w->cmdfd >= 0)
         close(w->cmdfd);
-    if (drain_evt)
-        drain_evt_pipe_slot(id);
-    if (w->evtfd >= 0)
+    if (w->evtfd >= 0 && w->evtfd != w->cmdfd)
         close(w->evtfd);
     w->cmdfd = -1;
     w->evtfd = -1;

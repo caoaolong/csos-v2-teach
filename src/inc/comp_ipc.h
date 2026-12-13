@@ -6,8 +6,7 @@
 #include <unistd.h>
 #include <string.h>
 
-#define COMP_CMD_FIFO "/pipe/comp-cmd"
-#define COMP_EVT_FIFO "/pipe/comp-evt"
+#define COMP_SOCK "/run/compositor"
 
 #define COMP_IPC_MAGIC 0x43504943u
 
@@ -40,53 +39,32 @@
 #define COMP_CURSOR_NWSE 7
 #define COMP_CURSOR_COUNT 8
 
-#define COMP_CMD_PAT "/pipe/comp-cmd."
-#define COMP_EVT_PAT "/pipe/comp-evt."
-#define COMP_HS_PAT "/pipe/comp-hs."
+#define COMP_SPAWN_SOCK "/run/spawn"
 
-#define SPAWN_FIFO "/pipe/spawn-req"
+#define COMP_SPAWN_MAGIC 0x5350574Eu /* 'SPWN' */
+#define COMP_SPAWN_VERSION 1u
+#define COMP_SPAWN_OP 1u
 
 typedef struct spawn_req
 {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t op;
+    uint32_t req_id;
+    uint32_t flags;
     char path[56]; /* 可执行文件路径，如 "/bin/term" */
     char name[24]; /* argv[0]，如 "term" */
 } spawn_req_t;
 
-static inline void comp_pipe_path(char *dst, unsigned long cap,
-                                  const char *base, unsigned id)
+typedef struct spawn_resp
 {
-    unsigned long n = 0;
-    unsigned long div = 1000000000ul;
-    int started = 0;
-
-    while (*base != '\0' && n + 1 < cap)
-    {
-        dst[n++] = *base++;
-    }
-    if (id == 0)
-    {
-        if (n + 1 < cap)
-            dst[n++] = '0';
-    }
-    else
-    {
-        while (div > 0)
-        {
-            unsigned d = (unsigned)(id / div);
-
-            if (d != 0 || started)
-            {
-                if (n + 1 >= cap)
-                    break;
-                dst[n++] = (char)('0' + d);
-                started = 1;
-                id -= d * (unsigned)div;
-            }
-            div /= 10;
-        }
-    }
-    dst[n < cap ? n : cap - 1] = '\0';
-}
+    uint32_t magic;
+    uint16_t version;
+    uint16_t op;
+    uint32_t req_id;
+    int32_t status; /* 0=已 fork；<0 = -errno */
+    int32_t pid;    /* status==0 时的子进程 pid */
+} spawn_resp_t;
 
 #define COMP_MAX_PAYLOAD 2048
 
@@ -150,34 +128,12 @@ static inline long comp_write_all(int fd, const void *buf, unsigned long len)
             return -1;
         if (r < 0)
         {
-            /* 阻塞 fd 上被信号打断不算失败；继续写完剩余部分 */
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        off += (unsigned long)r;
-    }
-    return 0;
-}
-
-static inline long comp_read_all(int fd, void *buf, unsigned long len)
-{
-    char *p = (char *)buf;
-    unsigned long off = 0;
-
-    while (off < len)
-    {
-        long r;
-
-        errno = 0;
-        r = read(fd, p + off, len - off);
-        if (r == 0)
-            return -1;
-        if (r < 0)
-        {
-            if (errno == EAGAIN)
+            /* 信号打断或非阻塞写暂时没有空间：继续写完剩余部分。
+             * 现在客户端连接是 SOCK_NONBLOCK，EAGAIN 是正常背压。 */
+            if (errno == EINTR || errno == EAGAIN)
             {
-                sleep(2);
+                if (errno == EAGAIN)
+                    sleep(2);
                 continue;
             }
             return -1;
@@ -187,43 +143,6 @@ static inline long comp_read_all(int fd, void *buf, unsigned long len)
     return 0;
 }
 
-/* 限时读完 len 字节：EAGAIN 退避最多 budget 次（每次 sleep(2)），
- * 读满回 0，超时或失败回 -1。握手阶段用它代替无限等待，
- * 把"静默卡死"变成"快速失败"（调用方 exit，INIT 会回收并打日志）。 */
-static inline long comp_read_all_budget(int fd, void *buf, unsigned long len,
-                                        int budget)
-{
-    char *p = (char *)buf;
-    unsigned long off = 0;
-
-    while (off < len)
-    {
-        long r;
-
-        errno = 0;
-        r = read(fd, p + off, len - off);
-        if (r == 0)
-            return -1;
-        if (r < 0)
-        {
-            if (errno == EAGAIN)
-            {
-                if (budget-- <= 0)
-                    return -1;
-                sleep(2);
-                continue;
-            }
-            return -1;
-        }
-        off += (unsigned long)r;
-    }
-    return 0;
-}
-
-/* 发一帧（阻塞写完）。
- * 注意：共享 rendezvous CMD 管道有多个客户端同时写，header 和 payload
- * 必须放进同一次 write，否则两个客户端的帧会交错，compositor 解析到
- * 坏帧后丢弃 CREATE，客户端就会静默等到超时。 */
 static inline long comp_send(int fd, uint16_t type, const void *payload,
                              unsigned long len)
 {
@@ -279,7 +198,7 @@ static inline int comp_try_send(int fd, uint16_t type, const void *payload,
     return -4;
 }
 
-#define COMP_RBUFSZ 2048
+#define COMP_RBUFSZ (COMP_MAX_PAYLOAD + sizeof(comp_hdr_t))
 
 typedef struct comp_reader
 {
@@ -378,6 +297,32 @@ static inline int comp_reader_feed(comp_reader_t *r, int fd, comp_hdr_t *hdr_out
         }
         r->n += (unsigned long)rr;
     }
+}
+
+/* 等待一条指定类型/长度的帧。SOCK_SEQPACKET 下 read 一次就是一条完整
+ * 消息，不能再用“读 8 字节头 + 读负载”的方式拆包。 */
+static inline int comp_wait_frame(int fd, comp_reader_t *r, uint16_t type,
+                                  uint8_t *payload, unsigned long cap,
+                                  unsigned long want_len, int budget)
+{
+    int tries;
+
+    for (tries = 0; tries < budget; tries++)
+    {
+        comp_hdr_t h;
+        int fr = comp_reader_feed(r, fd, &h, payload, cap);
+
+        if (fr < 0)
+            return -1;
+        if (fr == 0)
+        {
+            sleep(2);
+            continue;
+        }
+        if (h.type == type && (unsigned long)h.len == want_len)
+            return 0;
+    }
+    return -1;
 }
 
 /* 客户端 -> compositor：声明指针在自己客户区内的形状 */

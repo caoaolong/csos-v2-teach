@@ -316,14 +316,14 @@ int poll_mouse(int mfd)
 
         if (hw != NULL && forward_events(hw, mevs, nev) != 0)
         {
-            win_teardown(hw, "evt write", 1);
+            win_teardown(hw, "evt write");
             refocus_top();
             layout_changed();
             return 1;
         }
         if (hw != NULL && send_cursor(hw) != 0)
         {
-            win_teardown(hw, "cursor write", 1);
+            win_teardown(hw, "cursor write");
             refocus_top();
             layout_changed();
             return 1;
@@ -377,7 +377,7 @@ int poll_keyboard(int kfd)
 
         if (fw != NULL && forward_events(fw, kevs, nev) != 0)
         {
-            win_teardown(fw, "evt write", 1);
+            win_teardown(fw, "evt write");
             refocus_top();
             layout_changed();
             return 1;

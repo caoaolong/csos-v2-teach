@@ -470,11 +470,17 @@ static int shell_run_external(int argc)
     }
     if (pid == 0)
     {
+        int fd;
+
         close(fds[0]);
         dup2(fds[1], STDOUT_FILENO);
         dup2(fds[1], STDERR_FILENO);
         if (fds[1] != STDOUT_FILENO && fds[1] != STDERR_FILENO)
             close(fds[1]);
+        /* 不要把 term 与 compositor 的 socket 连接继承给命令子进程，
+         * 否则命令未退出时 term 关窗，compositor 收不到 EOF。 */
+        for (fd = 3; fd < 256; fd++)
+            close(fd);
         execve(path, g_argv, (char *const *)0);
         write(STDOUT_FILENO, "exec failed\n", 13);
         exit(1);

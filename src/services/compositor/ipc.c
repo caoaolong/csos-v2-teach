@@ -4,9 +4,9 @@
 #include <unistd.h>
 #include <string.h>
 
-static int g_cmdfd = -1;
-static int g_evtfd = -1;
-static comp_reader_t g_cmdr;
+static int g_listenfd = -1;
+#define COMP_MAX_PENDING 8
+static int g_pending[COMP_MAX_PENDING] = {-1, -1, -1, -1, -1, -1, -1, -1};
 static uint8_t g_payload[COMP_MAX_PAYLOAD];
 static comp_hdr_t g_cmdh;
 static uint8_t g_sendb[COMP_MAX_PAYLOAD + sizeof(comp_hdr_t)];
@@ -51,27 +51,6 @@ int evt_send_on(struct win *w, uint16_t type, const void *payload,
     if (w == NULL || w->evtfd < 0)
         return -1;
     return evt_send_fd(w->evtfd, type, payload, len);
-}
-
-static void priv_pipe_path(char *cmd, char *evt, unsigned id)
-{
-    comp_pipe_path(cmd, 64, COMP_CMD_PAT, id);
-    comp_pipe_path(evt, 64, COMP_EVT_PAT, id);
-}
-
-void drain_fd(int fd)
-{
-    uint8_t tmp[256];
-    int k;
-
-    if (fd < 0)
-        return;
-    for (k = 0; k < 256; k++)
-    {
-        errno = 0;
-        if (read(fd, tmp, sizeof(tmp)) <= 0)
-            break;
-    }
 }
 
 int forward_events(struct win *w, const input_event_t *evs, long nev)
@@ -223,7 +202,7 @@ void composite_ack(void)
     }
 }
 
-static int on_create(const uint8_t *p, unsigned long len)
+static int on_create(const uint8_t *p, unsigned long len, int fd)
 {
     uint32_t want_w;
     uint32_t want_h;
@@ -232,38 +211,21 @@ static int on_create(const uint8_t *p, unsigned long len)
     uint32_t i;
     unsigned id;
     struct win *w;
-    char cpath[64];
-    char epath[64];
     uint32_t wid;
 
+    if (fd < 0)
+        return -1;
     w = win_new();
     if (w == NULL)
     {
         log_failure("COMP", "CREATE ignored (out of memory)\n");
-        return 0;
+        close(fd);
+        return -1;
     }
     id = (unsigned)w->seq;
-    priv_pipe_path(cpath, epath, id);
-    if (mkfifo(cpath, 0) != 0 && errno != EEXIST)
-    {
-        log_failure("COMP", "mkfifo priv cmd failed\n");
-        win_teardown(w, "mkfifo failed", 0);
-        return -1;
-    }
-    if (mkfifo(epath, 0) != 0 && errno != EEXIST)
-    {
-        log_failure("COMP", "mkfifo priv evt failed\n");
-        win_teardown(w, "mkfifo failed", 0);
-        return -1;
-    }
-    w->cmdfd = (int)open(cpath, O_RDONLY | O_NONBLOCK);
-    w->evtfd = (int)open(epath, O_WRONLY | O_NONBLOCK);
-    if (w->cmdfd < 0 || w->evtfd < 0)
-    {
-        log_failure("COMP", "priv fifo open failed (errno=%d)\n", errno);
-        win_teardown(w, "priv fifo open failed", 0);
-        return -1;
-    }
+    /* 客户端连接本身就是命令+事件通道（全双工 socket） */
+    w->cmdfd = fd;
+    w->evtfd = fd;
     comp_reader_init(&w->cmdr);
     w->established = 0;
     w->eof_grace = 0;
@@ -271,50 +233,27 @@ static int on_create(const uint8_t *p, unsigned long len)
         /* ASSIGN 回显客户端 nonce：[win_id, cookie]，8 字节 */
         uint32_t ua[2];
         uint32_t cookie = 0;
-        char hs[64];
-        int hsfd = -1;
         int ar;
 
-        hs[0] = '\0';
         if (len >= 12)
-        {
-            unsigned long off = 12;
-            unsigned long k = 0;
-
             cookie = (uint32_t)p[8] | ((uint32_t)p[9] << 8) |
                      ((uint32_t)p[10] << 16) | ((uint32_t)p[11] << 24);
-            while (off < len && p[off] != 0)
-                off++;
-            if (off < len)
-            {
-                off++;
-                while (off < len && p[off] != 0 && k + 1 < sizeof(hs))
-                    hs[k++] = (char)p[off++];
-                hs[k] = '\0';
-            }
-        }
-        if (hs[0] == '/')
-            hsfd = (int)open(hs, O_WRONLY | O_NONBLOCK);
         wid = (uint32_t)id;
         ua[0] = wid;
         ua[1] = cookie;
-        /* ASSIGN 只能走客户端带来的私有握手管：它已经在等这条消息。
-         * 私有管不存在说明客户端已经放弃/退出，此时不要再往共享 evt
-         * 管道里写（那里平时没有读者，会白等且让主循环卡住）。 */
-        ar = hsfd >= 0
-                 ? evt_send_fd(hsfd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua))
-                 : -1;
-        if (hsfd >= 0)
-            close(hsfd);
+        ar = evt_send_fd(fd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua));
         if (ar != 0)
         {
-            log_failure("COMP", "ASSIGN failed (hs=%d)\n", hsfd >= 0);
-            win_teardown(w, "ASSIGN failed", 0);
+            log_failure("COMP", "ASSIGN failed\n");
+            win_teardown(w, "ASSIGN failed");
             return -1;
         }
     }
     if (len < 8)
+    {
+        win_teardown(w, "bad CREATE");
         return -1;
+    }
     want_w = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
              ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
     want_h = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
@@ -377,7 +316,7 @@ static int on_create(const uint8_t *p, unsigned long len)
     win_sync_client(w);
     if (win_sync_buffer(w) != 0)
     {
-        win_teardown(w, "buffer OOM", 0);
+        win_teardown(w, "buffer OOM");
         return -1;
     }
     win_focus_raise(w);
@@ -388,21 +327,6 @@ static int on_create(const uint8_t *p, unsigned long len)
     w->geom_pending = 1;
     w->expose_pending = 1;
     return 0;
-}
-
-void drain_evt_pipe_slot(unsigned id)
-{
-    char cpath[64];
-    char epath[64];
-    int t;
-
-    priv_pipe_path(cpath, epath, id);
-    t = (int)open(epath, O_RDONLY | O_NONBLOCK);
-    if (t >= 0)
-    {
-        drain_fd(t);
-        close(t);
-    }
 }
 
 void spawn_term(void)
@@ -467,40 +391,74 @@ void spawn_clear_by_title(const char *title)
     }
 }
 
-static int g_spawnfd = -1;
+static uint32_t g_spawn_req_id;
+static int g_spawn_fd = -1;
+
+static void spawn_disconnect(void)
+{
+    if (g_spawn_fd >= 0)
+        close(g_spawn_fd);
+    g_spawn_fd = -1;
+}
+
+static int spawn_connect(void)
+{
+    int tries;
+
+    if (g_spawn_fd >= 0)
+        return 0;
+    g_spawn_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
+    if (g_spawn_fd < 0)
+        return -1;
+    for (tries = 0; tries < 600; tries++)
+    {
+        if (connect(g_spawn_fd, COMP_SPAWN_SOCK) == 0)
+            return 0;
+        sleep(50);
+    }
+    spawn_disconnect();
+    return -1;
+}
+
+static int spawn_send(const void *buf, unsigned long len)
+{
+    int tries;
+
+    if (spawn_connect() != 0)
+        return -1;
+    for (tries = 0; tries < 100; tries++)
+    {
+        long w;
+
+        errno = 0;
+        w = write(g_spawn_fd, buf, len);
+        if (w == (long)len)
+            return 0;
+        if (w < 0 && errno == EAGAIN)
+        {
+            sleep(2);
+            continue;
+        }
+        spawn_disconnect();
+        return -1;
+    }
+    return -1;
+}
 
 void spawn_prog(const char *path, const char *name, int slot)
 {
     spawn_req_t req;
-    unsigned long off = 0;
-
-    /* 只投递启动请求，实际 fork+exec 由 init 统一执行：init 体积小、fork 便宜，
-       compositor 不再背双 fork 全量克隆自身地址空间的成本（通道由 init
-       在拉起 compositor 之前建好，见 init.c 的 SPAWN_FIFO 服务）。 */
-    if (g_spawnfd < 0)
-    {
-        g_spawnfd = (int)open(SPAWN_FIFO, O_WRONLY);
-        if (g_spawnfd < 0)
-        {
-            log_failure("COMP", "open spawn fifo failed\n");
-            return;
-        }
-    }
     memset(&req, 0, sizeof(req));
+    req.magic = COMP_SPAWN_MAGIC;
+    req.version = COMP_SPAWN_VERSION;
+    req.op = COMP_SPAWN_OP;
+    req.req_id = ++g_spawn_req_id;
     strncpy(req.path, path, sizeof(req.path) - 1);
     strncpy(req.name, name, sizeof(req.name) - 1);
-    while (off < sizeof(req))
+    if (spawn_send(&req, sizeof(req)) != 0)
     {
-        long w = write(g_spawnfd, (const char *)&req + off, sizeof(req) - off);
-
-        if (w <= 0)
-        {
-            log_failure("COMP", "spawn request write failed\n");
-            close(g_spawnfd);
-            g_spawnfd = -1;
-            return;
-        }
-        off += (unsigned long)w;
+        log_failure("COMP", "spawn request write failed\n");
+        return;
     }
     if (slot >= 0 && slot < SPAWN_SLOT_N)
     {
@@ -508,6 +466,42 @@ void spawn_prog(const char *path, const char *name, int slot)
         g_spawn_deadline[slot] = g_now_ms + SPAWN_TIMEOUT_MS;
     }
     log_success("COMP", "spawn %s requested\n", name);
+}
+
+/* 非阻塞读取 init 的启动结果；每轮主循环调用一次。 */
+void spawn_poll_resp(void)
+{
+    spawn_resp_t resp;
+
+    if (g_spawn_fd < 0)
+        return;
+    for (;;)
+    {
+        long n;
+
+        errno = 0;
+        n = read(g_spawn_fd, &resp, sizeof(resp));
+        if (n == 0)
+        {
+            spawn_disconnect();
+            break;
+        }
+        if (n < 0)
+        {
+            if (errno != EAGAIN)
+                spawn_disconnect();
+            break;
+        }
+        if (n != (long)sizeof(resp) || resp.magic != COMP_SPAWN_MAGIC ||
+            resp.version != COMP_SPAWN_VERSION || resp.op != COMP_SPAWN_OP)
+            continue;
+        if (resp.status != 0)
+            log_failure("COMP", "spawn req %u failed status=%d\n",
+                        (unsigned)resp.req_id, resp.status);
+        else
+            log_success("COMP", "spawn req %u pid=%d\n",
+                        (unsigned)resp.req_id, (int)resp.pid);
+    }
 }
 
 void do_close(struct win *w)
@@ -525,11 +519,11 @@ void do_close(struct win *w)
     g_resize_mode = -1;
     if (w->evtfd >= 0)
     {
-        /* 先清掉排队的几何/事件帧，让 CLOSE 有机会写进去；写不进也不阻塞 */
-        drain_evt_pipe_slot(id);
-        (void)comp_try_send(w->evtfd, COMP_MSG_CLOSE, NULL, 0, g_sendb);
+        /* CLOSE 是用户主动关窗：给一个很短的发送窗口，尽量让客户端走
+         * 正常 DESTROY/exit 路径，而不是把关闭当成连接断开去重连。 */
+        (void)evt_send_fd(w->evtfd, COMP_MSG_CLOSE, NULL, 0);
     }
-    win_teardown(w, "closed", 0);
+    win_teardown(w, "closed");
     if (g_focus == NULL && g_nwin > 0)
     {
         struct win *top = g_z[g_nwin - 1];
@@ -544,15 +538,11 @@ void do_close(struct win *w)
     layout_changed();
 }
 
-int ipc_handshake(void)
+int ipc_listen()
 {
+    int i;
+    int rc;
 
-    if (g_cmdfd >= 0)
-        close(g_cmdfd);
-    if (g_evtfd >= 0)
-        close(g_evtfd);
-    g_cmdfd = -1;
-    g_evtfd = -1;
     g_nwin = 0;
     g_focus = NULL;
     g_dragwin = NULL;
@@ -560,73 +550,126 @@ int ipc_handshake(void)
     g_btnid = -1;
     g_resizewin = NULL;
     g_resize_mode = -1;
-    comp_reader_init(&g_cmdr);
-    if (mkfifo(COMP_CMD_FIFO, 0) != 0 && errno != EEXIST)
-    {
-        log_failure("COMP", "mkfifo cmd failed\n");
-        return -1;
-    }
-    if (mkfifo(COMP_EVT_FIFO, 0) != 0 && errno != EEXIST)
-    {
-        log_failure("COMP", "mkfifo evt failed\n");
-        return -1;
-    }
-    g_cmdfd = (int)open(COMP_CMD_FIFO, O_RDONLY | O_NONBLOCK);
-    if (g_cmdfd < 0)
-    {
-        log_failure("COMP", "open cmd failed\n");
-        return -1;
-    }
-    g_evtfd = (int)open(COMP_EVT_FIFO, O_WRONLY | O_NONBLOCK);
-    if (g_evtfd < 0)
-    {
-        log_failure("COMP", "open evt failed\n");
-        close(g_cmdfd);
-        g_cmdfd = -1;
-        return -1;
-    }
-    g_dragwin = NULL;
-    g_btnwin = NULL;
-    g_btnid = -1;
-    g_resizewin = NULL;
-    g_resize_mode = -1;
     g_evt_drops = 0;
-    g_focus = NULL;
-    log_success("COMP", "waiting for client...\n");
+    for (i = 0; i < COMP_MAX_PENDING; i++)
+        g_pending[i] = -1;
+
+    g_listenfd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
+    if (g_listenfd < 0)
+    {
+        log_failure("COMP", "socket listen failed errno=%d\n", errno);
+        return -1;
+    }
+    rc = bind(g_listenfd, COMP_SOCK);
+    if (rc != 0)
+    {
+        log_failure("COMP", "bind %s failed errno=%d\n", COMP_SOCK, errno);
+        close(g_listenfd);
+        g_listenfd = -1;
+        return -1;
+    }
+    rc = listen(g_listenfd, 8);
+    if (rc != 0)
+    {
+        log_failure("COMP", "listen failed errno=%d\n", errno);
+        close(g_listenfd);
+        g_listenfd = -1;
+        return -1;
+    }
+    log_success("COMP", "listening on %s\n", COMP_SOCK);
     return 0;
 }
 
-int ipc_poll_rendezvous(void)
+static int pending_slot(void)
+{
+    int i;
+
+    for (i = 0; i < COMP_MAX_PENDING; i++)
+    {
+        if (g_pending[i] < 0)
+            return i;
+    }
+    return -1;
+}
+
+int ipc_poll_accept()
 {
     int busy = 0;
-    int fr;
-    uint8_t *payload = g_payload;
-    comp_hdr_t *h = &g_cmdh;
+    int i;
 
-    if (g_cmdfd < 0)
+    if (g_listenfd < 0)
         return 0;
+
     for (;;)
     {
-        errno = 0;
-        fr = comp_reader_feed(&g_cmdr, g_cmdfd, h, payload,
-                              sizeof(g_payload));
-        if (fr == 0)
+        int fd = accept(g_listenfd);
+        int slot;
+
+        if (fd < 0)
             break;
-        if (fr < 0)
-            break;
-        busy = 1;
-        if (h->type == COMP_MSG_CREATE)
+        slot = pending_slot();
+        if (slot < 0)
         {
-            if (on_create(payload, h->len) != 0)
-                log_failure("COMP", "CREATE failed\n");
+            log_failure("COMP", "too many pending clients\n");
+            close(fd);
+            continue;
         }
+        g_pending[slot] = fd;
+        busy = 1;
+    }
+
+    for (i = 0; i < COMP_MAX_PENDING; i++)
+    {
+        int fd = g_pending[i];
+        uint8_t *raw = g_payload;
+        long n;
+
+        if (fd < 0)
+            continue;
+        errno = 0;
+        n = read(fd, raw, sizeof(g_payload));
+        if (n == 0)
+        {
+            close(fd);
+            g_pending[i] = -1;
+            continue;
+        }
+        if (n < 0)
+        {
+            if (errno == EAGAIN)
+                continue;
+            close(fd);
+            g_pending[i] = -1;
+            continue;
+        }
+        busy = 1;
+        g_pending[i] = -1;
+        if (n < (long)sizeof(comp_hdr_t))
+        {
+            close(fd);
+            continue;
+        }
+        g_cmdh.magic = (uint32_t)raw[0] | ((uint32_t)raw[1] << 8) |
+                       ((uint32_t)raw[2] << 16) | ((uint32_t)raw[3] << 24);
+        g_cmdh.type = (uint16_t)(raw[4] | ((uint16_t)raw[5] << 8));
+        g_cmdh.len = (uint16_t)(raw[6] | ((uint16_t)raw[7] << 8));
+        if (g_cmdh.magic != COMP_IPC_MAGIC ||
+            g_cmdh.type != COMP_MSG_CREATE ||
+            (long)g_cmdh.len > n - (long)sizeof(comp_hdr_t))
+        {
+            log_failure("COMP", "bad CREATE frame n=%ld\n", n);
+            close(fd);
+            continue;
+        }
+        if (on_create(raw + sizeof(comp_hdr_t), g_cmdh.len, fd) != 0)
+            log_failure("COMP", "CREATE failed\n");
     }
     return busy;
 }
 
 #define COMP_PRIV_FRAME_BUDGET 64
 
-int ipc_poll_privates(void)
+int ipc_poll_privates()
 {
     int busy = 0;
     comp_hdr_t *h = &g_cmdh;
@@ -645,9 +688,6 @@ int ipc_poll_privates(void)
         g_curw = cw;
         for (;;)
         {
-            /* 一个客户端一次最多处理 64 帧就回到主循环：
-             * 否则持续整窗重绘的客户端会把 rendezvous/键盘/鼠标饿死，
-             * 新客户端握手拿不到 ASSIGN 就会超时退出。 */
             if (budget-- <= 0)
                 break;
             errno = 0;
@@ -660,13 +700,9 @@ int ipc_poll_privates(void)
             }
             if (fr < 0)
             {
-                /* 建窗到客户端打开私有 cmd 写端之间有一个空窗期：此时读
-                 * 到 EOF 是正常的。established 之后才把 EOF 当成真正退出。
-                 * 未建立连接时给足够长的宽限，避免忙循环里几百次迭代就
-                 * 误拆刚建好的窗口。 */
                 if (cw->established || ++cw->eof_grace > 5000)
                 {
-                    win_teardown(cw, "cmd EOF", 1);
+                    win_teardown(cw, "cmd EOF");
                     refocus_top();
                     layout_changed();
                 }
@@ -682,7 +718,7 @@ int ipc_poll_privates(void)
             else if (h->type == COMP_MSG_DESTROY)
             {
                 /* 客户端主动退出：属于正常关闭，不该按失败上报 */
-                win_teardown(cw, "closed", 1);
+                win_teardown(cw, "closed");
                 refocus_top();
                 layout_changed();
                 break;

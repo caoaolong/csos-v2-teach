@@ -141,7 +141,11 @@ static int vfs_locate(const char *path, char *norm, uint32_t norm_size,
 
 static void vfs_unpin(vfs_mount_t *m)
 {
-    uint64_t irq = spin_lock_irqsave(&g_vfs_lock);
+    uint64_t irq;
+
+    if (m == NULL) /* 无挂载点的匿名对象（如 socketpair 端点） */
+        return;
+    irq = spin_lock_irqsave(&g_vfs_lock);
     m->open_count--;
     spin_unlock_irqrestore(&g_vfs_lock, irq);
 }

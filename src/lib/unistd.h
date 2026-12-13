@@ -41,6 +41,16 @@ void *sbrk(long incr);
 /* 匿名管道：fds[0]=读端，fds[1]=写端；成功 0，失败 -1 */
 long pipe(int fds[2]);
 
+/* 已连接的 Unix 域 socket 对（AF_UNIX + SOCK_SEQPACKET）；成功 0，失败 -1 */
+long socketpair(int domain, int type, int protocol, int sv[2]);
+
+/* AF_UNIX SOCK_SEQPACKET 命名服务：socket/bind/listen/accept/connect */
+int socket(int domain, int type, int protocol);
+int bind(int fd, const char *name);
+int listen(int fd, int backlog);
+int accept(int fd);
+int connect(int fd, const char *name);
+
 void *fbmap(void);
 
 /* 屏幕归属仲裁：FB_ACQUIRE=compositor 接管，FB_RELEASE=交还 console */
