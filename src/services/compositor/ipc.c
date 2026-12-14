@@ -543,6 +543,7 @@ int ipc_listen()
     int i;
     int rc;
 
+    /* 重置全局窗口状态 */
     g_nwin = 0;
     g_focus = NULL;
     g_dragwin = NULL;
@@ -554,12 +555,14 @@ int ipc_listen()
     for (i = 0; i < COMP_MAX_PENDING; i++)
         g_pending[i] = -1;
 
+    /* 初始化 socketpair */
     g_listenfd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
     if (g_listenfd < 0)
     {
         log_failure("COMP", "socket listen failed errno=%d\n", errno);
         return -1;
     }
+    /* 绑定 socket */
     rc = bind(g_listenfd, COMP_SOCK);
     if (rc != 0)
     {
@@ -568,6 +571,7 @@ int ipc_listen()
         g_listenfd = -1;
         return -1;
     }
+    /* 监听 socket */
     rc = listen(g_listenfd, 8);
     if (rc != 0)
     {
@@ -580,7 +584,7 @@ int ipc_listen()
     return 0;
 }
 
-static int pending_slot(void)
+static int pending_slot()
 {
     int i;
 

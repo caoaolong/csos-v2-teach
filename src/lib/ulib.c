@@ -109,7 +109,7 @@ long wait(int *status)
     return r;
 }
 
-/* 无阻塞收割：收割到僵尸返回其 pid；有子进程但无可收时返回 0；无子进程返回 -1(ECHILD) */
+/* 无阻塞收割 */
 long wait_nohang(int *status)
 {
     long r = syscall3(SYS_WAIT, (long)status, 1, 0);
@@ -122,12 +122,12 @@ long wait_nohang(int *status)
     return r;
 }
 
-long getpid(void)
+long getpid()
 {
     return syscall1(SYS_GETPID, 0);
 }
 
-long getppid(void)
+long getppid()
 {
     return syscall1(SYS_GETPPID, 0);
 }
@@ -144,7 +144,6 @@ long pipe(int fds[2])
     return syscall3(SYS_PIPE, (long)fds, 0, 0);
 }
 
-/* AF_UNIX SOCK_SEQPACKET；protocol 目前只支持 0。 */
 long socketpair(int domain, int type, int protocol, int sv[2])
 {
     long r;

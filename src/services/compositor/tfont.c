@@ -13,8 +13,6 @@ int g_cjk_ok;
 static char g_font_path[TFONT_PATH_MAX];
 static char g_cjk_path[TFONT_PATH_MAX];
 
-/* 字体路径来自用户态系统配置（init 读取 /etc/system/font.cfg 后经 argv
- * 传入），内核不再解析字体配置。 */
 void tfont_set_paths(const char *font, const char *cjk)
 {
     g_font_path[0] = '\0';
@@ -1771,7 +1769,7 @@ void tfont_init()
     g_sel = 0;
     if (g_font_path[0] != '/')
     {
-        log_failure("FONT", "font path missing (font.cfg), halting\n");
+        log_failure("FONT", "font path missing, halting\n");
         comp_fatal("font: vector font unavailable");
     }
     fd = open(g_font_path, O_RDONLY);

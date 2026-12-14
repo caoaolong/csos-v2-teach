@@ -1,13 +1,9 @@
+#include <stdbool.h>
 #include <kernel/fs/sock.h>
 #include <kernel/memory/heap.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
 
-/* AF_UNIX + SOCK_SEQPACKET：
- * - socketpair 提供一对已连接端点；
- * - socket/bind/listen/accept/connect 提供最小的命名监听服务。
- * 名字表放在内核里（不依赖 VFS），路径形式只是字符串，例如
- * "/run/compositor"。 */
 #define SOCK_MAX_MSG 4096u
 #define SOCK_QSLOTS 16u
 #define SOCK_NAME_MAX 64u
@@ -35,7 +31,7 @@ typedef struct sock_end
 {
     sock_shared_t *sh; /* NULL = 尚未连接 */
     int dir;           /* 0 / 1 */
-    int listening;
+    bool listening;
     int backlog;
     char name[SOCK_NAME_MAX];
     struct sock_end *pending[SOCK_MAX_BACKLOG]; /* listen 队列里的对端 */
@@ -204,7 +200,7 @@ static vfs_file_t *sock_file_new(sock_end_t *e, int flags)
     return f;
 }
 
-static sock_end_t *sock_end_new(void)
+static sock_end_t *sock_end_new()
 {
     sock_end_t *e = (sock_end_t *)kmalloc(sizeof(*e));
 
@@ -289,6 +285,7 @@ int sockpair_create(vfs_file_t **a, vfs_file_t **b, int flags)
     return 0;
 }
 
+/* 创建 sock_end_t 对象并绑定 vfs_file_t */
 int sock_socket(int flags, vfs_file_t **out)
 {
     sock_end_t *e;
@@ -310,6 +307,7 @@ int sock_socket(int flags, vfs_file_t **out)
     return VFS_OK;
 }
 
+/* 将 vfs_file_t 的 sock_end_t 插入到 g_listeners 中并设置名称 */
 int sock_bind(vfs_file_t *f, const char *name)
 {
     sock_end_t *e;
@@ -328,6 +326,7 @@ int sock_bind(vfs_file_t *f, const char *name)
     if (len == 0 || len >= SOCK_NAME_MAX)
         return VFS_ERR_INVAL;
 
+    /* 查找空闲槽位并且检查同名槽位是否已经存在 */
     flags = spin_lock_irqsave(&g_sock_lock);
     for (i = 0; i < SOCK_MAX_LISTENERS; i++)
     {
@@ -347,6 +346,8 @@ int sock_bind(vfs_file_t *f, const char *name)
         spin_unlock_irqrestore(&g_sock_lock, flags);
         return VFS_ERR_NOMEM;
     }
+
+    /* 插入槽位并绑定 sock_end_t */
     kernel_strncpy(g_listeners[slot].name, name, SOCK_NAME_MAX);
     g_listeners[slot].end = e;
     kernel_strncpy(e->name, name, SOCK_NAME_MAX);
@@ -354,6 +355,7 @@ int sock_bind(vfs_file_t *f, const char *name)
     return VFS_OK;
 }
 
+/* 将 sock_end_t 设置为监听状态 */
 int sock_listen(vfs_file_t *f, int backlog)
 {
     sock_end_t *e;
@@ -368,7 +370,7 @@ int sock_listen(vfs_file_t *f, int backlog)
     if (backlog > SOCK_MAX_BACKLOG)
         backlog = SOCK_MAX_BACKLOG;
     e->backlog = backlog;
-    e->listening = 1;
+    e->listening = true;
     return VFS_OK;
 }
 

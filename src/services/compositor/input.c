@@ -263,10 +263,9 @@ int poll_mouse(int mfd)
             int nx = (int)g_cx + mdx * MOUSE_SPEED;
             int ny = (int)g_cy + mdy * MOUSE_SPEED;
 
-            cursor_paint(g_cx, g_cy, 1);
             g_cx = clamp_u32(nx, g_max_x);
             g_cy = clamp_u32(ny, g_max_y);
-            cursor_paint(g_cx, g_cy, 0);
+            g_dirty = 1; /* 光标位置变化：下一次 present 重画 overlay */
             if (g_btnwin != NULL &&
                 (g_btnwin->minimized ||
                  frame_caption_at(g_btnwin, g_cx, g_cy) != g_btnid))

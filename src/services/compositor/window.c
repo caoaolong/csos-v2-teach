@@ -5,29 +5,45 @@
 #include <string.h>
 #include <unistd.h>
 
-
+/* 窗口创建顺序链表 */
 static struct win *g_whead = NULL;
 static struct win *g_wtail = NULL;
+
+/* 窗口叠放顺序的动态数组 */
 struct win **g_z = NULL;
+/* 窗口叠放顺序数组当前容量 */
 static int g_zcap;
+
+/* 当前窗口数量 */
 int g_nwin;
+/* 当前焦点窗口 */
 struct win *g_focus = NULL;
+
+/* 鼠标按键状态位 */
 uint32_t g_mbuttons;
+
+/* 正在拖动标题栏的窗口 */
 struct win *g_dragwin = NULL;
+/* 标题栏按钮按下时所属窗口 */
 struct win *g_btnwin = NULL;
-int g_btnid = -1;
-struct win *g_resizewin = NULL;
-int g_resize_mode = -1;
-bool g_settings_armed;
-int g_spawn_pending;
-uint64_t g_spawn_deadline[SPAWN_SLOT_N];
-uint64_t g_now_ms;
-int g_drag_ox;
-int g_drag_oy;
-unsigned long g_evt_drops;
-unsigned long g_layout_gen;
-struct win *g_curw;
-static unsigned long g_win_seq;
+
+int g_btnid = -1;               /* 按下的标题栏按钮：CAP_MIN/MAX/CLOSE；-1=无 */
+struct win *g_resizewin = NULL; /* 正在缩放的窗口 */
+int g_resize_mode = -1;         /* 缩放命中的边/角 FRAME_HIT_*；-1=无 */
+
+bool g_settings_armed;                   /* 任务栏设置按钮已按下，等待释放触发启动 */
+int g_spawn_pending;                     /* SPAWN_SLOT_* 位图：各程序是否正在启动中 */
+uint64_t g_spawn_deadline[SPAWN_SLOT_N]; /* 各启动槽的超时时刻（事件时间） */
+uint64_t g_now_ms;                       /* 最近一次输入事件的时间戳 */
+
+int g_drag_ox; /* 拖动起点：光标相对窗口 frame 原点的 x 偏移 */
+int g_drag_oy; /* 拖动起点：光标相对窗口 frame 原点的 y 偏移 */
+
+unsigned long g_evt_drops;  /* 累计丢弃的非关键事件/几何帧数（诊断） */
+unsigned long g_layout_gen; /* 布局代际：z 序/位置/大小变化时递增，输入层据此判断本轮是否已重排 */
+struct win *g_curw;         /* 当前正在处理的窗口：exec_fill/exec_text 用它裁剪 */
+
+static unsigned long g_win_seq; /* 窗口序号：win_new 时递增，作为稳定 id（任务栏/日志） */
 
 struct win *win_first(void)
 {
@@ -249,12 +265,17 @@ void win_teardown(struct win *w, const char *why)
     free(w);
 }
 
-void repaint_all(void)
+/* 屏幕重绘 */
+void repaint_all()
 {
     int zi;
 
-    cursor_paint(g_cx, g_cy, 1);
+    /* 擦除光标 */
+
+    /* 绘制桌面背景 */
     paint_desktop_rect(0, 0, g_width, g_height);
+
+    /* 按顺序绘制窗口外边框 */
     for (zi = 0; zi < g_nwin; zi++)
     {
         struct win *w = g_z[zi];
@@ -262,18 +283,22 @@ void repaint_all(void)
         if (w != NULL)
             frame_paint(w);
     }
-    cursor_paint(g_cx, g_cy, 1);
+
+    /* 擦除光标 */
+
+    /* 绘制任务栏 */
     paint_taskbar();
-    cursor_paint(g_cx, g_cy, 0);
+
+    /* 绘制光标 */
 }
 
-void repaint_layout(void)
+void repaint_layout()
 {
     repaint_all();
     g_layout_gen++;
 }
 
-void layout_changed(void)
+void layout_changed()
 {
     repaint_all_composite();
 }
@@ -343,12 +368,10 @@ int win_focus_raise(struct win *w)
     w->focused = 1;
     g_focus = w;
     ipc_send_focus(w, 1);
-    cursor_paint(g_cx, g_cy, 1);
     if (old != NULL && old != w)
         frame_paint(old);
     frame_paint(w);
     repaint_taskbar();
-    cursor_paint(g_cx, g_cy, 0);
     win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
     g_layout_gen++;
     return 1;
@@ -409,14 +432,12 @@ int move_window(struct win *w, int nx, int ny)
         comp_rect_t oldf = w->frame;
         int zi;
 
-        cursor_paint(g_cx, g_cy, 1);
         w->frame.x = (uint32_t)nx;
         w->frame.y = (uint32_t)ny;
         win_sync_client(w);
         paint_move_gap(w, &oldf);
         repaint_covered_frames(w, &oldf);
         frame_paint(w);
-        cursor_paint(g_cx, g_cy, 0);
         win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
         g_layout_gen++;
         for (zi = 0; zi < g_nwin; zi++)
@@ -481,9 +502,7 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
         x1 = (int)g_width;
     if (top && y0 < 0)
         y0 = 0;
-    if (!top && (mode == FRAME_HIT_BORDER_B ||
-                 mode == FRAME_HIT_CORNER_BL ||
-                 mode == FRAME_HIT_CORNER_BR) &&
+    if (!top && (mode == FRAME_HIT_BORDER_B || mode == FRAME_HIT_CORNER_BL || mode == FRAME_HIT_CORNER_BR) &&
         y1 > (int)dh)
         y1 = (int)dh;
     if (x1 - x0 < RESIZE_MIN_W || y1 - y0 < RESIZE_MIN_H)
@@ -502,12 +521,10 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
         w->frame.h = (uint32_t)(y1 - y0);
         win_sync_client(w);
         win_sync_buffer(w);
-        cursor_paint(g_cx, g_cy, 1);
         paint_move_gap(w, &oldf);
         paint_grow_gap(w, &oldf);
         repaint_covered_frames(w, &oldf);
         frame_paint(w);
-        cursor_paint(g_cx, g_cy, 0);
         g_layout_gen++;
         for (zi = 0; zi < g_nwin; zi++)
         {

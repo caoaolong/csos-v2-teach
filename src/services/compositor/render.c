@@ -80,8 +80,14 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
         return -1;
     npx = (uint64_t)stride * (uint64_t)h;
 
-    /* 分配后台缓冲区（双缓冲） */
+    /* 分配后台缓冲区（双缓冲）。光标 overlay 需要独立的场景缓冲区，
+     * 因此这里不再退化为单缓冲。 */
     back = (uint32_t *)malloc((unsigned long)(npx * 4));
+    if (back == NULL)
+    {
+        log_failure("COMP", "back buffer alloc failed\n");
+        return -1;
+    }
 
     g_front = px;
     g_back = back;
@@ -90,10 +96,9 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     g_height = h;
     if (old_back != NULL && old_back != g_back)
         free(old_back);
-    if (g_back != NULL)
-        log_success("COMP", "double buffer %uKB\n", (unsigned)(npx * 4 / 1024));
+    log_success("COMP", "double buffer %uKB\n", (unsigned)(npx * 4 / 1024));
 
-    g_px = g_back != NULL ? g_back : g_front;
+    g_px = g_back;
     g_phys_w_mm = phys_w_mm;
     g_scale = 1;
     if (g_phys_w_mm != 0 && g_width != 0)
@@ -133,6 +138,8 @@ void present_frame()
     n = (unsigned long)g_stride * g_height;
     for (i = 0; i < n; i++)
         g_front[i] = g_px[i];
+    /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
+    cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
 }
 
 static int fb_info_sane(const fb_info_t *i)
@@ -1066,10 +1073,8 @@ void repaint_taskbar(void)
 
     if (g_height <= bh)
         return;
-    cursor_paint(g_cx, g_cy, 1);
     paint_desktop_rect(0, g_height - bh, g_width, bh);
     paint_taskbar();
-    cursor_paint(g_cx, g_cy, 0);
 }
 
 #define DESK_ICON_X 16
@@ -1227,9 +1232,7 @@ void repaint_desktop_icons(void)
         return;
     desktop_icon_rect(0, &first);
     desktop_icon_rect(desktop_icon_count() - 1, &last);
-    cursor_paint(g_cx, g_cy, 1);
     paint_desktop_rect(first.x, first.y, first.w, last.y + last.h - first.y);
-    cursor_paint(g_cx, g_cy, 0);
 }
 
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
@@ -1570,17 +1573,14 @@ void composite_pending(void)
 {
     int zi;
 
-    cursor_paint(g_cx, g_cy, 1);
     for (zi = 0; zi < g_nwin; zi++)
         composite_win(g_z[zi]);
-    cursor_paint(g_cx, g_cy, 0);
 }
 
 void repaint_all_composite(void)
 {
     int zi;
 
-    cursor_paint(g_cx, g_cy, 1);
     paint_desktop_rect(0, 0, g_width, g_height);
     for (zi = 0; zi < g_nwin; zi++)
     {
@@ -1600,8 +1600,6 @@ void repaint_all_composite(void)
         composite_win(w);
         frame_paint(w);
     }
-    cursor_paint(g_cx, g_cy, 1);
     paint_taskbar();
-    cursor_paint(g_cx, g_cy, 0);
     g_layout_gen++;
 }

@@ -186,7 +186,9 @@ void repaint_all_composite(void);
 void cursor_init(void);
 void cursor_update(void);
 void cursor_invalidate(void);
-void cursor_paint(uint32_t cx, uint32_t cy, int erase);
+/* 把当前光标叠加到目标缓冲区（不修改场景缓冲区） */
+void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
+                    uint32_t height, uint32_t cx, uint32_t cy);
 void exec_fill(const uint8_t *p);
 void exec_text(const uint8_t *p, unsigned long len);
 

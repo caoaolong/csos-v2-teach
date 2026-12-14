@@ -506,6 +506,10 @@ int main()
                 {
                     comp_win_t *nw = (comp_win_t *)payload;
                     uint32_t sc = nw->scale < 1 ? 1 : nw->scale;
+                    uint32_t ocols = g_cols;
+                    uint32_t orows = g_rows;
+                    uint32_t oww = g_ww;
+                    uint32_t owh = g_wh;
 
                     if (sc > 4)
                         sc = 4;
@@ -523,10 +527,16 @@ int main()
                         g_rows = 96;
                     if (g_cols == 0 || g_rows < 3)
                         goto reconnect;
-                    fm_clamp_view();
-                    if (full_redraw() != 0)
-                        goto reconnect;
-                    g_frame_inflight = 1;
+                    /* 纯移动窗口只更新坐标，不整窗重绘；否则拖动会反复
+                     * FILL 整窗，compositor 可能把半成品上屏造成闪烁。 */
+                    if (g_cols != ocols || g_rows != orows ||
+                        g_ww != oww || g_wh != owh)
+                    {
+                        fm_clamp_view();
+                        if (full_redraw() != 0)
+                            goto reconnect;
+                        g_frame_inflight = 1;
+                    }
                 }
                 sync_cursor();
                 continue;

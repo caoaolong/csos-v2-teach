@@ -5,6 +5,7 @@
 #include <fbinfo.h>
 #include <input.h>
 #include <comp_ipc.h>
+#include <system_defs.h>
 
 void comp_fatal(const char *reason)
 {
@@ -23,7 +24,7 @@ void comp_fatal(const char *reason)
         sleep(1000);
 }
 
-int main(int argc, char **argv)
+int main()
 {
     fb_info_t info;
     long fd;
@@ -86,15 +87,18 @@ int main(int argc, char **argv)
         exit(1);
     }
 
-    /* 字体路径由 init 从 /etc/system/font.cfg 读出后经 argv 传入 */
-    tfont_set_paths(argc > 1 ? argv[1] : "", argc > 2 ? argv[2] : "");
+    /* 配置字体 */
+    tfont_set_paths(CSOS_FONT_MAIN_PATH, CSOS_FONT_CJK_PATH);
     tfont_init();
     if (!g_tfont_ok)
         comp_fatal("font: vector font unavailable");
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
+
+    /* 创建 compositor 的 socketpair 监听 */
     if (ipc_listen() != 0)
         exit(1);
+
     repaint_all();
     /* 首帧桌面上屏：启动过程自 LOGO 直接跳变至这一帧 */
     fbctl(FB_WAIT_VBLANK);

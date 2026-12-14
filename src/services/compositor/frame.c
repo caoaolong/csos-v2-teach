@@ -211,7 +211,6 @@ void frame_paint(struct win *w)
 
     if (w == NULL || w->minimized)
         return;
-    cursor_paint(g_cx, g_cy, 1);
     color = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
     clip.x = 0;
     clip.y = 0;
@@ -223,16 +222,13 @@ void frame_paint(struct win *w)
     comp_fill_clip(w->frame.x + w->frame.w - 1, w->frame.y, 1, w->frame.h,
                    color, &clip);
     paint_caption_body(w);
-    cursor_paint(g_cx, g_cy, 0);
 }
 
 void frame_paint_caption(struct win *w)
 {
     if (w == NULL || w->minimized)
         return;
-    cursor_paint(g_cx, g_cy, 1);
     paint_caption_body(w);
-    cursor_paint(g_cx, g_cy, 0);
 }
 
 static void hot_paint(long sig)

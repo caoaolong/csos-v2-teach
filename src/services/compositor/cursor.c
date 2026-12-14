@@ -10,8 +10,8 @@
 #include <gfx/cursors/nesw.h>
 #include <gfx/cursors/nwse.h>
 
-#define CURSOR_SAVE_W 32
-#define CURSOR_SAVE_H 32
+/* 光标作为独立 overlay：只在 present_frame() 时叠加到前台缓冲区，
+ * 不修改场景缓冲区 g_px，因此各绘制路径不再需要擦/画光标。 */
 
 /* 共享协议里的形状编号必须与这里枚举顺序一致 */
 typedef char cursor_shape_id_check[(COMP_CURSOR_COUNT == CURSOR_SHAPE_COUNT) ? 1 : -1];
@@ -44,108 +44,50 @@ static const struct cursor_shape g_shapes[CURSOR_SHAPE_COUNT] = {
      CURSOR_NWSE_HOTSPOT_X, CURSOR_NWSE_HOTSPOT_Y},
 };
 
-static uint32_t g_cursor_save[CURSOR_SAVE_W * CURSOR_SAVE_H];
-static bool g_cursor_visible;
-static uint32_t g_cursor_px;
-static uint32_t g_cursor_py;
-
-/* 已经渲染的光标状态 */
-static int g_cursor_drawn;
 /* 即将要渲染的鼠标状态 */
 static int g_cursor_cur = CURSOR_SHAPE_ARROW;
 
-static void restore_at(uint32_t cx, uint32_t cy, int shape)
+/* 把当前光标叠加到目标缓冲区。dst 通常是前台显存/最终呈现缓冲区；
+ * 透明像素（0）跳过，不保存背景。 */
+void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
+                    uint32_t height, uint32_t cx, uint32_t cy)
 {
-    const struct cursor_shape *s = &g_shapes[shape];
+    const struct cursor_shape *s = &g_shapes[g_cursor_cur];
     int ox = (int)cx - s->hx;
     int oy = (int)cy - s->hy;
     uint32_t i;
     uint32_t j;
 
+    if (dst == NULL)
+        return;
     for (j = 0; j < s->h; j++)
     {
         int y = oy + (int)j;
 
-        if (y < 0 || y >= (int)g_height)
+        if (y < 0 || y >= (int)height)
             continue;
         for (i = 0; i < s->w; i++)
         {
             int x = ox + (int)i;
-
-            if (x < 0 || x >= (int)g_width)
-                continue;
-            g_px[(unsigned long)y * g_stride + (uint32_t)x] =
-                g_cursor_save[j * CURSOR_SAVE_W + i];
-        }
-    }
-}
-
-static void draw_at(uint32_t cx, uint32_t cy, int shape)
-{
-    const struct cursor_shape *s = &g_shapes[shape];
-    int ox = (int)cx - s->hx;
-    int oy = (int)cy - s->hy;
-    uint32_t i;
-    uint32_t j;
-
-    for (j = 0; j < s->h; j++)
-    {
-        int y = oy + (int)j;
-
-        if (y < 0 || y >= (int)g_height)
-            continue;
-        for (i = 0; i < s->w; i++)
-        {
-            int x = ox + (int)i;
-            unsigned long at;
             uint32_t c;
 
-            if (x < 0 || x >= (int)g_width)
+            if (x < 0 || x >= (int)width)
                 continue;
-            at = (unsigned long)y * g_stride + (uint32_t)x;
-            g_cursor_save[j * CURSOR_SAVE_W + i] = g_px[at];
             c = s->px[j * s->w + i];
             if (c != 0)
-                g_px[at] = c;
+                dst[(unsigned long)y * stride + (uint32_t)x] = c;
         }
     }
 }
 
 void cursor_init()
 {
-    g_cursor_visible = 0;
-    g_cursor_drawn = CURSOR_SHAPE_ARROW;
     g_cursor_cur = CURSOR_SHAPE_ARROW;
 }
 
 void cursor_invalidate()
 {
-    g_cursor_visible = 0;
-}
-
-void cursor_paint(uint32_t cx, uint32_t cy, int erase)
-{
-    if (erase)
-    {
-        if (!g_cursor_visible)
-            return;
-        restore_at(g_cursor_px, g_cursor_py, g_cursor_drawn);
-        g_cursor_visible = 0;
-        g_dirty = 1;
-        return;
-    }
-    if (g_cursor_visible)
-    {
-        if (cx == g_cursor_px && cy == g_cursor_py &&
-            g_cursor_cur == g_cursor_drawn)
-            return;
-        restore_at(g_cursor_px, g_cursor_py, g_cursor_drawn);
-    }
-    draw_at(cx, cy, g_cursor_cur);
-    g_cursor_px = cx;
-    g_cursor_py = cy;
-    g_cursor_drawn = g_cursor_cur;
-    g_cursor_visible = 1;
+    /* 光标位置/形状变化：让主循环重新 present 一次 */
     g_dirty = 1;
 }
 
@@ -198,7 +140,6 @@ void cursor_update()
 
     if (s == g_cursor_cur)
         return;
-    cursor_paint(g_cx, g_cy, 1);
     g_cursor_cur = s;
-    cursor_paint(g_cx, g_cy, 0);
+    g_dirty = 1;
 }

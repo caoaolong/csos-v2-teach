@@ -1178,6 +1178,7 @@ static uint64_t sock_rc_to_errno(int rc)
     }
 }
 
+/* 创建 sock_end_t 并返回绑定的文件描述符 */
 static void do_sys_socket(exception_frame_t *frame)
 {
     uint64_t domain = frame->rdi;
@@ -1207,6 +1208,7 @@ static void do_sys_socket(exception_frame_t *frame)
     frame->rax = (uint64_t)fd;
 }
 
+/* 校验参数后调用 sock_bind */
 static void do_sys_bind(exception_frame_t *frame)
 {
     char kname[VFS_PATH_MAX];
@@ -1226,6 +1228,7 @@ static void do_sys_bind(exception_frame_t *frame)
     frame->rax = sock_rc_to_errno(sock_bind(f, kname));
 }
 
+/* 校验参数后调用 sock_listen */
 static void do_sys_listen(exception_frame_t *frame)
 {
     vfs_file_t *f = fd_get((int)frame->rdi);

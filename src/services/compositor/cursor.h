@@ -20,6 +20,8 @@ enum
 void cursor_init();
 void cursor_update();
 void cursor_invalidate();
-void cursor_paint(uint32_t cx, uint32_t cy, int erase);
+/* 把当前光标叠加到目标缓冲区（不修改场景缓冲区） */
+void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
+                    uint32_t height, uint32_t cx, uint32_t cy);
 
 #endif
