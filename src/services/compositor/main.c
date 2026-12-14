@@ -99,11 +99,14 @@ int main()
     if (ipc_listen() != 0)
         exit(1);
 
+    /* 重绘屏幕 */
     repaint_all();
-    /* 首帧桌面上屏：启动过程自 LOGO 直接跳变至这一帧 */
+
     fbctl(FB_WAIT_VBLANK);
     present_frame();
     fbctl(FB_FLUSH);
+
+    /* 事件循环 */
     for (;;)
     {
         int busy = 0;

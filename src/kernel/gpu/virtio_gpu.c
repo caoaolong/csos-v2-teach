@@ -626,9 +626,6 @@ int virtio_gpu_reserve(struct boot_info *boot)
 
     if (boot == NULL)
         return -1;
-    if (boot->framebuffer_base != 0)
-        return -1;
-
     if (pci_register_driver(&vgpu_driver) == 0)
         pci_bind_drivers();
     for (i = 0; i < pci_count(); i++)
@@ -735,13 +732,13 @@ static void vg_follow_host_pmode(void)
                 (unsigned long long)pa);
 }
 
-void virtio_gpu_start(void)
+int virtio_gpu_start(void)
 {
     const pci_dev_t *dev = NULL;
     int i;
 
     if (!g_reserved)
-        return;
+        return -1;
     for (i = 0; i < pci_count(); i++)
     {
         const pci_dev_t *d = pci_get(i);
@@ -753,19 +750,19 @@ void virtio_gpu_start(void)
         }
     }
     if (dev == NULL)
-        return;
+        return -1;
     log_success("VIRTIO", "bound %04x:%04x (drv %s)\n", dev->vendor,
                 dev->device, dev->bound != NULL ? dev->bound->name : "-");
 
     if (vg_find_caps(dev) != 0)
     {
         log_failure("VIRTIO", "virtio-pci caps not found\n");
-        return;
+        return -1;
     }
     if (vg_handshake() != 0)
-        return;
+        return -1;
     if (vg_queue_init() != 0)
-        return;
+        return -1;
 
     if (g_devcfg != NULL)
         log_success("VIRTIO", "num_scanouts=%u\n",
@@ -775,7 +772,7 @@ void virtio_gpu_start(void)
     if (g_dma_pa == 0 || g_dma_pa == PMM_INVALID_ADDR)
     {
         log_failure("VIRTIO", "no DMA page\n");
-        return;
+        return -1;
     }
     g_cmd_pa = g_dma_pa;
     g_resp_pa = g_dma_pa + PAGE_SIZE;
@@ -786,7 +783,7 @@ void virtio_gpu_start(void)
     if (vg_r8(VG_DEV_STATUS) & VIRTIO_STATUS_FAILED)
     {
         log_failure("VIRTIO", "device reports FAILED\n");
-        return;
+        return -1;
     }
 
     g_ready = 1;
@@ -797,25 +794,26 @@ void virtio_gpu_start(void)
     {
         g_ready = 0;
         log_failure("VIRTIO", "resource create failed\n");
-        return;
+        return -1;
     }
     if (vg_attach_backing(g_resource_id, g_fb_pa, g_width * g_height * 4) != 0)
     {
         g_ready = 0;
         log_failure("VIRTIO", "attach backing failed\n");
-        return;
+        return -1;
     }
     if (vg_set_scanout(g_scanout_id, g_resource_id, g_width, g_height) != 0)
     {
         g_ready = 0;
         log_failure("VIRTIO", "set scanout failed\n");
-        return;
+        return -1;
     }
 
     display_set_ops(NULL, virtio_gpu_flush);
     virtio_gpu_flush();
     log_success("VIRTIO", "scanout 0 <- resource %u, %ux%u ready\n",
                 g_resource_id, g_width, g_height);
+    return 0;
 }
 
 void virtio_gpu_flush(void)

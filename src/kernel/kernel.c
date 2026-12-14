@@ -23,6 +23,7 @@
 #include <kernel/timer.h>
 #include <kernel/tss.h>
 #include <kernel/sched.h>
+#include <kernel/string.h>
 #include <kernel/smp.h>
 #include <kernel/panic.h>
 #include <kernel/user.h>
@@ -57,8 +58,17 @@ static void user_task()
 
 void kernel_main(boot_info_t *boot_info)
 {
+    boot_info_t gop_boot;
+    int render_bochs;
+    int render_virtio;
+    int virtio_reserved = 0;
+
     parse_apply_boot_config(boot_info);
     boot_config_summary();
+
+    gop_boot = *boot_info;
+    render_bochs = kernel_strcmp(g_boot_config.render, "bochs") == 0;
+    render_virtio = kernel_strcmp(g_boot_config.render, "virtio-gpu") == 0;
 
     /* ---- CPU 与异常基础 ---- */
     init_gdt();
@@ -69,11 +79,27 @@ void kernel_main(boot_info_t *boot_info)
     init_pci();
 
     /* ---- 显示与内存 ---- */
-    bochs_modeset(boot_info); /* 仅配置空间 / IO，须在 PMM 之前 */
+    /* 渲染方式由 csos.cfg 的 render=bochs|virtio-gpu|gop 显式决定。 */
+    if (render_bochs)
+        bochs_modeset(boot_info); /* 仅配置空间 / IO，须在 PMM 之前 */
     init_pmm(boot_info);
-    virtio_gpu_reserve(boot_info); /* alloc_pages，须在 PMM 之后、VMM 之前 */
+    if (render_virtio)
+    {
+        if (virtio_gpu_reserve(boot_info) == 0)
+            virtio_reserved = 1;
+        else
+        {
+            log_failure("GPU", "render=virtio-gpu unavailable, using GOP\n");
+            *boot_info = gop_boot;
+        }
+    }
     init_vmm(boot_info);
-    virtio_gpu_start(); /* 映射 MMIO BAR，须在 VMM 之后 */
+    if (virtio_reserved && virtio_gpu_start() != 0)
+    {
+        log_failure("GPU", "virtio-gpu start failed, using GOP\n");
+        *boot_info = gop_boot;
+        (void)vmm_framebuffer_update(boot_info);
+    }
     init_heap();        /* console 文本缓冲要 kmalloc */
 
     fb_console_init_boot(boot_info);

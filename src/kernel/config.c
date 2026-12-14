@@ -35,6 +35,7 @@ static void cfg_set_defaults(void)
     kernel_strncpy(g_boot_config.init, "/sbin/init",
                    sizeof(g_boot_config.init));
     kernel_strncpy(g_boot_config.debug, "serial", sizeof(g_boot_config.debug));
+    kernel_strncpy(g_boot_config.render, "gop", sizeof(g_boot_config.render));
     g_boot_config.timeout = 3;
     g_boot_config.disp_w = 0;
     g_boot_config.disp_h = 0;
@@ -130,6 +131,9 @@ static void cfg_parse_kv(const char *s, const char *end)
                  (uint32_t)(ve - vs));
     else if (kn == 5 && kernel_strncmp(ks, "debug", 5) == 0)
         cfg_copy(g_boot_config.debug, sizeof(g_boot_config.debug), vs,
+                 (uint32_t)(ve - vs));
+    else if (kn == 6 && kernel_strncmp(ks, "render", 6) == 0)
+        cfg_copy(g_boot_config.render, sizeof(g_boot_config.render), vs,
                  (uint32_t)(ve - vs));
     else if (kn == 10 && kernel_strncmp(ks, "resolution", 10) == 0)
     {
@@ -254,11 +258,12 @@ void boot_config_summary()
         return;
     }
 
-    log_success("CFG", "pmm=%s disk=%s root=%s init=%s debug=%s timeout=%d mounts=%d",
+    log_success("CFG", "pmm=%s disk=%s root=%s init=%s debug=%s render=%s timeout=%d mounts=%d",
                 g_boot_config.pmm, g_boot_config.disk,
                 g_boot_config.root[0] ? g_boot_config.root : "(none)",
                 g_boot_config.init, g_boot_config.debug,
-                g_boot_config.timeout, g_boot_config.mount_count);
+                g_boot_config.render, g_boot_config.timeout,
+                g_boot_config.mount_count);
     if (g_boot_config.disp_w != 0 && g_boot_config.disp_h != 0)
         fput_string(" resolution=%ux%u", g_boot_config.disp_w,
                     g_boot_config.disp_h);
@@ -277,4 +282,9 @@ void boot_config_summary()
     if (kernel_strcmp(g_boot_config.disk, "ide") != 0 &&
         kernel_strcmp(g_boot_config.disk, "ahci") != 0)
         log_success("CFG", "unknown disk '%s', using ide\n", g_boot_config.disk);
+    if (kernel_strcmp(g_boot_config.render, "bochs") != 0 &&
+        kernel_strcmp(g_boot_config.render, "virtio-gpu") != 0 &&
+        kernel_strcmp(g_boot_config.render, "gop") != 0)
+        log_failure("CFG", "unknown render '%s', using gop\n",
+                    g_boot_config.render);
 }

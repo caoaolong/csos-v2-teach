@@ -6,7 +6,7 @@
 struct boot_info;
 
 int virtio_gpu_reserve(struct boot_info *boot);
-void virtio_gpu_start(void);
+int virtio_gpu_start(void);
 
 void virtio_gpu_flush(void);
 

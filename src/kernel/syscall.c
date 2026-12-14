@@ -26,6 +26,7 @@
 #include <kernel/net/icmp.h>
 #include <kernel/net/netcfg.h>
 #include <kernel/net/netdev.h>
+#include <kernel/config.h>
 #include <kernel/fs/sock.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
@@ -523,9 +524,12 @@ static void do_sys_modeset(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    rc = bochs_set_mode((uint32_t)w, (uint32_t)h);
-    if (rc == -ENODEV)
+    if (kernel_strcmp(g_boot_config.render, "bochs") == 0)
+        rc = bochs_set_mode((uint32_t)w, (uint32_t)h);
+    else if (kernel_strcmp(g_boot_config.render, "virtio-gpu") == 0)
         rc = virtio_gpu_set_mode((uint32_t)w, (uint32_t)h);
+    else
+        rc = -ENODEV; /* gop：运行时由固件/显示服务处理，不支持直接改模式 */
     frame->rax = (uint64_t)(int64_t)rc;
 }
 
