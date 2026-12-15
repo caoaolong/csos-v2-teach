@@ -156,7 +156,7 @@ static int try_send_expose(struct win *w)
     return r == -2 ? -2 : -1;
 }
 
-void ipc_flush_geoms(void)
+void ipc_flush_geoms()
 {
     struct win *w;
     struct win *nx;
@@ -169,7 +169,7 @@ void ipc_flush_geoms(void)
         if (w->geom_pending)
         {
             if (try_send_geom(w) != 0)
-                continue; /* 管道仍满：保留标记，下一轮再试 */
+                continue;
             (void)send_cursor(w);
         }
         if (w->expose_pending)
@@ -177,7 +177,7 @@ void ipc_flush_geoms(void)
     }
 }
 
-void composite_ack(void)
+void composite_ack()
 {
     struct win *w;
     struct win *nx;
@@ -468,8 +468,8 @@ void spawn_prog(const char *path, const char *name, int slot)
     log_success("COMP", "spawn %s requested\n", name);
 }
 
-/* 非阻塞读取 init 的启动结果；每轮主循环调用一次。 */
-void spawn_poll_resp(void)
+/* 读取 init 的启动结果 */
+void spawn_poll_resp()
 {
     spawn_resp_t resp;
 

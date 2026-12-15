@@ -71,15 +71,13 @@ build -a X64 -t VS2026 -b NOOPT -p OvmfPkg\OvmfPkgX64.dsc
 `csfs create` 只生成空白镜像（无分区表），建好后用 TUI 建分区并格式化：
 
 ```bat
-csfs create qemu\DMBR.img 256M
-csfs create qemu\DGPT.img 256M
-csfs qemu\DMBR.img
-csfs qemu\DGPT.img
+csfs create qemu\DEXT4.img 2G
+csfs qemu\DEXT4.img
 ```
 
-- `DMBR.img`：MBR 分区表，第 1 分区格式化为 **FAT32**（根盘，`make` 会把 init、字体等装进去，字体约 17MB，盘不要太小）；
-- `DGPT.img`：GPT 分区表，第 1 分区格式化为 **ext4**（挂载为 `/data`）；
-- 分区/文件系统约定与 `qemu\hda-contents\csos.cfg` 中的 `mount` 配置保持一致（hd2p0=FAT32 根，hd3p0=ext4 数据盘）。
+- `DEXT4.img`：MBR 分区表，第 1 分区占满整个磁盘（1MiB 对齐），格式化为 **ext4**，挂载为根目录 `/`；
+- `make` 会把 init、compositor、终端和字体等装入该分区；
+- 分区/文件系统约定与 `qemu\hda-contents\csos.cfg` 保持一致：`root=hd0p0`、`mount hd0p0 / ext4`。
 
 ### 5. 运行
 
@@ -87,7 +85,7 @@ csfs qemu\DGPT.img
 make qemu
 ```
 
-一条龙完成：编译全部程序 → 用 `csfs` 把 init/compositor/终端/字体等装入 `DMBR.img` 第 1 分区 → 把 `OVMF.fd`、`BOOTX64.EFI`（即 EfiBoot.efi）与各 ELF 拷到 `qemu\hda-contents` → 启动 QEMU。QEMU 带 `-s -S` 启动（暂停等待 gdb 连入 `127.0.0.1:1234`），配合 VS Code 里现成的 “QEMU Kernel (gdb)” 调试配置断点调试；不需要调试时去掉 `-s -S` 自行启动亦可。另有 `qemu.bat` 可在不重新构建时直接拉起虚拟机（仍需上述产物与镜像齐备）。
+一条龙完成：编译全部程序 → 用 `csfs` 把 init/compositor/终端/字体等装入 `DEXT4.img` 第 1 分区 → 把 `OVMF.fd`、`BOOTX64.EFI`（即 EfiBoot.efi）与各 ELF 拷到 `qemu\hda-contents` → 启动 QEMU。QEMU 带 `-s -S` 启动（暂停等待 gdb 连入 `127.0.0.1:1234`），配合 VS Code 里现成的 “QEMU Kernel (gdb)” 调试配置断点调试；不需要调试时去掉 `-s -S` 自行启动亦可。另有 `qemu.bat` 可在不重新构建时直接拉起虚拟机（仍需上述产物与镜像齐备）。
 
 注：`make vbox`（生成 VirtualBox 镜像）另外依赖 `csos-image` 命令，不在 `csos-fsshell` 包内。
 
@@ -100,4 +98,4 @@ make qemu
 | `Cannot find BaseTools Bin Win32` | 首次运行时的上游脚本误报（变量展开时序问题），后续汇总行里 `EDK_TOOLS_BIN` 正确即可，无视 |
 | `error C2220 / C4819` | 中文代码页与 `/WX` 冲突；见第 3 节的 `/wd4819` 补丁 |
 | `make: csfs: No such file or directory` | 未装 `csos-fsshell`，或其全局 bin 目录不在 PATH |
-| `install-init` 找不到 `qemu/DMBR.img` | 未按 4.3 创建并分区格式化镜像 |
+| `install-init` 找不到 `qemu/DEXT4.img` | 未按 4.3 创建并分区格式化镜像 |

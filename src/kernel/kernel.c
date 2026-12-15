@@ -56,56 +56,77 @@ static void user_task()
         __asm__ volatile("hlt");
 }
 
+static void init_display(boot_info_t *boot)
+{
+    boot_info_t gop = *boot;
+    const char *render = g_boot_config.render;
+
+    if (kernel_strcmp(render, "bochs") == 0)
+    {
+        if (bochs_modeset(boot) != 0)
+        {
+            log_failure("GPU", "render=bochs failed, using GOP\n");
+            *boot = gop;
+            return;
+        }
+        if (vmm_framebuffer_update(boot) != 0)
+        {
+            log_failure("GPU", "bochs framebuffer remap failed, using GOP\n");
+            *boot = gop;
+            (void)vmm_framebuffer_update(boot);
+        }
+    }
+    else if (kernel_strcmp(render, "virtio-gpu") == 0)
+    {
+        if (virtio_gpu_reserve(boot) != 0)
+        {
+            log_failure("GPU", "render=virtio-gpu unavailable, using GOP\n");
+            *boot = gop;
+            return;
+        }
+        if (vmm_framebuffer_update(boot) != 0)
+        {
+            log_failure("GPU", "virtio framebuffer remap failed, using GOP\n");
+            *boot = gop;
+            (void)vmm_framebuffer_update(boot);
+            return;
+        }
+        if (virtio_gpu_start() != 0)
+        {
+            log_failure("GPU", "virtio-gpu start failed, using GOP\n");
+            *boot = gop;
+            (void)vmm_framebuffer_update(boot);
+        }
+    }
+    else
+    {
+        /* gop：直接使用固件 framebuffer；未知值已由 boot_config_summary 报告 */
+    }
+}
+
 void kernel_main(boot_info_t *boot_info)
 {
-    boot_info_t gop_boot;
-    int render_bochs;
-    int render_virtio;
-    int virtio_reserved = 0;
-
+    /* 解析配置文件 */
     parse_apply_boot_config(boot_info);
     boot_config_summary();
 
-    gop_boot = *boot_info;
-    render_bochs = kernel_strcmp(g_boot_config.render, "bochs") == 0;
-    render_virtio = kernel_strcmp(g_boot_config.render, "virtio-gpu") == 0;
-
-    /* ---- CPU 与异常基础 ---- */
+    /* CPU 与异常基础 */
     init_gdt();
     init_idt();
     init_syscall();
 
-    /* ---- PCI：只扫描并使能 ---- */
+    /* PCI 初始化 */
     init_pci();
 
-    /* ---- 显示与内存 ---- */
-    /* 渲染方式由 csos.cfg 的 render=bochs|virtio-gpu|gop 显式决定。 */
-    if (render_bochs)
-        bochs_modeset(boot_info); /* 仅配置空间 / IO，须在 PMM 之前 */
+    /* 内存与显示 */
     init_pmm(boot_info);
-    if (render_virtio)
-    {
-        if (virtio_gpu_reserve(boot_info) == 0)
-            virtio_reserved = 1;
-        else
-        {
-            log_failure("GPU", "render=virtio-gpu unavailable, using GOP\n");
-            *boot_info = gop_boot;
-        }
-    }
     init_vmm(boot_info);
-    if (virtio_reserved && virtio_gpu_start() != 0)
-    {
-        log_failure("GPU", "virtio-gpu start failed, using GOP\n");
-        *boot_info = gop_boot;
-        (void)vmm_framebuffer_update(boot_info);
-    }
-    init_heap();        /* console 文本缓冲要 kmalloc */
-
+    init_heap();
+    init_display(boot_info);
     fb_console_init_boot(boot_info);
     fb_console_announce();
 
-    /* ---- 中断控制器、定时器、调度 ---- */
+    /* 中断控制器、定时器、调度 */
     init_acpi(boot_info);
     init_lapic();
     tss_load();
@@ -116,18 +137,18 @@ void kernel_main(boot_info_t *boot_info)
     init_sched();
     init_smp();
 
-    /* ---- 块设备、VFS、设备节点 ---- */
+    /* 块设备、VFS、设备节点 */
     init_ata();
     init_vfs();
     init_vdev();
     init_devfs();
     init_devices();
-    pci_dump_devices(); /* 驱动此刻才全部绑定，drv 列完整 */
+    pci_dump_devices();
     init_partitions();
     init_mounts();
-    netcfg_init(); /* 配置文件在挂载后才可读 */
+    netcfg_init();
 
-    /* ---- 首个用户任务与后台任务；sti 之后调度器才开始运行 ---- */
+    /* 进入用户态 */
     if (task_create_pinned(user_task, "init") == NULL)
         panic("FATAL: user task_create failed\n");
     if (task_create_pinned(usb_bootstrap, "usb") == NULL)

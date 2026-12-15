@@ -345,6 +345,7 @@ static void dirty_uncovered(struct win *o, const comp_rect_t *r)
                        cx1 - cx0, cy1 - cy0);
 }
 
+/* 把指定窗口置顶并设为当前焦点窗口 */
 int win_focus_raise(struct win *w)
 {
     struct win *old;
@@ -627,11 +628,12 @@ struct win *win_by_seq(unsigned long seq)
     return NULL;
 }
 
-int taskbar_count(void)
+int taskbar_count()
 {
     return g_nwin;
 }
 
+/* 根据位置找到最顶层窗口 */
 struct win *hit_top(uint32_t x, uint32_t y)
 {
     int zi;

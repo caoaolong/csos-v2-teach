@@ -5,7 +5,7 @@
 
 struct boot_info;
 
-void bochs_modeset(struct boot_info *boot);
+int bochs_modeset(struct boot_info *boot);
 
 void bochs_wait_vblank();
 

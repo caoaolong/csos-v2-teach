@@ -1,21 +1,22 @@
 #ifndef CSOS_COMP_FRAME_H
 #define CSOS_COMP_FRAME_H
 
-
 #include "comp.h"
 #include "widget.h"
 
-#define FRAME_HIT_NONE 0
-#define FRAME_HIT_TITLE 1
-#define FRAME_HIT_CLIENT 2
-#define FRAME_HIT_CAPTION 3
-#define FRAME_HIT_BORDER_L 4
-#define FRAME_HIT_BORDER_R 5
-#define FRAME_HIT_BORDER_B 6
-#define FRAME_HIT_CORNER_TL 7
-#define FRAME_HIT_CORNER_TR 8
-#define FRAME_HIT_CORNER_BL 9
-#define FRAME_HIT_CORNER_BR 10
+/* 窗框命中区域：frame_hit() 的返回值，标识光标压在窗口的哪一部分 */
+#define FRAME_HIT_NONE 0       /* 未命中 */
+#define FRAME_HIT_TITLE 1      /* 标题栏空白带：按住可拖拽移动窗口 */
+#define FRAME_HIT_CLIENT 2     /* 客户区：鼠标事件转发给客户端 */
+#define FRAME_HIT_CAPTION 3    /* 标题栏按钮上 */
+#define FRAME_HIT_BORDER_L 4   /* 左边框：水平方向缩放抓取区 */
+#define FRAME_HIT_BORDER_R 5   /* 右边框：水平方向缩放抓取区 */
+#define FRAME_HIT_BORDER_B 6   /* 下边框：垂直方向缩放抓取区 */
+#define FRAME_HIT_CORNER_TL 7  /* 左上角：水平+垂直对角缩放抓取区 */
+#define FRAME_HIT_CORNER_TR 8  /* 右上角：水平+垂直对角缩放抓取区 */
+#define FRAME_HIT_CORNER_BL 9  /* 左下角：水平+垂直对角缩放抓取区 */
+#define FRAME_HIT_CORNER_BR 10 /* 右下角：水平+垂直对角缩放抓取区 */
+/* 是否为可缩放区域 */
 #define FRAME_HIT_IS_RESIZE(h) \
     ((h) >= FRAME_HIT_BORDER_L && (h) <= FRAME_HIT_CORNER_BR)
 

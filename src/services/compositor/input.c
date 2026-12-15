@@ -42,6 +42,7 @@ static void open_desk_icon(int ic)
     }
 }
 
+/* 鼠标状态机 */
 int poll_mouse(int mfd)
 {
     long r;
@@ -57,6 +58,7 @@ int poll_mouse(int mfd)
     input_event_t *mevs = g_mevs;
 
     errno = 0;
+    /* 读取一批鼠标事件 */
     r = read(mfd, mevs, sizeof(g_mevs));
     if (r <= 0)
         return 0;
@@ -64,12 +66,12 @@ int poll_mouse(int mfd)
 
     for (i = 0; i < nev; i++)
     {
-        /* 事件自带的时间戳就是"现在"：启动闸门的超时判定全靠它，
-           不依赖主循环跑得多快（以前用循环次数计时，负载一变就失准） */
         if (mevs[i].time_ms != 0)
             g_now_ms = mevs[i].time_ms;
+        /* 鼠标相对位移事件 */
         if (mevs[i].type == INPUT_EV_REL)
         {
+            /* 累加X和Y坐标 */
             if (mevs[i].code == INPUT_REL_X)
             {
                 mdx += mevs[i].value;
@@ -81,14 +83,18 @@ int poll_mouse(int mfd)
                 mhave = 1;
             }
         }
+        /* 鼠标按键事件 */
         else if (mevs[i].type == INPUT_EV_KEY)
         {
+            /* 鼠标左键事件 */
             if (mevs[i].code == INPUT_BTN_LEFT)
             {
+                /* 鼠标左键按下 */
                 if (mevs[i].value)
                 {
+                    /* 根据点击位置找到对应窗口 */
                     struct win *w = hit_top(g_cx, g_cy);
-
+                    /* g_mbuttons 中标记鼠标左键按下 */
                     g_mbuttons |= 0x01u;
                     if (w != NULL)
                     {
@@ -96,13 +102,13 @@ int poll_mouse(int mfd)
                         int cap = frame_caption_at(w, g_cx, g_cy);
                         int changed;
 
-                        log_success("COMP", "left down @%u,%u win=%lu hit=%d\n",
-                                      g_cx, g_cy, w->seq, hit);
+                        /* 点击了标题栏按钮 */
                         if (cap >= 0)
                         {
                             g_btnwin = w;
                             g_btnid = cap;
                         }
+                        /* 点击了标题栏 */
                         else if (hit == FRAME_HIT_TITLE && !w->maximized)
                         {
                             g_dragwin = w;
@@ -112,6 +118,7 @@ int poll_mouse(int mfd)
                             log_success("COMP", "drag start off=%d,%d\n",
                                         g_drag_ox, g_drag_oy);
                         }
+                        /* 点击了可缩放区域 */
                         else if (FRAME_HIT_IS_RESIZE(hit) && !w->maximized)
                         {
                             g_resizewin = w;
@@ -120,10 +127,13 @@ int poll_mouse(int mfd)
                             log_success("COMP", "resize start mode=%d\n",
                                         hit);
                         }
+                        /* 窗口指定并聚焦 */
                         changed = win_focus_raise(w);
+                        /* 重绘标题栏 */
                         if (!changed && cap >= 0)
                             frame_paint_caption(w);
                     }
+                    /* 点击了设置按钮 */
                     else if (in_settings_btn(g_cx, g_cy))
                     {
                         g_settings_armed = 1;
@@ -131,9 +141,9 @@ int poll_mouse(int mfd)
                         log_success("COMP", "settings armed @%u,%u\n",
                                     g_cx, g_cy);
                     }
+                    /* 点击了桌面图标 */
                     else if ((ic = desktop_icon_at(g_cx, g_cy)) >= 0)
                     {
-                        /* 同一图标 500ms 内再来一击算双击，按序号分派启动 */
                         if (g_desk_sel == ic &&
                             mevs[i].time_ms - g_desk_last_ms < DESK_DBL_MS)
                         {
@@ -172,6 +182,7 @@ int poll_mouse(int mfd)
                         }
                     }
                 }
+                /* 鼠标左键抬起 */
                 else
                 {
                     g_mbuttons &= (uint32_t)~0x01u;
@@ -245,12 +256,14 @@ int poll_mouse(int mfd)
                 }
                 mhave = 1;
             }
+            /* 鼠标右键事件 */
             else if (mevs[i].code == INPUT_BTN_RIGHT)
             {
                 g_mbuttons = mevs[i].value ? g_mbuttons | 0x02u
                                            : g_mbuttons & (uint32_t)~0x02u;
                 mhave = 1;
             }
+            /* 鼠标中键事件 */
             else if (mevs[i].code == INPUT_BTN_MIDDLE)
             {
                 g_mbuttons = mevs[i].value ? g_mbuttons | 0x04u
@@ -258,6 +271,7 @@ int poll_mouse(int mfd)
                 mhave = 1;
             }
         }
+        /* 同步帧结束标志 */
         else if (mevs[i].type == INPUT_EV_SYN && mhave)
         {
             int nx = (int)g_cx + mdx * MOUSE_SPEED;

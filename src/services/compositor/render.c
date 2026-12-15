@@ -53,6 +53,7 @@ int g_dirty;
 static comp_rect_t g_clip_a[CLIP_RECTS_MAX];
 static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
 
+/* FrameBuffer 几何校验 */
 int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h)
 {
     uint64_t npx;
@@ -196,7 +197,8 @@ static int read_fb_info(fb_info_t *info)
     return -1;
 }
 
-int display_poll_reinit(void)
+/* 实时适配当前分辨率 */
+int display_poll_reinit()
 {
     fb_info_t info;
     fb_info_t again;
@@ -205,8 +207,10 @@ int display_poll_reinit(void)
     uint32_t *px;
     struct win *w;
 
+    /* 读取FrameBuffer信息 */
     if (read_fb_info(&info) != 0)
         return 0;
+    /* 几何校验 */
     if (!render_geometry_ok(info.pitch / 4, info.width, info.height) ||
         (info.pitch & 3u) != 0)
     {
@@ -222,8 +226,7 @@ int display_poll_reinit(void)
     px = (uint32_t *)fbmap();
     if (px == NULL || px == (void *)-1)
         return -1;
-    /* fbmap 与第一次读之间可能又切换了模式：映射长度必须和即将
-     * 渲染的几何一致，否则等下一轮（映射可能偏小，绝不能写越界） */
+
     if (read_fb_info(&again) != 0)
         return 0;
     if (again.width != info.width || again.height != info.height ||
@@ -282,12 +285,12 @@ int display_poll_reinit(void)
     return 1;
 }
 
-uint32_t taskbar_h(void)
+uint32_t taskbar_h()
 {
     return TASKBAR_H * g_scale;
 }
 
-void clear_screen(void)
+void clear_screen()
 {
     cursor_invalidate();
     paint_desktop_rect(0, 0, g_width, g_height);
@@ -1569,7 +1572,7 @@ static void composite_win(struct win *w)
     w->damage_shown = 1;
 }
 
-void composite_pending(void)
+void composite_pending()
 {
     int zi;
 

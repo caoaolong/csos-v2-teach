@@ -5,7 +5,7 @@
 .DESCRIPTION
   依次完成运行前的全部准备工作：
     1. 检查必备工具（交叉编译器、make、csfs、py 启动器等）与环境变量（NASM_PREFIX、IASL_PREFIX）；
-    2. 创建磁盘镜像 qemu\DMBR.img、qemu\DGPT.img 并完成分区与格式化（全程命令行，经 Node 调用 csos-fsshell 的 core 库实现）；
+    2. 创建磁盘镜像 qemu\DEXT4.img（2G，单分区 ext4 根盘）并完成分区与格式化（全程命令行，经 Node 调用 csos-fsshell 的 core 库实现）；
     3. 编译内核与用户程序（make all）；
     4. 在 cmd 环境中执行 edksetup 并编译 EDK2 的 CsosBootPkg 与 OVMF。
   全部为增量操作，可重复执行；已完成的步骤会自动跳过或走增量。
@@ -184,9 +184,9 @@ try {
     return $path
 }
 
-# 把 256M 这类容量文本换算为字节（与 csfs create 的后缀约定保持一致）
+# 把 2G 这类容量文本换算为字节（与 csfs create 的后缀约定保持一致）
 function Convert-SizeToBytes([string]$Text) {
-    if ($Text -notmatch '^(\d+)\s*([KMG])$') { throw "无法解析的容量：$Text（示例：256M）" }
+    if ($Text -notmatch '^(\d+)\s*([KMG])$') { throw "无法解析的容量：$Text（示例：2G）" }
     $bytes = [int64]$Matches[1]
     switch ($Matches[2]) {
         'K' { $bytes *= 1KB }
@@ -215,9 +215,8 @@ function Ensure-DiskImage([string]$Name, [string]$Size, [string]$Style, [string]
 
 function Initialize-DiskImages {
     Write-Step '准备磁盘镜像'
-    # 大小与分区约定见 README「磁盘镜像」一节及 qemu\hda-contents\csos.cfg（根盘需放下约 17MB 字体）
-    Ensure-DiskImage 'DMBR.img' '256M' 'mbr' 'FAT32' 'CSOSROOT'
-    Ensure-DiskImage 'DGPT.img' '256M' 'gpt' 'ext4'  'CSOSDATA'
+    # 单块 2G 根盘：MBR 分区表，第 1 分区占满整个磁盘并格式化为 ext4，挂载到 /
+    Ensure-DiskImage 'DEXT4.img' '2G' 'mbr' 'ext4' 'CSOSROOT'
 }
 
 function Build-Kernel {

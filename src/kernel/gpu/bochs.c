@@ -85,7 +85,7 @@ static void dispi_write(uint16_t idx, uint16_t v)
     outw(BOCHS_DATA, v);
 }
 
-void bochs_modeset(struct boot_info *boot)
+int bochs_modeset(struct boot_info *boot)
 {
     int i;
     const pci_dev_t *vga = NULL;
@@ -98,7 +98,7 @@ void bochs_modeset(struct boot_info *boot)
     int ncand = 0;
 
     if (boot == NULL)
-        return;
+        return -1;
     if (pci_register_driver(&bochs_driver) == 0)
         pci_bind_drivers();
     for (i = 0; i < pci_count(); i++)
@@ -114,14 +114,14 @@ void bochs_modeset(struct boot_info *boot)
     if (vga == NULL)
     {
         log_success("BOCHS", "no std vga, keep GOP\n");
-        return;
+        return -1;
     }
     log_success("BOCHS", "bound %04x:%04x (drv %s)\n", vga->vendor,
                 vga->device, vga->bound != NULL ? vga->bound->name : "-");
     if (!vga->bars[0].present || vga->bars[0].is_io)
     {
         log_success("BOCHS", "no LFB bar, keep GOP\n");
-        return;
+        return -1;
     }
     lfb = vga->bars[0].addr;
     vram = vga->bars[0].size;
@@ -131,7 +131,7 @@ void bochs_modeset(struct boot_info *boot)
     if (id < 0xB0C4 || id == 0xFFFF)
     {
         log_success("BOCHS", "dispi too old, keep GOP\n");
-        return;
+        return -1;
     }
     if (g_boot_config.disp_w != 0 && g_boot_config.disp_h != 0)
     {
@@ -162,7 +162,7 @@ void bochs_modeset(struct boot_info *boot)
     if (w == 0)
     {
         log_success("BOCHS", "vram too small, keep GOP\n");
-        return;
+        return -1;
     }
     dispi_write(BOCHS_ENABLE, 0);
     dispi_write(BOCHS_XRES, w);
@@ -177,7 +177,7 @@ void bochs_modeset(struct boot_info *boot)
         !(dispi_read(BOCHS_ENABLE) & BOCHS_EN_ENABLED))
     {
         log_success("BOCHS", "modeset verify failed, keep GOP\n");
-        return;
+        return -1;
     }
     boot->framebuffer_base = lfb;
     boot->framebuffer_width = w;
@@ -192,6 +192,7 @@ void bochs_modeset(struct boot_info *boot)
     g_lfb = lfb;
     g_vram = vram;
     g_bochs_ready = 1;
+    return 0;
 }
 
 int bochs_set_mode(uint32_t w, uint32_t h)

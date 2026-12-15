@@ -102,23 +102,33 @@ int main()
     /* 重绘屏幕 */
     repaint_all();
 
+    /* 双缓冲机制中绘制备用帧 */
     fbctl(FB_WAIT_VBLANK);
     present_frame();
     fbctl(FB_FLUSH);
 
-    /* 事件循环 */
+    /* 主事件循环 */
     for (;;)
     {
         int busy = 0;
 
+        /* 实时适配当前分辨率 */
         busy |= display_poll_reinit();
+        /* 读取鼠标事件 */
         busy |= poll_mouse(mfd);
+        /* 读取键盘事件 */
         busy |= poll_keyboard(kfd);
+        /* 接收 socketpair 客户端连接 */
         busy |= ipc_poll_accept();
+        /* 读取私有 socketpair 消息 */
         busy |= ipc_poll_privates();
+        /* 读取 spawn 响应 */
         spawn_poll_resp();
+        /* 发送 socketpair 几何更新 */
         ipc_flush_geoms();
+        /* 合并消息 */
         composite_pending();
+        /* 重绘更新 */
         if (g_dirty)
         {
             fbctl(FB_WAIT_VBLANK);

@@ -5,7 +5,7 @@
  * - 同步轮询完成（不接中断），与上层同步的块设备接口（vdev read/write_blocks）天然契合；
  * - 所有 DMA 目标走一块固定 128KiB 连续物理内存（bounce），读写分块搬运，
  *   避免调用方缓冲区物理不连续的问题；吞吐仍远高于 PIO 逐字搬运；
- * - 盘号 = AHCI 端口号（0 起），QEMU 下 port0=DMBR、port1=DGPT，对应 hd0/hd1。
+ * - 盘号 = AHCI 端口号（0 起），QEMU 下 port0=DEXT4，对应 hd0。
  */
 #include <kernel/ata/ata.h>
 #include <kernel/kernel.h>

@@ -1,7 +1,6 @@
 #include "comp.h"
 #include "frame.h"
 
-
 static uint32_t cap_side(void)
 {
     uint32_t th = title_h();
@@ -64,6 +63,7 @@ void frame_caption_button(struct win *w, int id, button_t *b)
                   g_btnwin == w && g_btnid == id, 0);
 }
 
+/* 检测坐标落在哪个标题栏按钮上 */
 int frame_caption_at(struct win *w, uint32_t x, uint32_t y)
 {
     int id;
@@ -81,6 +81,7 @@ int frame_caption_at(struct win *w, uint32_t x, uint32_t y)
     return CAP_NONE;
 }
 
+/* 判断位置是在窗口框架的哪个区域 */
 int frame_hit(struct win *w, uint32_t x, uint32_t y)
 {
     uint32_t fx;
@@ -224,6 +225,7 @@ void frame_paint(struct win *w)
     paint_caption_body(w);
 }
 
+/* 重绘窗口标题栏区域 */
 void frame_paint_caption(struct win *w)
 {
     if (w == NULL || w->minimized)

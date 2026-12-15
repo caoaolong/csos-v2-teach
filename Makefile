@@ -22,7 +22,7 @@ include $(SRC_DIR)/clients/settings/Makefile
 include $(SRC_DIR)/cmd/Makefile
 
 CSFS       = csfs
-INIT_IMG   = qemu/DMBR.img
+INIT_IMG   = qemu/DEXT4.img
 INIT_PART  = 1
 INIT_DST   = /sbin/init
 COMP_DST   = /sbin/compositor
@@ -85,7 +85,12 @@ $(KERNEL): $(KERNEL_OBJS) $(INIT_BIN) $(KERNEL_DIR)/kernel.ld
 clean:
 	rm -rf $(BUILD_DIR)
 
-master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) $(PING_ELF) install-init install-compositor install-term install-fm install-settings install-font install-cjk install-ls install-cat install-rm install-mkdir install-mv install-rmdir install-touch install-arp install-ping
+# 所有 install-* 都写同一块磁盘镜像；csfs 不能并发写同一镜像（会互相覆盖位图/目录），
+# 用 .WAIT 串行化安装步骤，同时保留前面编译任务的并行。
+master: $(KERNEL) $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) $(PING_ELF) \
+	install-init .WAIT install-compositor .WAIT install-term .WAIT install-fm .WAIT install-settings \
+	.WAIT install-font .WAIT install-cjk .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
+	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f edk2\Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd OVMF.fd
 	cp -f edk2\Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -212,10 +217,8 @@ qemu: master
 		-bios OVMF.fd \
 		-drive format=raw,file=fat:rw:qemu/hda-contents \
 		-device ahci,id=ahci0 \
-		-drive format=raw,file=qemu/DMBR.img,if=none,id=hd0 \
+		-drive format=raw,file=qemu/DEXT4.img,if=none,id=hd0 \
 		-device ide-hd,drive=hd0,bus=ahci0.0 \
-		-drive format=raw,file=qemu/DGPT.img,if=none,id=hd1 \
-		-device ide-hd,drive=hd1,bus=ahci0.1 \
 		$(NET_ARGS) \
 		$(VGA_ARGS) \
 		-device piix3-usb-uhci,id=uhci \
