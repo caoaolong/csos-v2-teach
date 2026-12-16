@@ -1,6 +1,7 @@
 #include <abi.h>
 #include "unistd.h"
 #include "errno.h"
+#include "stdio.h"
 
 int errno;
 
@@ -77,6 +78,7 @@ long read(int fd, void *buf, unsigned long len)
 
 void exit(int code)
 {
+    (void)fflush(NULL);
     syscall1(SYS_EXIT, (long)code);
     for (;;)
     {

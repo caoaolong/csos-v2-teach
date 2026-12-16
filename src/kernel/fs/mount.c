@@ -166,6 +166,8 @@ void init_mounts()
         log_failure("MOUNT", "mount /dev failed\n");
     if (vfs_mount("pipefs", "/pipe", "pipefs") != VFS_OK)
         log_failure("MOUNT", "mount /pipe failed\n");
+    if (vfs_mount("ramfs", "/tmp", "ramfs") != VFS_OK)
+        log_failure("MOUNT", "mount /tmp failed\n");
 
     if (g_boot_config.present)
         init_mounts_config();

@@ -462,6 +462,85 @@ static int ramfs_closedir(vfs_dir_t *d)
     return VFS_OK;
 }
 
+static int ramfs_unlink(vfs_mount_t *m, const char *rel)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    ramfs_node_t *n = NULL;
+    uint64_t irq;
+    int rc;
+
+    if (!sb)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = ramfs_lookup(sb, rel, kernel_strlen(rel), &n);
+    if (rc == VFS_OK)
+    {
+        if (n->is_dir)
+            rc = VFS_ERR_ISDIR;
+        else if (n->refs)
+            rc = VFS_ERR_BUSY;
+        else
+        {
+            ramfs_child_unlink(n);
+            if (n->data)
+                kfree(n->data);
+            kfree(n);
+        }
+    }
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+static int ramfs_rename(vfs_mount_t *m, const char *from, const char *to)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    ramfs_node_t *n = NULL;
+    ramfs_node_t *parent = NULL;
+    const char *leaf;
+    uint32_t plen;
+    uint32_t llen;
+    uint64_t irq;
+    int rc;
+
+    if (!sb)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = ramfs_lookup(sb, from, kernel_strlen(from), &n);
+    if (rc != VFS_OK)
+        goto out;
+    if (n == sb->root)
+    {
+        rc = VFS_ERR_BUSY;
+        goto out;
+    }
+    ramfs_split(to, kernel_strlen(to), &plen, &leaf, &llen);
+    if (llen == 0 || llen >= VFS_NAME_MAX)
+    {
+        rc = VFS_ERR_INVAL;
+        goto out;
+    }
+    rc = ramfs_lookup(sb, to, plen, &parent);
+    if (rc != VFS_OK)
+        goto out;
+    if (!parent->is_dir)
+    {
+        rc = VFS_ERR_NOTDIR;
+        goto out;
+    }
+    if (ramfs_child_find(parent, leaf, llen))
+    {
+        rc = VFS_ERR_EXIST;
+        goto out;
+    }
+    ramfs_child_unlink(n);
+    kernel_memcpy(n->name, (void *)leaf, llen);
+    n->name[llen] = '\0';
+    ramfs_child_link(parent, n);
+out:
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
 const fs_driver_t ramfs_driver = {
     .name = "ramfs",
     .mount = ramfs_mount,
@@ -474,6 +553,8 @@ const fs_driver_t ramfs_driver = {
     .stat = ramfs_stat,
     .mkdir = ramfs_mkdir,
     .rmdir = ramfs_rmdir,
+    .unlink = ramfs_unlink,
+    .rename = ramfs_rename,
     .opendir = ramfs_opendir,
     .readdir = ramfs_readdir,
     .closedir = ramfs_closedir,
