@@ -95,5 +95,7 @@
 #define ENETUNREACH 101
 #define EADDRINUSE 98
 #define EMSGSIZE 90
+#define EDESTADDRREQ 89
+#define ENOTCONN 107
 
 #endif

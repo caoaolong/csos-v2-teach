@@ -6,7 +6,6 @@
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
 
-#define SOCK_MAX_MSG 4096u
 #define SOCK_QSLOTS 16u
 #define SOCK_NAME_MAX 64u
 #define SOCK_MAX_BACKLOG 8
@@ -15,7 +14,7 @@
 typedef struct sock_msg
 {
     uint16_t len;
-    uint8_t data[SOCK_MAX_MSG];
+    uint8_t data[SOCK_MSG_MAX];
 } sock_msg_t;
 
 typedef struct sock_shared
@@ -120,7 +119,7 @@ static int64_t sock_write(vfs_file_t *f, const void *buf, uint64_t len)
         return VFS_ERR_INVAL;
     if (len == 0)
         return 0;
-    if (len > SOCK_MAX_MSG)
+    if (len > SOCK_MSG_MAX)
         return VFS_ERR_INVAL;
     sh = e->sh;
     d = (uint32_t)e->dir;
@@ -435,7 +434,7 @@ int sock_connect(vfs_file_t *f, const char *name)
     if (f == NULL || f->drv != &sock_driver || name == NULL)
         return VFS_ERR_INVAL;
     e = (sock_end_t *)f->priv;
-    if (e == NULL || e->sh != NULL || e->listening)
+    if (e == NULL || e->udp != NULL || e->sh != NULL || e->listening)
         return VFS_ERR_INVAL;
 
     flags = spin_lock_irqsave(&g_sock_lock);
@@ -469,6 +468,77 @@ int sock_connect(vfs_file_t *f, const char *name)
     kfree(e);
     f->priv = ce;
     return VFS_OK;
+}
+
+static int64_t sock_unix_xfer_rc(int64_t rc)
+{
+    if (rc >= 0)
+        return rc;
+
+    switch ((int)rc)
+    {
+    case VFS_ERR_AGAIN:
+        return -EAGAIN;
+    case VFS_ERR_NOMEM:
+        return -ENOMEM;
+    default:
+        return -EINVAL;
+    }
+}
+
+/* 已连接 socket 的 send()：UDP 使用 connect 记录的对端，UNIX 使用消息队列。 */
+int64_t sock_send(vfs_file_t *f, const void *data, uint64_t len, int flags)
+{
+    sock_end_t *e;
+
+    (void)flags; /* 当前不支持 MSG_DONTWAIT/MSG_NOSIGNAL 等标志。 */
+
+    if (f == NULL || f->drv != &sock_driver || data == NULL || len == 0)
+        return -EINVAL;
+    if (len > SOCK_MSG_MAX)
+        return -EMSGSIZE;
+
+    e = (sock_end_t *)f->priv;
+    if (e == NULL)
+        return -EINVAL;
+
+    if (e->udp != NULL)
+    {
+        if (e->udp->send == NULL)
+            return -EINVAL;
+        return e->udp->send(e->udp, data, (uint32_t)len);
+    }
+
+    if (e->sh == NULL)
+        return -ENOTCONN;
+    return sock_unix_xfer_rc(sock_write(f, data, len));
+}
+
+/* 已连接 socket 的 recv()：不向调用者回填来源地址。 */
+int64_t sock_recv(vfs_file_t *f, void *buf, uint64_t cap, int flags)
+{
+    sock_end_t *e;
+
+    (void)flags;
+
+    if (f == NULL || f->drv != &sock_driver || buf == NULL || cap == 0)
+        return -EINVAL;
+
+    e = (sock_end_t *)f->priv;
+    if (e == NULL)
+        return -EINVAL;
+
+    if (e->udp != NULL)
+    {
+        if (e->udp->recv == NULL)
+            return -EINVAL;
+        return e->udp->recv(e->udp, buf,
+                            cap > SOCK_MSG_MAX ? SOCK_MSG_MAX : (uint32_t)cap);
+    }
+
+    if (e->sh == NULL)
+        return -ENOTCONN;
+    return sock_unix_xfer_rc(sock_read(f, buf, cap));
 }
 
 int sock_udp_create(int flags, vfs_file_t **out)
@@ -511,6 +581,18 @@ int sock_udp_bind(vfs_file_t *f, uint16_t port_host)
     if (e == NULL || e->udp == NULL)
         return -EINVAL;
     return e->udp->bind(e->udp, port_host);
+}
+
+int sock_udp_connect(vfs_file_t *f, uint32_t ip_be, uint16_t port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->udp == NULL || e->udp->connect == NULL)
+        return -EINVAL;
+    return e->udp->connect(e->udp, ip_be, port_host);
 }
 
 int64_t sock_udp_sendto(vfs_file_t *f, const void *data, uint32_t len,

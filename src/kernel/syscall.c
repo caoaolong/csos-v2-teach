@@ -1337,26 +1337,80 @@ static void do_sys_accept(exception_frame_t *frame)
     frame->rax = (uint64_t)fd;
 }
 
+/* connect(fd, addr, addrlen)：AF_UNIX 建立命名连接，AF_INET/UDP 记录对端。 */
 static void do_sys_connect(exception_frame_t *frame)
 {
-    char kname[VFS_PATH_MAX];
+    union sockaddr_buf
+    {
+        struct sockaddr sa;
+        struct sockaddr_in in;
+        struct sockaddr_un un;
+        uint8_t bytes[128];
+    } kaddr;
+    sa_family_t family;
+    uint64_t uaddr = frame->rsi;
+    uint64_t addrlen = frame->rdx;
     vfs_file_t *f;
 
-    if (copy_str_from_user(frame->rsi, kname, (uint32_t)sizeof(kname)) != 0)
-    {
-        frame->rax = (uint64_t)-EFAULT;
-        return;
-    }
     f = fd_get((int)frame->rdi);
     if (f == NULL)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    frame->rax = sock_rc_to_errno(sock_connect(f, kname));
+    if (addrlen < sizeof(sa_family_t) || addrlen > sizeof(kaddr) ||
+        uaddr == 0 || !user_range_ok(uaddr, addrlen))
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (copy_from_user(&family, uaddr, sizeof(family)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+
+    kernel_memset(&kaddr, 0, sizeof(kaddr));
+    if (copy_from_user(&kaddr, uaddr, addrlen) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    kaddr.sa.sa_family = family;
+
+    if (family == AF_UNIX)
+    {
+        if (addrlen < (uint64_t)__builtin_offsetof(struct sockaddr_un,
+                                                   sun_path) + 1u)
+        {
+            frame->rax = (uint64_t)-EINVAL;
+            return;
+        }
+        kaddr.un.sun_path[sizeof(kaddr.un.sun_path) - 1u] = '\0';
+        frame->rax = sock_rc_to_errno(sock_connect(f, kaddr.un.sun_path));
+        return;
+    }
+
+    if (family == AF_INET)
+    {
+        uint16_t port_host;
+        int rc;
+
+        if (addrlen < sizeof(struct sockaddr_in))
+        {
+            frame->rax = (uint64_t)-EINVAL;
+            return;
+        }
+        port_host = net_rd16((const uint8_t *)&kaddr.in.sin_port);
+        rc = sock_udp_connect(f, kaddr.in.sin_addr.s_addr, port_host);
+        frame->rax = (uint64_t)(int64_t)rc;
+        return;
+    }
+
+    frame->rax = (uint64_t)-EINVAL;
 }
 
-/* sendto(fd, buf, len, flags, dest_addr, addrlen) */
+/* sendto(fd, buf, len, flags, dest_addr, addrlen)；dest_addr=NULL 时是 send()。 */
 static void do_sys_sendto(exception_frame_t *frame)
 {
     struct sockaddr_in dst;
@@ -1364,33 +1418,37 @@ static void do_sys_sendto(exception_frame_t *frame)
     uint64_t len = frame->rdx;
     uint64_t uaddr = frame->r8;
     uint64_t addrlen = frame->r9;
+    int has_dest = uaddr != 0;
     vfs_file_t *f;
     uint8_t *kbuf;
-    uint16_t port_host;
+    uint16_t port_host = 0;
     int64_t rc;
 
-    (void)frame->rcx; /* flags：当前 UDP 栈不支持 MSG_* 选项。 */
+    if (len == 0 || len > SOCK_MSG_MAX || !user_range_ok(ubuf, len))
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
 
-    if (len == 0 || len > UDP_MAX_PAYLOAD || uaddr == 0 ||
-        addrlen < sizeof(struct sockaddr_in) ||
-        !user_range_ok(ubuf, len) ||
-        !user_range_ok(uaddr, sizeof(struct sockaddr_in)))
-    {
-        frame->rax = (uint64_t)-EINVAL;
-        return;
-    }
-    if (copy_from_user(&dst, uaddr, sizeof(dst)) != 0 ||
-        dst.sin_family != AF_INET)
-    {
-        frame->rax = (uint64_t)-EINVAL;
-        return;
-    }
     f = fd_get((int)frame->rdi);
     if (f == NULL)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
+
+    if (has_dest)
+    {
+        if (addrlen < sizeof(struct sockaddr_in) ||
+            !user_range_ok(uaddr, sizeof(struct sockaddr_in)) ||
+            copy_from_user(&dst, uaddr, sizeof(dst)) != 0 ||
+            dst.sin_family != AF_INET)
+        {
+            frame->rax = (uint64_t)-EINVAL;
+            return;
+        }
+    }
+
     kbuf = (uint8_t *)kmalloc((uint32_t)len);
     if (kbuf == NULL)
     {
@@ -1404,14 +1462,21 @@ static void do_sys_sendto(exception_frame_t *frame)
         return;
     }
 
-    port_host = net_rd16((const uint8_t *)&dst.sin_port);
-    rc = sock_udp_sendto(f, kbuf, (uint32_t)len, dst.sin_addr.s_addr,
-                         port_host);
+    if (has_dest)
+    {
+        port_host = net_rd16((const uint8_t *)&dst.sin_port);
+        rc = sock_udp_sendto(f, kbuf, (uint32_t)len, dst.sin_addr.s_addr,
+                             port_host);
+    }
+    else
+    {
+        rc = sock_send(f, kbuf, len, (int)frame->rcx);
+    }
     kfree(kbuf);
     frame->rax = (uint64_t)rc;
 }
 
-/* recvfrom(fd, buf, len, flags, src_addr, addrlen) */
+/* recvfrom(fd, buf, len, flags, src_addr, addrlen)；src_addr=NULL 时是 recv()。 */
 static void do_sys_recvfrom(exception_frame_t *frame)
 {
     struct sockaddr_in src;
@@ -1423,25 +1488,24 @@ static void do_sys_recvfrom(exception_frame_t *frame)
     uint64_t cap = frame->rdx;
     uint64_t uaddr = frame->r8;
     uint64_t uaddrlen = frame->r9;
+    int want_src = uaddr != 0;
     vfs_file_t *f;
     uint8_t *kbuf;
     uint32_t kcap;
     int64_t rc;
-
-    (void)frame->rcx; /* flags */
 
     if (cap == 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    kcap = cap > UDP_MAX_PAYLOAD ? UDP_MAX_PAYLOAD : (uint32_t)cap;
+    kcap = cap > SOCK_MSG_MAX ? SOCK_MSG_MAX : (uint32_t)cap;
     if (!user_range_ok(ubuf, kcap))
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    if (uaddr != 0)
+    if (want_src)
     {
         if (uaddrlen == 0 ||
             !user_range_ok(uaddr, sizeof(struct sockaddr_in)) ||
@@ -1469,16 +1533,22 @@ static void do_sys_recvfrom(exception_frame_t *frame)
         return;
     }
 
-    rc = sock_udp_recvfrom(f, kbuf, kcap,
-                           uaddr != 0 ? &src_ip_be : NULL,
-                           uaddr != 0 ? &src_port_host : NULL);
+    if (want_src)
+    {
+        rc = sock_udp_recvfrom(f, kbuf, kcap, &src_ip_be, &src_port_host);
+    }
+    else
+    {
+        rc = sock_recv(f, kbuf, kcap, (int)frame->rcx);
+    }
+
     if (rc >= 0)
     {
         if (copy_to_user(ubuf, kbuf, (uint64_t)rc) != 0)
         {
             rc = -EFAULT;
         }
-        else if (uaddr != 0)
+        else if (want_src)
         {
             kernel_memset(&src, 0, sizeof(src));
             src.sin_family = AF_INET;

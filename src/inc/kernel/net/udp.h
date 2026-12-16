@@ -20,6 +20,9 @@ typedef struct cs_udp cs_udp_t;
 struct udp_pcb
 {
     uint16_t local_port; /* 主机字节序；0 表示尚未绑定 */
+    uint32_t peer_ip_be;
+    uint16_t peer_port; /* 主机字节序 */
+    uint8_t connected;
     uint8_t used;
     uint8_t head;
     uint8_t tail;
@@ -36,8 +39,12 @@ struct udp_pcb
     } rx[UDP_RX_SLOTS];
 
     int (*bind)(udp_pcb_t *self, uint16_t port_host);
+    int (*connect)(udp_pcb_t *self, uint32_t peer_ip_be,
+                   uint16_t peer_port_host);
+    int (*send)(udp_pcb_t *self, const void *data, uint32_t len);
     int (*sendto)(udp_pcb_t *self, uint32_t dst_ip_be, uint16_t dst_port_host,
                   const void *data, uint32_t len);
+    int (*recv)(udp_pcb_t *self, void *buf, uint32_t cap);
     int (*recvfrom)(udp_pcb_t *self, void *buf, uint32_t cap,
                     uint32_t *src_ip_be, uint16_t *src_port_host);
     void (*close)(udp_pcb_t *self);

@@ -394,15 +394,16 @@ void spawn_clear_by_title(const char *title)
 static uint32_t g_spawn_req_id;
 static int g_spawn_fd = -1;
 
-static void spawn_disconnect(void)
+static void spawn_disconnect()
 {
     if (g_spawn_fd >= 0)
         close(g_spawn_fd);
     g_spawn_fd = -1;
 }
 
-static int spawn_connect(void)
+static int spawn_connect()
 {
+    struct sockaddr_un addr;
     int tries;
 
     if (g_spawn_fd >= 0)
@@ -410,9 +411,14 @@ static int spawn_connect(void)
     g_spawn_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
     if (g_spawn_fd < 0)
         return -1;
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, COMP_SPAWN_SOCK, sizeof(addr.sun_path) - 1);
     for (tries = 0; tries < 600; tries++)
     {
-        if (connect(g_spawn_fd, COMP_SPAWN_SOCK) == 0)
+        if (connect(g_spawn_fd, (const struct sockaddr *)&addr,
+                    sizeof(addr)) == 0)
             return 0;
         sleep(50);
     }

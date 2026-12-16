@@ -63,13 +63,19 @@ int fm_handshake(void)
     g_cmdfd = -1;
     g_evtfd = -1;
     {
+        struct sockaddr_un addr;
         int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
 
         if (fd < 0)
             return -1;
+
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        strncpy(addr.sun_path, COMP_SOCK, sizeof(addr.sun_path) - 1);
         for (tries = 0; tries < 600; tries++)
         {
-            if (connect(fd, COMP_SOCK) == 0)
+            if (connect(fd, (const struct sockaddr *)&addr,
+                        sizeof(addr)) == 0)
                 break;
             sleep(50);
         }

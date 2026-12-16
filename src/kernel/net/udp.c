@@ -46,9 +46,13 @@ static cs_udp_t *udp_owner(udp_pcb_t *pcb)
 }
 
 static int udp_method_bind(udp_pcb_t *pcb, uint16_t port_host);
+static int udp_method_connect(udp_pcb_t *pcb, uint32_t peer_ip_be,
+                              uint16_t peer_port_host);
+static int udp_method_send(udp_pcb_t *pcb, const void *data, uint32_t len);
 static int udp_method_sendto(udp_pcb_t *pcb, uint32_t dst_ip_be,
                              uint16_t dst_port_host, const void *data,
                              uint32_t len);
+static int udp_method_recv(udp_pcb_t *pcb, void *buf, uint32_t cap);
 static int udp_method_recvfrom(udp_pcb_t *pcb, void *buf, uint32_t cap,
                                uint32_t *src_ip_be,
                                uint16_t *src_port_host);
@@ -58,7 +62,10 @@ static void udp_bind_pcb_methods(udp_pcb_t *pcb, cs_udp_t *owner)
 {
     pcb->owner = owner;
     pcb->bind = udp_method_bind;
+    pcb->connect = udp_method_connect;
+    pcb->send = udp_method_send;
     pcb->sendto = udp_method_sendto;
+    pcb->recv = udp_method_recv;
     pcb->recvfrom = udp_method_recvfrom;
     pcb->close = udp_method_close;
 }
@@ -135,6 +142,30 @@ static int udp_method_bind(udp_pcb_t *pcb, uint16_t port_host)
     return -EADDRINUSE;
 }
 
+/* UDP connect 不建立握手，只记录默认对端，供后续 send()/recv() 语义使用。 */
+static int udp_method_connect(udp_pcb_t *pcb, uint32_t peer_ip_be,
+                              uint16_t peer_port_host)
+{
+    cs_udp_t *udp;
+    uint64_t flags;
+
+    if (pcb == NULL || peer_ip_be == 0 || peer_port_host == 0)
+        return -EINVAL;
+
+    udp = udp_owner(pcb);
+    flags = spin_lock_irqsave(&udp->lock);
+    if (!pcb->used)
+    {
+        spin_unlock_irqrestore(&udp->lock, flags);
+        return -EINVAL;
+    }
+    pcb->peer_ip_be = peer_ip_be;
+    pcb->peer_port = peer_port_host;
+    pcb->connected = 1;
+    spin_unlock_irqrestore(&udp->lock, flags);
+    return 0;
+}
+
 static udp_pcb_t *udp_manager_alloc_pcb(cs_udp_t *self)
 {
     uint64_t flags;
@@ -182,8 +213,21 @@ static void udp_method_close(udp_pcb_t *pcb)
         pcb->head = 0;
         pcb->tail = 0;
         pcb->count = 0;
+        pcb->peer_ip_be = 0;
+        pcb->peer_port = 0;
+        pcb->connected = 0;
     }
     spin_unlock_irqrestore(&udp->lock, flags);
+}
+
+static int udp_method_send(udp_pcb_t *pcb, const void *data, uint32_t len)
+{
+    if (pcb == NULL)
+        return -EINVAL;
+    if (!pcb->connected)
+        return -EDESTADDRREQ;
+
+    return udp_method_sendto(pcb, pcb->peer_ip_be, pcb->peer_port, data, len);
 }
 
 static int udp_method_sendto(udp_pcb_t *pcb, uint32_t dst_ip_be,
@@ -242,27 +286,43 @@ static int udp_method_sendto(udp_pcb_t *pcb, uint32_t dst_ip_be,
     return (int)len;
 }
 
+static int udp_method_recv(udp_pcb_t *pcb, void *buf, uint32_t cap)
+{
+    return udp_method_recvfrom(pcb, buf, cap, NULL, NULL);
+}
+
 static int udp_method_recvfrom(udp_pcb_t *pcb, void *buf, uint32_t cap,
                                uint32_t *src_ip_be,
                                uint16_t *src_port_host)
 {
     cs_udp_t *udp;
     uint64_t flags;
-    uint32_t n;
 
     if (pcb == NULL || buf == NULL)
         return -EINVAL;
 
     udp = udp_owner(pcb);
     flags = spin_lock_irqsave(&udp->lock);
-    if (!pcb->used || pcb->count == 0)
+    if (!pcb->used)
     {
         spin_unlock_irqrestore(&udp->lock, flags);
-        return -EAGAIN;
+        return -EINVAL;
     }
 
+    while (pcb->count != 0)
     {
         const typeof(pcb->rx[0]) *m = &pcb->rx[pcb->head];
+        uint32_t n;
+
+        /* connect() 后只接收默认对端的数据报，其他来源直接丢弃。 */
+        if (pcb->connected &&
+            (m->src_ip_be != pcb->peer_ip_be ||
+             m->src_port != pcb->peer_port))
+        {
+            pcb->head = (uint8_t)((pcb->head + 1u) % UDP_RX_SLOTS);
+            pcb->count--;
+            continue;
+        }
 
         n = m->len < cap ? m->len : cap;
         kernel_memcpy(buf, m->data, n);
@@ -272,9 +332,12 @@ static int udp_method_recvfrom(udp_pcb_t *pcb, void *buf, uint32_t cap,
             *src_port_host = m->src_port;
         pcb->head = (uint8_t)((pcb->head + 1u) % UDP_RX_SLOTS);
         pcb->count--;
+        spin_unlock_irqrestore(&udp->lock, flags);
+        return (int)n;
     }
+
     spin_unlock_irqrestore(&udp->lock, flags);
-    return (int)n;
+    return -EAGAIN;
 }
 
 static void udp_manager_input(cs_udp_t *self, netdev_t *dev,

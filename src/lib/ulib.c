@@ -249,9 +249,9 @@ int accept(int fd)
     return (int)r;
 }
 
-int connect(int fd, const char *name)
+int connect(int fd, const struct sockaddr *addr, socklen_t addrlen)
 {
-    long r = syscall2(SYS_CONNECT, (long)fd, (long)name);
+    long r = syscall3(SYS_CONNECT, (long)fd, (long)addr, (long)addrlen);
 
     if (r < 0)
     {
@@ -261,8 +261,13 @@ int connect(int fd, const char *name)
     return 0;
 }
 
-long sendto(int fd, const void *buf, unsigned long len, int flags,
-            const struct sockaddr *dest_addr, socklen_t addrlen)
+ssize_t send(int fd, const void *buf, size_t len, int flags)
+{
+    return sendto(fd, buf, len, flags, NULL, 0);
+}
+
+ssize_t sendto(int fd, const void *buf, size_t len, int flags,
+               const struct sockaddr *dest_addr, socklen_t addrlen)
 {
     long r = syscall6(SYS_SENDTO, (long)fd, (long)buf, (long)len,
                       (long)flags, (long)dest_addr, (long)addrlen);
@@ -272,11 +277,16 @@ long sendto(int fd, const void *buf, unsigned long len, int flags,
         errno = (int)-r;
         return -1;
     }
-    return r;
+    return (ssize_t)r;
 }
 
-long recvfrom(int fd, void *buf, unsigned long len, int flags,
-              struct sockaddr *src_addr, socklen_t *addrlen)
+ssize_t recv(int fd, void *buf, size_t len, int flags)
+{
+    return recvfrom(fd, buf, len, flags, NULL, NULL);
+}
+
+ssize_t recvfrom(int fd, void *buf, size_t len, int flags,
+                 struct sockaddr *src_addr, socklen_t *addrlen)
 {
     long r = syscall6(SYS_RECVFROM, (long)fd, (long)buf, (long)len,
                       (long)flags, (long)src_addr, (long)addrlen);
@@ -286,7 +296,7 @@ long recvfrom(int fd, void *buf, unsigned long len, int flags,
         errno = (int)-r;
         return -1;
     }
-    return r;
+    return (ssize_t)r;
 }
 
 long chdir(const char *path)

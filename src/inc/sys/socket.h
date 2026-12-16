@@ -60,11 +60,14 @@ static inline uint32_t ntohl(uint32_t value)
     return htonl(value);
 }
 
-/* socket/bind/sendto/recvfrom 与 Linux 形态保持一致；close() 复用 unistd.h。 */
+/* socket/bind/connect/sendto/recvfrom 与 Linux 形态一致；close() 见 unistd.h。 */
 int socket(int domain, int type, int protocol);
 int bind(int fd, const struct sockaddr *addr, socklen_t addrlen);
+int connect(int fd, const struct sockaddr *addr, socklen_t addrlen);
+ssize_t send(int fd, const void *buf, size_t len, int flags);
 ssize_t sendto(int fd, const void *buf, size_t len, int flags,
                const struct sockaddr *dest_addr, socklen_t addrlen);
+ssize_t recv(int fd, void *buf, size_t len, int flags);
 ssize_t recvfrom(int fd, void *buf, size_t len, int flags,
                  struct sockaddr *src_addr, socklen_t *addrlen);
 
