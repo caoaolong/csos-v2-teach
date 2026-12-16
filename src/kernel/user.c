@@ -15,9 +15,9 @@
 
 extern void enter_user(uint64_t rip, uint64_t rsp);
 
-#define ELF_MAX_FILE_SIZE (8ULL * 1024 * 1024)
-#define ELF_MAX_SEGS 16
-#define ELF_MAX_SEG_MEMSZ (16ULL * 1024 * 1024)
+#define ELF_MAX_FILE_SIZE (USER_IMAGE_END - USER_IMAGE_BASE)
+#define ELF_MAX_SEG_MEMSZ (USER_IMAGE_END - USER_IMAGE_BASE)
+#define ELF_MAX_SEGS 32
 
 static void user_halt(const char *msg)
 {
@@ -430,10 +430,15 @@ bad_close:
 
 #define USER_STACK_INIT_PAGES (USER_STACK_INIT_SIZE / PAGE_SIZE)
 
-static void alloc_user_stack(uint64_t stack_phys[USER_STACK_INIT_PAGES])
+static uint64_t *alloc_user_stack(void)
 {
+    uint64_t *stack_phys;
     uint64_t i;
 
+    stack_phys = (uint64_t *)kmalloc(
+        (size_t)USER_STACK_INIT_PAGES * sizeof(uint64_t));
+    if (stack_phys == NULL)
+        user_halt("FATAL: user stack table alloc failed\n");
     for (i = 0; i < USER_STACK_INIT_PAGES; i++)
     {
         uint64_t pa = alloc_page();
@@ -446,6 +451,7 @@ static void alloc_user_stack(uint64_t stack_phys[USER_STACK_INIT_PAGES])
             user_halt("FATAL: map user stack failed\n");
         stack_phys[i] = pa;
     }
+    return stack_phys;
 }
 
 static void stack_copy_to(const uint64_t stack_phys[], uint64_t uoff,
@@ -492,11 +498,12 @@ static void setup_kstack_and_enter(uint64_t rip)
     task_t *self = sched_current();
     void *kstack_page;
     uint64_t kstack_top;
-    uint64_t stack_phys[USER_STACK_INIT_PAGES];
+    uint64_t *stack_phys;
     uint64_t user_rsp;
 
-    alloc_user_stack(stack_phys);
+    stack_phys = alloc_user_stack();
     user_rsp = exec_setup_stack(stack_phys, NULL, 0, NULL, 0);
+    kfree(stack_phys);
 
     if (self == NULL)
         user_halt("FATAL: no current task for init\n");
@@ -563,17 +570,17 @@ void user_enter_init(const char *init_path)
     setup_kstack_and_enter(eimg.entry);
 }
 
-#define EXEC_STACK_BUDGET (PAGE_SIZE - 512)
-
 static uint64_t exec_arg_len(const char *s)
 {
     uint64_t n = 0;
 
     if (s == NULL)
-        return (uint64_t)VFS_PATH_MAX;
-    while (n < (uint64_t)VFS_PATH_MAX && s[n] != '\0')
+        return (uint64_t)-1;
+    while (n <= EXEC_ARG_BUDGET && s[n] != '\0')
         n++;
-    return n >= (uint64_t)VFS_PATH_MAX ? (uint64_t)VFS_PATH_MAX : n + 1;
+    if (n > EXEC_ARG_BUDGET)
+        return (uint64_t)-1;
+    return n + 1;
 }
 
 static uint64_t exec_strings_bytes(char *const args[], int n)
@@ -583,9 +590,11 @@ static uint64_t exec_strings_bytes(char *const args[], int n)
 
     for (i = 0; i < n; i++)
     {
-        total += exec_arg_len(args[i]);
-        if (total > EXEC_STACK_BUDGET)
+        uint64_t len = exec_arg_len(args[i]);
+
+        if (len == (uint64_t)-1 || len > EXEC_ARG_BUDGET - total)
             return (uint64_t)-1;
+        total += len;
     }
     return total;
 }
@@ -595,51 +604,57 @@ static int exec_args_fit(char *const kargv[], int kargc,
 {
     uint64_t a = exec_strings_bytes(kargv, kargc);
     uint64_t b = exec_strings_bytes(kenvp, kenvc);
+    uint64_t ptrs = (uint64_t)(kargc + kenvc + 3) * 8ULL;
 
     if (a == (uint64_t)-1 || b == (uint64_t)-1)
         return -1;
-    if (a + b + (uint64_t)(kargc + kenvc + 3) * 8ULL > EXEC_STACK_BUDGET)
+    if (a > EXEC_ARG_BUDGET - b)
+        return -1;
+    if (a + b > USER_STACK_INIT_SIZE - ptrs)
+        return -1;
+    if (a + b + ptrs + 64ULL > EXEC_STACK_BUDGET)
         return -1;
     return 0;
-}
-
-static uint64_t exec_copy_strings(uint64_t sp, const uint64_t stack_phys[],
-                                  char *const args[], int n, uint64_t uaddr[])
-{
-    int i;
-
-    for (i = 0; i < n; i++)
-    {
-        uint64_t len = exec_arg_len(args[i]);
-
-        sp -= len;
-        stack_copy_to(stack_phys, sp, args[i], len);
-        uaddr[i] = USER_STACK_INIT_BASE + sp;
-    }
-    return sp;
 }
 
 static uint64_t exec_setup_stack(const uint64_t stack_phys[],
                                  char *const kargv[], int kargc,
                                  char *const kenvp[], int kenvc)
 {
-    uint64_t sp = USER_STACK_INIT_SIZE;
-    uint64_t uaddr[EXEC_MAX_ARGS];
-    uint64_t eaddr[EXEC_MAX_ARGS];
+    uint64_t a = exec_strings_bytes(kargv, kargc);
+    uint64_t b = exec_strings_bytes(kenvp, kenvc);
+    uint64_t table_bytes = (uint64_t)(kargc + kenvc + 3) * 8ULL;
+    uint64_t table_off;
+    uint64_t str_off = USER_STACK_INIT_SIZE;
     int i;
 
-    sp = exec_copy_strings(sp, stack_phys, kargv, kargc, uaddr);
-    sp = exec_copy_strings(sp, stack_phys, kenvp, kenvc, eaddr);
-    sp = (sp - (uint64_t)(kargc + kenvc + 3) * 8ULL) & ~15ULL;
-    stack_store64(stack_phys, sp, (uint64_t)kargc);
+    if (a == (uint64_t)-1 || b == (uint64_t)-1 ||
+        a + b + table_bytes > USER_STACK_INIT_SIZE)
+        user_halt("FATAL: exec stack overflow\n");
+    table_off = (USER_STACK_INIT_SIZE - (a + b) - table_bytes) & ~15ULL;
+    stack_store64(stack_phys, table_off, (uint64_t)kargc);
     for (i = 0; i < kargc; i++)
-        stack_store64(stack_phys, sp + (uint64_t)(1 + i) * 8ULL, uaddr[i]);
-    stack_store64(stack_phys, sp + (uint64_t)(1 + kargc) * 8ULL, 0);
+    {
+        uint64_t len = exec_arg_len(kargv[i]);
+
+        str_off -= len;
+        stack_copy_to(stack_phys, str_off, kargv[i], len);
+        stack_store64(stack_phys, table_off + (uint64_t)(1 + i) * 8ULL,
+                      USER_STACK_INIT_BASE + str_off);
+    }
+    stack_store64(stack_phys, table_off + (uint64_t)(1 + kargc) * 8ULL, 0);
     for (i = 0; i < kenvc; i++)
-        stack_store64(stack_phys, sp + (uint64_t)(2 + kargc + i) * 8ULL,
-                      eaddr[i]);
-    stack_store64(stack_phys, sp + (uint64_t)(2 + kargc + kenvc) * 8ULL, 0);
-    return USER_STACK_INIT_BASE + sp;
+    {
+        uint64_t len = exec_arg_len(kenvp[i]);
+
+        str_off -= len;
+        stack_copy_to(stack_phys, str_off, kenvp[i], len);
+        stack_store64(stack_phys, table_off + (uint64_t)(2 + kargc + i) * 8ULL,
+                      USER_STACK_INIT_BASE + str_off);
+    }
+    stack_store64(stack_phys, table_off + (uint64_t)(2 + kargc + kenvc) * 8ULL,
+                  0);
+    return USER_STACK_INIT_BASE + table_off;
 }
 
 int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
@@ -647,11 +662,11 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
                       uint64_t *entry_out, uint64_t *rsp_out)
 {
     elf_image_t eimg;
-    uint64_t stack_phys[USER_STACK_INIT_PAGES];
+    uint64_t *stack_phys;
 
     if (kpath == NULL || kpath[0] == '\0' || entry_out == NULL || rsp_out == NULL)
         return -1;
-    if (kargc < 0 || kargc > EXEC_MAX_ARGS || kenvc < 0 || kenvc > EXEC_MAX_ARGS)
+    if (kargc < 0 || kargc > EXEC_MAX_ARGS || kenvc < 0 || kenvc > EXEC_MAX_ENVP)
         return -1;
     if ((kargc > 0 && kargv == NULL) || (kenvc > 0 && kenvp == NULL))
         return -1;
@@ -669,7 +684,7 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
      * 页面不再预先装载，入口页由第一次取指时的 demand 缺页补上 */
     user_img_install(sched_current(), eimg.segs, eimg.nsegs, kpath, eimg.file);
 
-    alloc_user_stack(stack_phys);
+    stack_phys = alloc_user_stack();
     heap_reset_for_task(sched_current(), eimg.image_end);
     /* exec 后新程序从干净的 FPU 状态开始，避免继承旧程序的 x87/SSE 现场 */
     fpu_state_init(sched_current()->fpu);
@@ -677,5 +692,6 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
 
     *entry_out = eimg.entry;
     *rsp_out = exec_setup_stack(stack_phys, kargv, kargc, kenvp, kenvc);
+    kfree(stack_phys);
     return 0;
 }

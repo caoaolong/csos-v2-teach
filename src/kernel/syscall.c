@@ -1862,12 +1862,20 @@ static const sys_fn_t g_sys_table[SYS_MUNMAP + 1] = {
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))
 
-#define EXEC_ARG_BUNDLE 4096U
+typedef struct exec_argset
+{
+    int argc;
+    int envc;
+    uint32_t used;
+    char *argv[EXEC_MAX_ARGS + 1];
+    char *envp[EXEC_MAX_ENVP + 1];
+    char buf[];
+} exec_argset_t;
 
-static int copy_args_from_user(uint64_t uaddr, char *bundle, char *kptrs[])
+static int copy_args_from_user(uint64_t uaddr, exec_argset_t *set,
+                               char *kptrs[], int max_count, uint32_t *used)
 {
     int n = 0;
-    uint32_t off = 0;
 
     if (uaddr == 0)
         return 0;
@@ -1875,20 +1883,23 @@ static int copy_args_from_user(uint64_t uaddr, char *bundle, char *kptrs[])
     {
         uint64_t base = uaddr + (uint64_t)n * 8ULL;
         uint64_t v;
-        uint32_t i;
+        uint32_t rem;
+        uint32_t len;
 
-        if (n >= EXEC_MAX_ARGS)
+        if (n >= max_count)
             return -1;
         if (copy_from_user(&v, base, sizeof(v)) != 0)
             return -1;
         if (v == 0)
             break;
-        if (off + VFS_PATH_MAX > EXEC_ARG_BUNDLE)
+        if (*used >= (uint32_t)EXEC_ARG_BUDGET)
             return -1;
-        if (copy_str_from_user(v, bundle + off, (uint32_t)VFS_PATH_MAX) != 0)
+        rem = (uint32_t)EXEC_ARG_BUDGET - *used;
+        if (copy_str_from_user(v, set->buf + *used, rem) != 0)
             return -1;
-        kptrs[n++] = bundle + off;
-        off += kernel_strlen(bundle + off) + 1;
+        len = (uint32_t)kernel_strlen(set->buf + *used) + 1u;
+        kptrs[n++] = set->buf + *used;
+        *used += len;
     }
     return n;
 }
@@ -1896,10 +1907,7 @@ static int copy_args_from_user(uint64_t uaddr, char *bundle, char *kptrs[])
 static void do_sys_execve(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
-    char *kabundle;
-    char *kenbundle;
-    char *kargv[EXEC_MAX_ARGS];
-    char *kenvp[EXEC_MAX_ARGS];
+    exec_argset_t *args;
     int kargc;
     int kenvc;
     uint64_t entry;
@@ -1910,29 +1918,32 @@ static void do_sys_execve(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
-    kabundle = (char *)kmalloc(EXEC_ARG_BUNDLE);
-    kenbundle = (char *)kmalloc(EXEC_ARG_BUNDLE);
-    if (kabundle == NULL || kenbundle == NULL)
+    args = (exec_argset_t *)kmalloc(sizeof(*args) + EXEC_ARG_BUDGET);
+    if (args == NULL)
     {
-        if (kabundle != NULL)
-            kfree(kabundle);
-        if (kenbundle != NULL)
-            kfree(kenbundle);
         frame->rax = (uint64_t)-1;
         return;
     }
-    kargc = copy_args_from_user(frame->rsi, kabundle, kargv);
-    kenvc = copy_args_from_user(frame->rdx, kenbundle, kenvp);
+    kernel_memset(args, 0, (uint32_t)sizeof(*args));
+    args->used = 0;
+    kargc = copy_args_from_user(frame->rsi, args, args->argv, EXEC_MAX_ARGS,
+                                &args->used);
+    if (kargc >= 0)
+        kenvc = copy_args_from_user(frame->rdx, args, args->envp,
+                                    EXEC_MAX_ENVP, &args->used);
+    else
+        kenvc = -1;
+    args->argc = kargc;
+    args->envc = kenvc;
     if (kargc < 0 || kenvc < 0 ||
-        user_exec_replace(kpath, kargv, kargc, kenvp, kenvc, &entry, &rsp) != 0)
+        user_exec_replace(kpath, args->argv, kargc, args->envp, kenvc,
+                          &entry, &rsp) != 0)
     {
-        kfree(kabundle);
-        kfree(kenbundle);
+        kfree(args);
         frame->rax = (uint64_t)-1;
         return;
     }
-    kfree(kabundle);
-    kfree(kenbundle);
+    kfree(args);
 
     frame->rip = entry;
     frame->rsp = rsp;
