@@ -1,0 +1,71 @@
+#ifndef CSOS_SYS_SOCKET_H
+#define CSOS_SYS_SOCKET_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <abi.h>
+
+typedef uint32_t socklen_t;
+typedef uint16_t sa_family_t;
+typedef uint16_t in_port_t;
+typedef uint32_t in_addr_t;
+typedef long ssize_t;
+
+struct in_addr
+{
+    in_addr_t s_addr;
+};
+
+struct sockaddr
+{
+    sa_family_t sa_family;
+    char sa_data[14];
+};
+
+struct sockaddr_in
+{
+    sa_family_t sin_family;
+    in_port_t sin_port; /* 网络字节序 */
+    struct in_addr sin_addr;
+    uint8_t sin_zero[8];
+};
+
+struct sockaddr_un
+{
+    sa_family_t sun_family;
+    char sun_path[108];
+};
+
+static inline uint16_t htons(uint16_t value)
+{
+    return (uint16_t)((value << 8) | (value >> 8));
+}
+
+static inline uint16_t ntohs(uint16_t value)
+{
+    return htons(value);
+}
+
+static inline uint32_t htonl(uint32_t value)
+{
+    return ((value & 0x000000FFu) << 24) |
+           ((value & 0x0000FF00u) << 8) |
+           ((value & 0x00FF0000u) >> 8) |
+           ((value & 0xFF000000u) >> 24);
+}
+
+static inline uint32_t ntohl(uint32_t value)
+{
+    return htonl(value);
+}
+
+/* socket/bind/sendto/recvfrom 与 Linux 形态保持一致；close() 复用 unistd.h。 */
+int socket(int domain, int type, int protocol);
+int bind(int fd, const struct sockaddr *addr, socklen_t addrlen);
+ssize_t sendto(int fd, const void *buf, size_t len, int flags,
+               const struct sockaddr *dest_addr, socklen_t addrlen);
+ssize_t recvfrom(int fd, void *buf, size_t len, int flags,
+                 struct sockaddr *src_addr, socklen_t *addrlen);
+
+#endif

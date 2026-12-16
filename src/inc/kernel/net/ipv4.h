@@ -12,6 +12,7 @@
 #define ETH_TYPE_ARP 0x0806u
 #define IPV4_HDR_LEN 20u
 #define IPV4_PROTO_ICMP 1u
+#define IPV4_PROTO_UDP 17u
 #define NET_FRAME_MAX 2048u
 
 /* ---- 字节序与校验和 ---- */

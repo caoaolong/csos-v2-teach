@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <kernel/net/ipv4.h>
 #include <kernel/net/icmp.h>
+#include <kernel/net/udp.h>
 #include <kernel/net/netdev.h>
 
 /* ---- 字节序与校验和 ---- */
@@ -132,10 +133,16 @@ void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us)
     dst = net_rd32(f + 30);
     if (dst != netcfg_our_ip())
         return;
-    if (f[23] != IPV4_PROTO_ICMP)
-        return;
     src = net_rd32(f + 26);
     ttl = f[22];
-    icmp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
-                  (uint16_t)(total - ihl), ttl, total, rx_us);
+    if (f[23] == IPV4_PROTO_ICMP)
+    {
+        icmp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
+                      (uint16_t)(total - ihl), ttl, total, rx_us);
+    }
+    else if (f[23] == IPV4_PROTO_UDP)
+    {
+        udp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
+                     (uint16_t)(total - ihl));
+    }
 }

@@ -122,6 +122,7 @@ cs_window_t *cs_desktop_new_window(cs_desktop_t *desktop)
     w->bw = 0;
     w->bh = 0;
     w->dirty_valid = 0;
+    w->frame_open = 0;
     w->has_content = 0;
     w->damage_shown = 0;
     w->geom_pending = 0;

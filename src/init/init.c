@@ -1,5 +1,6 @@
 #include <unistd.h>
 #include <stdio.h>
+#include <string.h>
 #include <errno.h>
 #include <abi.h>
 #include <comp_ipc.h>
@@ -10,6 +11,8 @@ static int g_spawnfd = -1;
 /* 创建 socketpair 监听端 */
 static void make_spawn_listener()
 {
+    struct sockaddr_un addr;
+
     /* 只允许存在一个监听器 */
     if (g_spawn_listen >= 0)
         return;
@@ -21,7 +24,11 @@ static void make_spawn_listener()
         log_failure("INIT", "spawn socket failed errno=%d\n", errno);
         return;
     }
-    if (bind(g_spawn_listen, COMP_SPAWN_SOCK) != 0)
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, COMP_SPAWN_SOCK, sizeof(addr.sun_path) - 1);
+    if (bind(g_spawn_listen, (const struct sockaddr *)&addr,
+             sizeof(addr)) != 0)
     {
         log_failure("INIT", "spawn bind %s failed errno=%d\n", COMP_SPAWN_SOCK,
                     errno);

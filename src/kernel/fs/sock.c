@@ -1,6 +1,8 @@
 #include <stdbool.h>
+#include <abi.h>
 #include <kernel/fs/sock.h>
 #include <kernel/memory/heap.h>
+#include <kernel/net/udp.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
 
@@ -36,6 +38,7 @@ typedef struct sock_end
     char name[SOCK_NAME_MAX];
     struct sock_end *pending[SOCK_MAX_BACKLOG]; /* listen 队列里的对端 */
     int npending;
+    udp_pcb_t *udp; /* AF_INET/SOCK_DGRAM 端点；非 NULL 时走 UDP 路径 */
 } sock_end_t;
 
 typedef struct sock_listener
@@ -152,6 +155,14 @@ static int sock_close(vfs_file_t *f)
     if (e == NULL)
         return VFS_OK;
     f->priv = NULL;
+
+    if (e->udp != NULL)
+    {
+        e->udp->close(e->udp);
+        e->udp = NULL;
+        kfree(e);
+        return VFS_OK;
+    }
 
     if (e->sh != NULL)
     {
@@ -458,4 +469,72 @@ int sock_connect(vfs_file_t *f, const char *name)
     kfree(e);
     f->priv = ce;
     return VFS_OK;
+}
+
+int sock_udp_create(int flags, vfs_file_t **out)
+{
+    sock_end_t *e;
+    vfs_file_t *f;
+
+    if (out == NULL)
+        return VFS_ERR_INVAL;
+    *out = NULL;
+
+    e = sock_end_new();
+    if (e == NULL)
+        return VFS_ERR_NOMEM;
+    e->udp = udp_pcb_alloc();
+    if (e->udp == NULL)
+    {
+        kfree(e);
+        return VFS_ERR_NOMEM;
+    }
+
+    f = sock_file_new(e, flags);
+    if (f == NULL)
+    {
+        e->udp->close(e->udp);
+        kfree(e);
+        return VFS_ERR_NOMEM;
+    }
+    *out = f;
+    return VFS_OK;
+}
+
+int sock_udp_bind(vfs_file_t *f, uint16_t port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->udp == NULL)
+        return -EINVAL;
+    return e->udp->bind(e->udp, port_host);
+}
+
+int64_t sock_udp_sendto(vfs_file_t *f, const void *data, uint32_t len,
+                        uint32_t dst_ip_be, uint16_t dst_port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver || data == NULL)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->udp == NULL)
+        return -EINVAL;
+    return e->udp->sendto(e->udp, dst_ip_be, dst_port_host, data, len);
+}
+
+int64_t sock_udp_recvfrom(vfs_file_t *f, void *buf, uint32_t cap,
+                          uint32_t *src_ip_be, uint16_t *src_port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver || buf == NULL)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->udp == NULL)
+        return -EINVAL;
+    return e->udp->recvfrom(e->udp, buf, cap, src_ip_be, src_port_host);
 }

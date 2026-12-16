@@ -7,6 +7,7 @@
 
 static bool g_frame_inflight;
 static bool g_expose_pending;
+static bool g_drag_redraw_pending;
 static uint32_t g_focused;
 static int g_ax;
 static int g_ay;
@@ -355,9 +356,10 @@ int main()
             if (h->type == COMP_MSG_FRAME_DONE)
             {
                 g_frame_inflight = 0;
-                if (g_expose_pending)
+                if (g_expose_pending || g_drag_redraw_pending)
                 {
                     g_expose_pending = 0;
+                    g_drag_redraw_pending = 0;
                     if (full_redraw() != 0)
                         goto reconnect;
                     g_frame_inflight = 1;
@@ -370,6 +372,7 @@ int main()
                 long nev = (long)(h->len / sizeof(input_event_t));
                 input_event_t *evs = (input_event_t *)payload;
                 long k;
+                int drag_dirty = 0;
 
                 for (k = 0; k < nev; k++)
                 {
@@ -392,11 +395,7 @@ int main()
                             if (cx < 0)
                                 cx = 0;
                             if (ui_drag_to((uint32_t)cx) != 0)
-                            {
-                                if (full_redraw() != 0)
-                                    goto reconnect;
-                                g_frame_inflight = 1;
-                            }
+                                drag_dirty = 1;
                         }
                     }
                     else if (evs[k].type == INPUT_EV_KEY)
@@ -421,6 +420,17 @@ int main()
                         }
                     }
                 }
+                if (drag_dirty)
+                {
+                    if (g_frame_inflight)
+                        g_drag_redraw_pending = 1;
+                    else
+                    {
+                        if (full_redraw() != 0)
+                            goto reconnect;
+                        g_frame_inflight = 1;
+                    }
+                }
                 sync_cursor();
             }
         }
@@ -429,6 +439,7 @@ int main()
     reconnect:
         g_frame_inflight = 0;
         g_expose_pending = 0;
+        g_drag_redraw_pending = 0;
         if (settings_handshake() != 0)
         {
             exit(1);

@@ -670,26 +670,48 @@ int full_redraw(void)
     cw_sidebar_t sb;
     uint32_t mid_y;
     uint32_t mid_h;
+    int rc = 0;
 
+    if (comp_begin_frame(g_cmdfd) != 0)
+        return -1;
     if (send_fill(0, 0, g_ww, g_wh, FM_BG) != 0)
-        return -1;
+    {
+        rc = -1;
+        goto done;
+    }
     if (draw_toolbar() != 0)
-        return -1;
+    {
+        rc = -1;
+        goto done;
+    }
     mid_y = g_ch;
     mid_h = (g_rows - 2) * g_ch;
     if (mid_h < g_ch)
-        return draw_status_row();
+    {
+        rc = draw_status_row();
+        goto done;
+    }
     layout_sidebar(&sb, mid_y, mid_h);
     if (sb.side_w != 0)
     {
         cw_sidebar_paint(&sb);
         if (draw_content(sb.pane_x, mid_y, sb.pane_w, mid_h) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto done;
+        }
     }
     else
     {
         if (draw_content(0, mid_y, g_ww, mid_h) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto done;
+        }
     }
-    return draw_status_row();
+    rc = draw_status_row();
+done:
+    if (rc == 0 && comp_end_frame(g_cmdfd) != 0)
+        rc = -1;
+    return rc;
 }

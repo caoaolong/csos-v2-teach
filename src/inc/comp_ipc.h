@@ -27,6 +27,8 @@
 #define COMP_MSG_WIN_ASSIGN 8
 #define COMP_MSG_FRAME_DONE 9
 #define COMP_MSG_WIN_CURSOR 10 /* 客户端上报指针形状：1 字节 shape */
+#define COMP_MSG_FRAME_BEGIN 11 /* C->S：开始一批绘制，compositor 暂不上屏 */
+#define COMP_MSG_FRAME_END 12   /* C->S：结束绘制批，compositor 合成并上屏 */
 
 /* 客户端光标形状（与 compositor 的 CURSOR_SHAPE_* 一一对应） */
 #define COMP_CURSOR_ARROW 0
@@ -163,6 +165,18 @@ static inline long comp_send(int fd, uint16_t type, const void *payload,
         memcpy(buf + sizeof(comp_hdr_t), payload, len);
     total = sizeof(comp_hdr_t) + len;
     return comp_write_all(fd, buf, total);
+}
+
+/* 批量绘制：BEGIN 与 END 之间 compositor 只更新窗口后备缓冲，不合成上屏，
+ * 避免客户端分多条 FILL/TEXT 重绘时露出半成品帧。 */
+static inline long comp_begin_frame(int fd)
+{
+    return comp_send(fd, COMP_MSG_FRAME_BEGIN, NULL, 0);
+}
+
+static inline long comp_end_frame(int fd)
+{
+    return comp_send(fd, COMP_MSG_FRAME_END, NULL, 0);
 }
 
 static inline int comp_try_send(int fd, uint16_t type, const void *payload,

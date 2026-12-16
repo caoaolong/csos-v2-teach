@@ -519,8 +519,6 @@ void do_close(cs_window_t *w)
     g_resize_mode = -1;
     if (w->evtfd >= 0)
     {
-        /* CLOSE 是用户主动关窗：给一个很短的发送窗口，尽量让客户端走
-         * 正常 DESTROY/exit 路径，而不是把关闭当成连接断开去重连。 */
         (void)evt_send_fd(w->evtfd, COMP_MSG_CLOSE, NULL, 0);
     }
     win_teardown(w, "closed");
@@ -540,6 +538,7 @@ void do_close(cs_window_t *w)
 
 int ipc_listen()
 {
+    struct sockaddr_un addr;
     int i;
     int rc;
 
@@ -563,7 +562,10 @@ int ipc_listen()
         return -1;
     }
     /* 绑定 socket */
-    rc = bind(g_listenfd, COMP_SOCK);
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, COMP_SOCK, sizeof(addr.sun_path) - 1);
+    rc = bind(g_listenfd, (const struct sockaddr *)&addr, sizeof(addr));
     if (rc != 0)
     {
         log_failure("COMP", "bind %s failed errno=%d\n", COMP_SOCK, errno);
@@ -715,7 +717,11 @@ int ipc_poll_privates()
             busy = 1;
             cw->established = 1;
             cw->eof_grace = 0;
-            if (h->type == COMP_MSG_FILL)
+            if (h->type == COMP_MSG_FRAME_BEGIN)
+                cw->frame_open = 1;
+            else if (h->type == COMP_MSG_FRAME_END)
+                cw->frame_open = 0;
+            else if (h->type == COMP_MSG_FILL)
                 exec_fill(payload);
             else if (h->type == COMP_MSG_TEXT)
                 exec_text(payload, h->len);

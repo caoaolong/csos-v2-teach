@@ -12,6 +12,14 @@ int sock_listen(vfs_file_t *f, int backlog);
 int sock_accept(vfs_file_t *f, vfs_file_t **out);
 int sock_connect(vfs_file_t *f, const char *name);
 
+/* AF_INET/SOCK_DGRAM：UDP 端口与数据报收发。 */
+int sock_udp_create(int flags, vfs_file_t **out);
+int sock_udp_bind(vfs_file_t *f, uint16_t port_host);
+int64_t sock_udp_sendto(vfs_file_t *f, const void *data, uint32_t len,
+                        uint32_t dst_ip_be, uint16_t dst_port_host);
+int64_t sock_udp_recvfrom(vfs_file_t *f, void *buf, uint32_t cap,
+                          uint32_t *src_ip_be, uint16_t *src_port_host);
+
 extern const fs_driver_t sock_driver;
 
 #endif

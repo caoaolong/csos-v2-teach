@@ -5,6 +5,7 @@
 #include <stat.h>
 #include <icmp.h>
 #include <netcfg.h>
+#include <sys/socket.h>
 
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);
@@ -44,9 +45,8 @@ long pipe(int fds[2]);
 /* 已连接的 Unix 域 socket 对（AF_UNIX + SOCK_SEQPACKET）；成功 0，失败 -1 */
 long socketpair(int domain, int type, int protocol, int sv[2]);
 
-/* AF_UNIX SOCK_SEQPACKET 命名服务：socket/bind/listen/accept/connect */
-int socket(int domain, int type, int protocol);
-int bind(int fd, const char *name);
+/* AF_UNIX SOCK_SEQPACKET 命名服务：listen/accept/connect。
+ * socket/bind/sendto/recvfrom 声明在 <sys/socket.h>。 */
 int listen(int fd, int backlog);
 int accept(int fd);
 int connect(int fd, const char *name);

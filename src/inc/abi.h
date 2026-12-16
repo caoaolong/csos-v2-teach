@@ -42,6 +42,9 @@
 #define SYS_LISTEN 37
 #define SYS_ACCEPT 38
 #define SYS_CONNECT 39
+/* 40 曾用于自定义 udp_bind，标准 bind(fd, sockaddr*, len) 复用 SYS_BIND。 */
+#define SYS_SENDTO 41
+#define SYS_RECVFROM 42
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1
@@ -62,7 +65,9 @@
 #define O_DIRECTORY 0x1000
 
 #define AF_UNIX 1
+#define AF_INET 2
 #define SOCK_SEQPACKET 5
+#define SOCK_DGRAM 2
 #define SOCK_NONBLOCK 0x800
 
 #define SEEK_SET 0
@@ -88,5 +93,7 @@
 #define ENOTSUP 95
 #define ETIMEDOUT 110
 #define ENETUNREACH 101
+#define EADDRINUSE 98
+#define EMSGSIZE 90
 
 #endif

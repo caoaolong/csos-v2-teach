@@ -35,6 +35,22 @@ static long syscall3(long num, long a, long b, long c)
     return ret;
 }
 
+static long syscall6(long num, long a, long b, long c, long d, long e,
+                     long f)
+{
+    register long rcx asm("rcx") = d;
+    register long r8 asm("r8") = e;
+    register long r9 asm("r9") = f;
+    long ret;
+
+    __asm__ volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(num), "D"(a), "S"(b), "d"(c), "r"(rcx), "r"(r8), "r"(r9)
+        : "memory");
+    return ret;
+}
+
 long write(int fd, const void *buf, unsigned long len)
 {
     long r = syscall3(SYS_WRITE, (long)fd, (long)buf, (long)len);
@@ -197,9 +213,9 @@ int socket(int domain, int type, int protocol)
     return (int)r;
 }
 
-int bind(int fd, const char *name)
+int bind(int fd, const struct sockaddr *addr, socklen_t addrlen)
 {
-    long r = syscall2(SYS_BIND, (long)fd, (long)name);
+    long r = syscall3(SYS_BIND, (long)fd, (long)addr, (long)addrlen);
 
     if (r < 0)
     {
@@ -243,6 +259,34 @@ int connect(int fd, const char *name)
         return -1;
     }
     return 0;
+}
+
+long sendto(int fd, const void *buf, unsigned long len, int flags,
+            const struct sockaddr *dest_addr, socklen_t addrlen)
+{
+    long r = syscall6(SYS_SENDTO, (long)fd, (long)buf, (long)len,
+                      (long)flags, (long)dest_addr, (long)addrlen);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
+}
+
+long recvfrom(int fd, void *buf, unsigned long len, int flags,
+              struct sockaddr *src_addr, socklen_t *addrlen)
+{
+    long r = syscall6(SYS_RECVFROM, (long)fd, (long)buf, (long)len,
+                      (long)flags, (long)src_addr, (long)addrlen);
+
+    if (r < 0)
+    {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
 }
 
 long chdir(const char *path)

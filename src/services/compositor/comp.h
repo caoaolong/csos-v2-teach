@@ -48,6 +48,7 @@ struct cs_window
     uint32_t bh;             /* 后备高（像素，应 == win.h） */
     comp_rect_t dirty;       /* 脏包围盒（客户区坐标），dirty_valid 时有效 */
     bool dirty_valid;        /* 有未合成的脏区 */
+    bool frame_open;         /* 收到了 FRAME_BEGIN，尚未收到 FRAME_END */
     bool has_content;        /* 收到过第一笔客户绘制，可合成 */
     bool damage_shown;       /* 本轮 present 已上屏脏区，待发 FRAME_DONE */
     bool geom_pending;       /* 挪动/缩放后待补发的 WIN_GEOM（非阻塞，可合并） */

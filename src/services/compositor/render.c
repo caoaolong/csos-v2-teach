@@ -1483,7 +1483,7 @@ static void composite_win(cs_window_t *w)
     int k;
 
     if (w == NULL || w->minimized || w->buf == NULL || !w->has_content ||
-        !w->dirty_valid)
+        !w->dirty_valid || w->frame_open)
         return;
     n = clip_visible(w, w->win.x, w->win.y, w->win.w, w->win.h);
     for (k = 0; k < n; k++)

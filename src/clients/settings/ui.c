@@ -953,37 +953,61 @@ int full_redraw(void)
     uint32_t w;
     uint32_t modes_y0;
     uint32_t apply_y;
+    int rc = 0;
 
     if (g_rows < 4)
         return -1;
-    if (send_fill(0, 0, g_ww, g_wh, SET_BG) != 0)
+    if (comp_begin_frame(g_cmdfd) != 0)
         return -1;
+    if (send_fill(0, 0, g_ww, g_wh, SET_BG) != 0)
+    {
+        rc = -1;
+        goto done;
+    }
     layout_sidebar(&sb);
     cw_sidebar_paint(&sb);
     pad = g_cw;
     x0 = sb.pane_x + pad;
     if (x0 >= g_ww)
-        return 0;
+        goto done;
     w = g_ww > x0 + pad ? g_ww - x0 - pad : g_ww - x0;
     if (draw_title(x0, sb.pane_y) != 0)
-        return -1;
+    {
+        rc = -1;
+        goto done;
+    }
     if (g_section == 0)
     {
         g_nrows = (int)SET_NMODES + 1;
         modes_y0 = sb.pane_y + 2 * g_ch;
         if (draw_modes(x0, modes_y0, w) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto done;
+        }
         apply_y = modes_y0 + (uint32_t)SET_NMODES * g_ch + g_ch / 2;
         if (draw_apply(x0, apply_y) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto done;
+        }
     }
     else
     {
         g_nrows = 2 + NET_NFIELDS + 1;
         if (draw_network(x0, sb.pane_y, w) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto done;
+        }
     }
     if (draw_status((g_rows - 1) * g_ch) != 0)
-        return -1;
-    return 0;
+    {
+        rc = -1;
+        goto done;
+    }
+done:
+    if (rc == 0 && comp_end_frame(g_cmdfd) != 0)
+        rc = -1;
+    return rc;
 }
