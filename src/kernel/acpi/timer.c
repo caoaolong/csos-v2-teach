@@ -6,7 +6,7 @@
 #include <kernel/sched.h>
 #include <kernel/gfx/console.h>
 #include <kernel/net/netdev.h>
-#include <kernel/net/net_input.h>
+#include <kernel/net/net_stack.h>
 
 static uint32_t g_timer_hz = APIC_TIMER_DEFAULT_HZ;
 
@@ -32,7 +32,7 @@ void handler_timer(exception_frame_t *frame)
         {
             netdev_t *nd = netdev_get(i);
 
-            net_input_tick(nd);
+            net_stack_poll(nd);
         }
     }
     sched_wake_sleepers();

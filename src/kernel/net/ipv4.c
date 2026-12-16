@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <kernel/net/ipv4.h>
+#include <kernel/net/net_stack.h>
 #include <kernel/net/icmp.h>
 #include <kernel/net/udp.h>
 #include <kernel/net/netdev.h>
@@ -52,15 +53,18 @@ uint16_t net_checksum(const uint8_t *p, uint32_t len, uint16_t init)
 
 /* ---- 发送 ---- */
 
-int ipv4_fill_frame(uint8_t *f, uint32_t cap, const uint8_t src_mac[6],
-                    const uint8_t dst_mac[6], uint32_t src_ip, uint32_t dst_ip,
-                    uint16_t ip_id, uint8_t proto, uint8_t ttl,
-                    uint16_t payload_len)
+static int ipv4_method_fill_frame(cs_ipv4_t *self, uint8_t *f, uint32_t cap,
+                                  const uint8_t src_mac[6],
+                                  const uint8_t dst_mac[6], uint32_t src_ip,
+                                  uint32_t dst_ip, uint16_t ip_id,
+                                  uint8_t proto, uint8_t ttl,
+                                  uint16_t payload_len)
 {
     uint32_t total;
     uint32_t frame_len;
     uint32_t i;
 
+    (void)self;
     if (f == NULL || src_mac == NULL || dst_mac == NULL ||
         cap < ETH_MIN_FRAME_LEN)
         return -1;
@@ -95,10 +99,12 @@ int ipv4_fill_frame(uint8_t *f, uint32_t cap, const uint8_t src_mac[6],
     return (int)frame_len;
 }
 
-void ipv4_reply_inplace(uint8_t *f, uint8_t ihl, uint8_t ttl)
+static void ipv4_method_reply_inplace(cs_ipv4_t *self, uint8_t *f,
+                                      uint8_t ihl, uint8_t ttl)
 {
     uint32_t tmp = net_rd32(f + 26);
 
+    (void)self;
     net_wr32(f + 26, net_rd32(f + 30));
     net_wr32(f + 30, tmp);
     f[22] = ttl;
@@ -108,7 +114,8 @@ void ipv4_reply_inplace(uint8_t *f, uint8_t ihl, uint8_t ttl)
 
 /* ---- 接收 ---- */
 
-void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us)
+static void ipv4_method_on_frame(cs_ipv4_t *self, netdev_t *dev, uint8_t *f,
+                                 uint64_t n, uint64_t rx_us)
 {
     uint8_t ver_ihl;
     uint8_t ihl;
@@ -117,6 +124,7 @@ void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us)
     uint32_t src;
     uint32_t dst;
 
+    (void)self;
     if (dev == NULL || f == NULL || n < ETH_HDR_LEN + IPV4_HDR_LEN)
         return;
     ver_ihl = f[14];
@@ -137,12 +145,38 @@ void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us)
     ttl = f[22];
     if (f[23] == IPV4_PROTO_ICMP)
     {
-        icmp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
-                      (uint16_t)(total - ihl), ttl, total, rx_us);
+        g_icmp.input(&g_icmp, dev, f, src, ETH_HDR_LEN + ihl,
+                     (uint16_t)(total - ihl), ttl, total, rx_us);
     }
     else if (f[23] == IPV4_PROTO_UDP)
     {
         udp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
                      (uint16_t)(total - ihl));
     }
+}
+
+void cs_ipv4_init(cs_ipv4_t *self)
+{
+    self->fill_frame = ipv4_method_fill_frame;
+    self->reply_inplace = ipv4_method_reply_inplace;
+    self->input = ipv4_method_on_frame;
+}
+
+int ipv4_fill_frame(uint8_t *f, uint32_t cap, const uint8_t src_mac[6],
+                    const uint8_t dst_mac[6], uint32_t src_ip,
+                    uint32_t dst_ip, uint16_t ip_id, uint8_t proto,
+                    uint8_t ttl, uint16_t payload_len)
+{
+    return g_ipv4.fill_frame(&g_ipv4, f, cap, src_mac, dst_mac, src_ip,
+                             dst_ip, ip_id, proto, ttl, payload_len);
+}
+
+void ipv4_reply_inplace(uint8_t *f, uint8_t ihl, uint8_t ttl)
+{
+    g_ipv4.reply_inplace(&g_ipv4, f, ihl, ttl);
+}
+
+void ipv4_on_frame(netdev_t *dev, uint8_t *f, uint64_t n, uint64_t rx_us)
+{
+    g_ipv4.input(&g_ipv4, dev, f, n, rx_us);
 }

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <kernel/net/netdev.h>
+#include <kernel/spinlock.h>
 
 #define UDP_HDR_LEN 8u
 #define UDP_IP_PROTO 17u
@@ -14,6 +15,7 @@
 #define UDP_EPHEMERAL_MAX 60000u
 
 typedef struct udp_pcb udp_pcb_t;
+typedef struct cs_udp cs_udp_t;
 
 struct udp_pcb
 {
@@ -23,6 +25,8 @@ struct udp_pcb
     uint8_t tail;
     uint8_t count;
 
+    cs_udp_t *owner;
+
     struct
     {
         uint32_t src_ip_be;
@@ -31,7 +35,6 @@ struct udp_pcb
         uint8_t data[UDP_MAX_PAYLOAD];
     } rx[UDP_RX_SLOTS];
 
-    /* 实例方法：首参固定为 PCB 自身，不额外定义函数指针类型别名。 */
     int (*bind)(udp_pcb_t *self, uint16_t port_host);
     int (*sendto)(udp_pcb_t *self, uint32_t dst_ip_be, uint16_t dst_port_host,
                   const void *data, uint32_t len);
@@ -39,6 +42,23 @@ struct udp_pcb
                     uint32_t *src_ip_be, uint16_t *src_port_host);
     void (*close)(udp_pcb_t *self);
 };
+
+/* UDP 协议管理器：PCB 表、接收锁、临时端口和 IP ID。 */
+struct cs_udp
+{
+    udp_pcb_t pcbs[UDP_PCB_MAX];
+    spinlock_t lock;
+    uint16_t ip_id;
+    uint16_t ephemeral_next;
+
+    void (*init)(cs_udp_t *self);
+    udp_pcb_t *(*alloc_pcb)(cs_udp_t *self);
+    void (*input)(cs_udp_t *self, netdev_t *dev, const uint8_t *frame,
+                  uint32_t src_ip_be, uint16_t udp_offset,
+                  uint16_t udp_len);
+};
+
+void cs_udp_init(cs_udp_t *self);
 
 void udp_init(void);
 
