@@ -644,7 +644,9 @@ static void do_sys_fork(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
-    if (vmm_clone_user_range(pgdir, cur->pgdir, USER_IMAGE_BASE, USER_IMAGE_END) != 0)
+    if (vmm_clone_user_range(pgdir, cur->pgdir, USER_IMAGE_BASE, USER_IMAGE_END) != 0 ||
+        vmm_clone_user_mapping(pgdir, cur->pgdir, USER_STACK_LIMIT,
+                               USER_STACK_MAX_SIZE) != 0)
     {
         vmm_free_user_pml4(pgdir, USER_IMAGE_BASE, USER_IMAGE_END);
         task_abort_fork(child);

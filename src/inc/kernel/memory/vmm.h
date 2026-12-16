@@ -34,6 +34,9 @@ int vmm_handle_cow_fault(uint64_t cr2, uint64_t err);
 
 int vmm_handle_demand_fault(uint64_t cr2, uint64_t err);
 
+/* 用户栈向下扩展缺页处理：满足 [USER_STACK_LIMIT, USER_STACK_TOP) 内未驻留页 */
+int vmm_handle_stack_fault(uint64_t cr2, uint64_t err);
+
 int vmm_user_page_ok(uint64_t vaddr, int for_write);
 
 /* 地址是否属于允许用户访问的虚拟区间（映像/栈/堆或 mmap 区） */

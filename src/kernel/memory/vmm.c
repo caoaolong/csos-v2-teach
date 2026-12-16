@@ -766,7 +766,8 @@ void vmm_flush_tlb_all()
 int vmm_user_addr_valid(uint64_t vaddr)
 {
     return (vaddr >= USER_IMAGE_BASE && vaddr < USER_IMAGE_END) ||
-           (vaddr >= USER_MMAP_BASE && vaddr < USER_MMAP_END);
+           (vaddr >= USER_MMAP_BASE && vaddr < USER_MMAP_END) ||
+           (vaddr >= USER_STACK_LIMIT && vaddr < USER_STACK_TOP);
 }
 
 int vmm_user_page_ok(uint64_t vaddr, int for_write)
@@ -950,6 +951,34 @@ int vmm_handle_demand_fault(uint64_t cr2, uint64_t err)
             free_page(np);
             return -1;
         }
+    }
+    return 0;
+}
+
+/* 栈向下按需求页扩展：仅对区间 [USER_STACK_LIMIT, USER_STACK_TOP) 内
+ * 尚未驻留的页补一页可写零页；低于下限的访问仍由异常路径杀进程。 */
+int vmm_handle_stack_fault(uint64_t cr2, uint64_t err)
+{
+    task_t *cur = sched_current();
+    uint64_t page_va;
+    uint64_t pa;
+
+    if (cur == NULL || cur->pgdir == NULL)
+        return -1;
+    if (err & 0x1) /* 已映射页的权限/COW 故障不归栈扩展处理 */
+        return -1;
+    page_va = cr2 & ~(PAGE_SIZE - 1);
+    if (page_va < USER_STACK_LIMIT || page_va >= USER_STACK_TOP)
+        return -1;
+    pa = alloc_page();
+    if (pa == 0 || pa == PMM_INVALID_ADDR)
+        return -1;
+    kernel_memset((void *)(uintptr_t)pa, 0, (uint32_t)PAGE_SIZE);
+    if (map_page_in(cur->pgdir, page_va, pa,
+                    PTE_PRESENT | PTE_USER | PTE_WRITABLE) != 0)
+    {
+        free_page(pa);
+        return -1;
     }
     return 0;
 }

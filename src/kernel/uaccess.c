@@ -19,7 +19,8 @@ int user_range_ok(uint64_t uaddr, uint64_t len)
     if (uaddr + len < uaddr) /* 回绕 */
         return 0;
     return user_range_in(USER_IMAGE_BASE, USER_IMAGE_END, uaddr, len) ||
-           user_range_in(USER_MMAP_BASE, USER_MMAP_END, uaddr, len);
+           user_range_in(USER_MMAP_BASE, USER_MMAP_END, uaddr, len) ||
+           user_range_in(USER_STACK_LIMIT, USER_STACK_TOP, uaddr, len);
 }
 
 /* 确认一页可以访问：已映射直接用；不在场则按需求分页规则补上
@@ -30,7 +31,8 @@ static int user_page_ready(uint64_t vaddr, int for_write)
     if (vmm_user_page_ok(vaddr, for_write))
         return 0;
     /* err 位：P=0（页不在场）| U=1（用户访问）| W=for_write */
-    if (vmm_handle_demand_fault(vaddr, for_write ? 0x6 : 0x4) != 0)
+    if (vmm_handle_demand_fault(vaddr, for_write ? 0x6 : 0x4) != 0 &&
+        vmm_handle_stack_fault(vaddr, for_write ? 0x6 : 0x4) != 0)
         return -EFAULT;
     /* 补上的页可能只读（.rodata 之类），写它仍会缺页，必须再确认权限 */
     if (for_write && !vmm_user_page_ok(vaddr, 1))

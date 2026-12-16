@@ -223,6 +223,8 @@ void handler_page(exception_frame_t *frame)
         return;
     if (vmm_handle_demand_fault(cr2, frame->error_code) == 0)
         return;
+    if (vmm_handle_stack_fault(cr2, frame->error_code) == 0)
+        return;
     /* 用户态无法恢复的缺页：越界、写只读页、执行不可执行页——杀该任务即可 */
     if (frame_from_user(frame))
         exception_kill_user(frame, "page");
