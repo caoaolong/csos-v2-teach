@@ -563,6 +563,7 @@ void task_abort_fork(task_t *t)
 {
     if (t == NULL)
         return;
+    user_mmap_release(t);
     user_img_release(t);
     if (t->kstack_page != NULL)
         free_pages((uint64_t)(uintptr_t)t->kstack_page, USER_KSTACK_PAGES);
@@ -587,6 +588,7 @@ void task_enqueue(task_t *t)
 
 static void task_destroy(task_t *z)
 {
+    user_mmap_release(z);
     user_img_release(z);
     if (z->pgdir != NULL)
         vmm_free_user_pml4(z->pgdir, USER_IMAGE_BASE, USER_IMAGE_END);

@@ -36,7 +36,17 @@ int vmm_handle_demand_fault(uint64_t cr2, uint64_t err);
 
 int vmm_user_page_ok(uint64_t vaddr, int for_write);
 
+/* 地址是否属于允许用户访问的虚拟区间（映像/栈/堆或 mmap 区） */
+int vmm_user_addr_valid(uint64_t vaddr);
+
 void vmm_flush_tlb_all(void);
+
+/* mmap/munmap 支持：映射匿名零页、解除映射、fork 时 COW 克隆 */
+int vmm_map_user_anon(uint64_t *pml4, uint64_t start, uint64_t length,
+                      int writable);
+void vmm_unmap_user_mapping(uint64_t *pml4, uint64_t start, uint64_t length);
+int vmm_clone_user_mapping(uint64_t *dst_pml4, uint64_t *src_pml4,
+                           uint64_t start, uint64_t length);
 
 void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end);
 

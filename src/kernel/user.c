@@ -135,6 +135,56 @@ int user_img_inherit(task_t *child, task_t *parent)
  * 段内容、不映射任何页）。逐项检查沿用此前装载时的全部边界规则：
  * filesz<=memsz、段文件范围不越 EOF、vaddr 落在用户映像窗内且不与
  * framebuffer 窗口重叠，并要求 e_entry 落在某个 LOAD 段里。 */
+void user_mmap_release(task_t *t)
+{
+    mmap_region_t *r;
+
+    if (t == NULL)
+        return;
+    r = t->mmap_regions;
+    t->mmap_regions = NULL;
+    while (r != NULL)
+    {
+        mmap_region_t *next = r->next;
+
+        kfree(r);
+        r = next;
+    }
+}
+
+int user_mmap_clone(task_t *child, task_t *parent)
+{
+    mmap_region_t *r;
+    mmap_region_t *tail = NULL;
+
+    if (child == NULL || parent == NULL)
+        return -1;
+    child->mmap_regions = NULL;
+    for (r = parent->mmap_regions; r != NULL; r = r->next)
+    {
+        mmap_region_t *n = (mmap_region_t *)kmalloc(sizeof(*n));
+
+        if (n == NULL)
+            goto fail;
+        n->start = r->start;
+        n->length = r->length;
+        n->prot = r->prot;
+        n->next = NULL;
+        if (tail != NULL)
+            tail->next = n;
+        else
+            child->mmap_regions = n;
+        tail = n;
+        if (vmm_clone_user_mapping(child->pgdir, parent->pgdir, r->start,
+                                   r->length) != 0)
+            goto fail;
+    }
+    return 0;
+fail:
+    user_mmap_release(child);
+    return -1;
+}
+
 static int elf_collect_segs(const elf64_ehdr_t *e, const elf64_phdr_t *ph,
                             uint64_t file_size, img_seg_t *segs,
                             uint32_t max_segs, uint32_t *nsegs_out,
@@ -167,6 +217,14 @@ static int elf_collect_segs(const elf64_ehdr_t *e, const elf64_phdr_t *ph,
             ph[i].p_offset + ph[i].p_filesz < ph[i].p_offset)
         {
             log_failure("USER", "ELF segment past EOF\n");
+            return -1;
+        }
+        if (ph[i].p_vaddr < USER_STACK_TOP)
+        {
+            log_failure("USER", "ELF vaddr=0x%llx overlaps stack [0x%llx, 0x%llx)\n",
+                        (unsigned long long)ph[i].p_vaddr,
+                        (unsigned long long)USER_STACK_VADDR,
+                        (unsigned long long)USER_STACK_TOP);
             return -1;
         }
         if (!user_range_ok(ph[i].p_vaddr, ph[i].p_memsz))
@@ -566,6 +624,7 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
         return -1;
 
     log_success("USER", "exec '%s'\n", kpath);
+    user_mmap_release(sched_current());
     unmap_user_range(USER_IMAGE_BASE, USER_IMAGE_END);
     vmm_clear_user_high(sched_current()->pgdir);
 

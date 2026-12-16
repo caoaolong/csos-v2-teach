@@ -100,6 +100,75 @@ static uint64_t *get_or_alloc_table(uint64_t *parent, uint64_t index)
     return (uint64_t *)page;
 }
 
+/* 取/建用户页表路径：创建的中间表项带 PTE_USER，避免内核共享表被误标。 */
+static uint64_t *ensure_user_table(uint64_t *parent, uint64_t index, int create)
+{
+    uint64_t e = parent[index];
+    uint64_t pa;
+    uint64_t *table;
+
+    if (e & PTE_PRESENT)
+    {
+        if (e & PTE_HUGE)
+            return NULL;
+        if (create)
+            parent[index] |= PTE_USER;
+        return table_from_entry(e);
+    }
+    if (!create)
+        return NULL;
+    pa = alloc_page();
+    if (pa == 0 || pa == PMM_INVALID_ADDR)
+        return NULL;
+    table = (uint64_t *)(uintptr_t)pa;
+    kernel_memset(table, 0, (uint32_t)PAGE_SIZE);
+    parent[index] = (pa & PTE_ADDR_MASK) | PTE_PRESENT | PTE_WRITABLE |
+                    PTE_USER;
+    return table;
+}
+
+static uint64_t *vmm_pte_slot(uint64_t *pml4, uint64_t vaddr, int create)
+{
+    uint64_t *pdpt;
+    uint64_t *pd;
+    uint64_t *pt;
+
+    if (pml4 == NULL)
+        return NULL;
+    pdpt = ensure_user_table(pml4, (vaddr >> 39) & 0x1FF, create);
+    if (pdpt == NULL)
+        return NULL;
+    pd = ensure_user_table(pdpt, (vaddr >> 30) & 0x1FF, create);
+    if (pd == NULL)
+        return NULL;
+    pt = ensure_user_table(pd, (vaddr >> 21) & 0x1FF, create);
+    if (pt == NULL)
+        return NULL;
+    return &pt[(vaddr >> 12) & 0x1FF];
+}
+
+static void unmap_user_pages_in(uint64_t *pml4, uint64_t start, uint64_t end)
+{
+    uint64_t va;
+
+    if (pml4 == NULL)
+        return;
+    start &= ~(PAGE_SIZE - 1);
+    for (va = start; va < end; va += PAGE_SIZE)
+    {
+        uint64_t *pte = vmm_pte_slot(pml4, va, 0);
+
+        if (pte == NULL || !(*pte & PTE_PRESENT))
+            continue;
+        if ((*pte & PTE_USER) && !(*pte & PTE_GLOBAL))
+            pmm_put_page(*pte & PTE_ADDR_MASK);
+        *pte = 0;
+        invlpg(va);
+        if (va + PAGE_SIZE < va)
+            break;
+    }
+}
+
 static uint64_t g_fb_base;
 static uint64_t g_fb_size;
 static uint32_t g_fb_width;
@@ -348,6 +417,7 @@ void unmap_user_range(uint64_t start, uint64_t end)
 
     if (root == NULL)
         return;
+    /* 高地址用户映射（如 mmap 页）由显式 pml4 版本处理，这里只服务低地址映像。 */
     start &= ~(PAGE_SIZE - 1);
     for (va = start; va < end; va += PAGE_SIZE)
     {
@@ -386,6 +456,109 @@ void unmap_user_range(uint64_t start, uint64_t end)
         pt[(va >> 12) & 0x1FF] = 0;
         invlpg(va);
     }
+}
+
+/* 为当前进程在 mmap 区预留页表并映射匿名零页；半途失败回滚已分配页。 */
+int vmm_map_user_anon(uint64_t *pml4, uint64_t start, uint64_t length,
+                      int writable)
+{
+    uint64_t end;
+    uint64_t va;
+
+    if (pml4 == NULL || length == 0 ||
+        (start & (PAGE_SIZE - 1)) != 0 || (length & (PAGE_SIZE - 1)) != 0)
+        return -1;
+    end = start + length;
+    if (end < start)
+        return -1;
+    for (va = start; va < end; va += PAGE_SIZE)
+    {
+        uint64_t *pte = vmm_pte_slot(pml4, va, 1);
+        uint64_t pa;
+
+        if (pte == NULL)
+            goto fail;
+        if (*pte & PTE_PRESENT)
+            goto fail;
+        pa = alloc_page();
+        if (pa == 0 || pa == PMM_INVALID_ADDR)
+            goto fail;
+        kernel_memset((void *)(uintptr_t)pa, 0, (uint32_t)PAGE_SIZE);
+        *pte = (pa & PTE_ADDR_MASK) | PTE_PRESENT | PTE_USER |
+               (writable ? PTE_WRITABLE : 0);
+        invlpg(va);
+    }
+    return 0;
+fail:
+    unmap_user_pages_in(pml4, start, va);
+    return -1;
+}
+
+void vmm_unmap_user_mapping(uint64_t *pml4, uint64_t start, uint64_t length)
+{
+    uint64_t end;
+
+    if (pml4 == NULL || length == 0)
+        return;
+    start &= ~(PAGE_SIZE - 1);
+    end = (start + length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    if (end <= start)
+        return;
+    unmap_user_pages_in(pml4, start, end);
+}
+
+/* fork 时把 mmap 页共享给子进程，并给双方打上 COW 只读位。 */
+int vmm_clone_user_mapping(uint64_t *dst_pml4, uint64_t *src_pml4,
+                           uint64_t start, uint64_t length)
+{
+    uint64_t end;
+    uint64_t va;
+    uint64_t max_phys;
+
+    if (dst_pml4 == NULL || src_pml4 == NULL || length == 0 ||
+        (start & (PAGE_SIZE - 1)) != 0 || (length & (PAGE_SIZE - 1)) != 0)
+        return -1;
+    end = start + length;
+    if (end < start)
+        return -1;
+    max_phys = pmm_total_pages() * PAGE_SIZE;
+    for (va = start; va < end; va += PAGE_SIZE)
+    {
+        uint64_t *spte = vmm_pte_slot(src_pml4, va, 0);
+        uint64_t *dpte;
+        uint64_t le;
+        uint64_t phys;
+
+        if (spte == NULL || !(*spte & PTE_PRESENT))
+            continue;
+        le = *spte;
+        if (!(le & PTE_USER) || (le & PTE_GLOBAL))
+            continue;
+        dpte = vmm_pte_slot(dst_pml4, va, 1);
+        if (dpte == NULL)
+            return -1;
+        phys = le & PTE_ADDR_MASK;
+        if (phys < max_phys)
+        {
+            pmm_ref_inc(phys);
+            if ((le & PTE_WRITABLE) || (le & PTE_COW))
+            {
+                uint64_t shared = (le & ~PTE_WRITABLE) | PTE_COW;
+
+                *spte = shared;
+                *dpte = shared;
+            }
+            else
+            {
+                *dpte = le;
+            }
+        }
+        else
+        {
+            *dpte = le;
+        }
+    }
+    return 0;
 }
 
 void init_vmm(boot_info_t *boot)
@@ -590,6 +763,12 @@ void vmm_flush_tlb_all()
     flush_tlb_all();
 }
 
+int vmm_user_addr_valid(uint64_t vaddr)
+{
+    return (vaddr >= USER_IMAGE_BASE && vaddr < USER_IMAGE_END) ||
+           (vaddr >= USER_MMAP_BASE && vaddr < USER_MMAP_END);
+}
+
 int vmm_user_page_ok(uint64_t vaddr, int for_write)
 {
     task_t *cur = sched_current();
@@ -597,7 +776,7 @@ int vmm_user_page_ok(uint64_t vaddr, int for_write)
     uint64_t *tbl;
     uint64_t e;
 
-    if (vaddr < USER_IMAGE_BASE || vaddr >= USER_IMAGE_END)
+    if (!vmm_user_addr_valid(vaddr))
         return 0;
     root = (cur != NULL && cur->pgdir != NULL) ? cur->pgdir : vmm_active_pml4();
     if (root == NULL)
@@ -651,7 +830,7 @@ int vmm_handle_cow_fault(uint64_t cr2, uint64_t err)
 
     if (cur == NULL || cur->pgdir == NULL)
         return -1;
-    if (cr2 < USER_IMAGE_BASE || cr2 >= USER_IMAGE_END)
+    if (!vmm_user_addr_valid(cr2))
         return -1;
     /* 只接管"已映射页上的写访问"（P=1 且 W=1）；其余交给原有异常路径 */
     if ((err & 0x3) != 0x3)

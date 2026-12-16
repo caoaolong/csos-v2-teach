@@ -38,6 +38,7 @@ typedef struct task
     struct vfs_file *img_file; /* 打开的映像句柄；fork 时不传子（子为 NULL，待自开） */
     uint64_t heap_base;      /* 用户堆下界（映像+固定栈页之上，按页对齐，只增不减直到 exec） */
     uint64_t heap_brk;       /* 用户堆当前顶；已映射 == [heap_base, ALIGN_UP(heap_brk)) */
+    struct mmap_region *mmap_regions; /* mmap 区域链表（按 start 排序） */
     void *kstack_page;       /* 用户任务的内核栈页（含 trap 帧） */
     uint64_t kstack_top;
     int exit_code;  /* ZOMBIE 时有效 */

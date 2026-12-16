@@ -45,6 +45,8 @@
 /* 40 曾用于自定义 udp_bind，标准 bind(fd, sockaddr*, len) 复用 SYS_BIND。 */
 #define SYS_SENDTO 41
 #define SYS_RECVFROM 42
+#define SYS_MMAP 43
+#define SYS_MUNMAP 44
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1

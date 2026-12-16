@@ -6,15 +6,20 @@
 #include <kernel/string.h>
 #include <abi.h>
 
+static int user_range_in(uint64_t base, uint64_t end, uint64_t addr,
+                         uint64_t len)
+{
+    return addr >= base && addr < end && len <= end - addr;
+}
+
 int user_range_ok(uint64_t uaddr, uint64_t len)
 {
     if (len == 0)
         return 1;
     if (uaddr + len < uaddr) /* 回绕 */
         return 0;
-    if (uaddr < USER_IMAGE_BASE || uaddr + len > USER_IMAGE_END)
-        return 0;
-    return 1;
+    return user_range_in(USER_IMAGE_BASE, USER_IMAGE_END, uaddr, len) ||
+           user_range_in(USER_MMAP_BASE, USER_MMAP_END, uaddr, len);
 }
 
 /* 确认一页可以访问：已映射直接用；不在场则按需求分页规则补上

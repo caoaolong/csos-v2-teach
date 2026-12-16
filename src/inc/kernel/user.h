@@ -3,10 +3,13 @@
 
 #include <stdint.h>
 
-/* 用户虚拟地址空间采用低半区布局：
- *   0x0000000040000000 - 0x0000000080000000 : 1 GiB 映像/栈/堆槽（PDPT 槽 1）
+/* 用户虚拟地址空间采用低半区布局，各区域互不重叠：
+ *   0x0000000040001000 - 0x0000000040002000 : 固定用户栈页（1 页）
+ *   0x0000000040002000 - ... : ELF 映像；堆跟随映像末端，至多到 USER_IMAGE_END
+ *   0x0000000040000000 - 0x0000000080000000 : 映像/栈/堆所在的 1 GiB 槽（PDPT 槽 1）
  *   0x0000008000000000 - ... + USER_FB_MAX_SIZE : 独立高地址显存窗（PML4 槽 1）
- * 显存窗口不再与用户映像/堆重叠，堆可一直增长到 USER_IMAGE_END。 */
+ *   0x0000010000000000 - 0x0000010400000000 : 独立 mmap 区（PML4 槽 2，16 GiB）
+ * 堆、mmap、显存各自占用独立虚拟区间，互不重叠。 */
 #define USER_STACK_VADDR 0x40001000ULL
 #define USER_STACK_TOP (USER_STACK_VADDR + 0x1000ULL)
 
@@ -14,6 +17,9 @@
 #define USER_IMAGE_END 0x80000000ULL
 #define USER_FB_BASE 0x0000008000000000ULL
 #define USER_FB_MAX_SIZE (0x2000000ULL)
+#define USER_MMAP_BASE 0x0000010000000000ULL
+#define USER_MMAP_SIZE (0x400000000ULL) /* 16 GiB */
+#define USER_MMAP_END (USER_MMAP_BASE + USER_MMAP_SIZE)
 
 #define EXEC_MAX_ARGS 16
 
@@ -34,6 +40,21 @@ typedef struct img_seg
 } img_seg_t;
 
 struct task;
+
+/* mmap 区域描述（每个任务一条按 start 排序的链表） */
+typedef struct mmap_region
+{
+    uint64_t start;
+    uint64_t length;
+    int prot;
+    struct mmap_region *next;
+} mmap_region_t;
+
+/* 释放任务的所有 mmap 区域描述（页表/物理页由 VMM 释放 pml4 时回收） */
+void user_mmap_release(struct task *t);
+
+/* fork：克隆父任务的 mmap 区域描述并把已映射页按 COW 共享给子任务 */
+int user_mmap_clone(struct task *child, struct task *parent);
 
 /* 接管已组装好的段表与影像路径，安装到任务上（先释放该任务旧的映像资源）；
  * 句柄 f 的所有权一并转交（NULL 表示留待缺页时按 img_path 懒打开）。 */

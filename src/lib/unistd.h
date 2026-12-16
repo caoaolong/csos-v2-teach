@@ -6,6 +6,7 @@
 #include <icmp.h>
 #include <netcfg.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
 
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);

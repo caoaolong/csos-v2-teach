@@ -30,6 +30,7 @@
 #include <kernel/net/ipv4.h>
 #include <kernel/config.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
 #include <kernel/fs/sock.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
@@ -658,9 +659,17 @@ static void do_sys_fork(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
+    child->pgdir = pgdir;
+    if (user_mmap_clone(child, cur) != 0)
+    {
+        vmm_free_user_pml4(pgdir, USER_IMAGE_BASE, USER_IMAGE_END);
+        child->pgdir = NULL;
+        task_abort_fork(child);
+        frame->rax = (uint64_t)-1;
+        return;
+    }
 
     vmm_flush_tlb_all();
-    child->pgdir = pgdir;
     child->heap_base = cur->heap_base;
     child->heap_brk = cur->heap_brk;
     fd_clone_table(child, cur);
@@ -941,6 +950,241 @@ static void do_sys_brk(exception_frame_t *frame)
     irq_restore(irqf);
     cur->heap_brk = new_brk;
     frame->rax = new_brk;
+}
+
+static int mmap_range_free(const mmap_region_t *list, uint64_t start,
+                           uint64_t end)
+{
+    const mmap_region_t *r;
+
+    if (end <= start)
+        return 0;
+    for (r = list; r != NULL; r = r->next)
+    {
+        uint64_t re = r->start + r->length;
+
+        if (re <= start)
+            continue;
+        if (r->start >= end)
+            break;
+        return 0;
+    }
+    return 1;
+}
+
+static int mmap_find_free(const mmap_region_t *list, uint64_t len,
+                          uint64_t *out)
+{
+    uint64_t cur = USER_MMAP_BASE;
+    const mmap_region_t *r;
+
+    if (len == 0 || len > USER_MMAP_SIZE)
+        return -1;
+    for (r = list; r != NULL; r = r->next)
+    {
+        if (cur <= r->start && len <= r->start - cur)
+            break;
+        if (r->start + r->length > cur)
+            cur = r->start + r->length;
+    }
+    if (cur > USER_MMAP_END || len > USER_MMAP_END - cur)
+        return -1;
+    *out = cur;
+    return 0;
+}
+
+static void do_sys_mmap(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    uint64_t hint = frame->rdi;
+    uint64_t req_len = frame->rsi;
+    int prot = (int)frame->rdx;
+    int flags = (int)frame->rcx;
+    int64_t offset = (int64_t)frame->r9;
+    uint64_t map_len;
+    uint64_t chosen = 0;
+    mmap_region_t *node;
+    mmap_region_t **pp;
+
+    if (cur == NULL || cur->pgdir == NULL)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (req_len == 0)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (req_len > USER_MMAP_SIZE - (PAGE_SIZE - 1))
+    {
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    map_len = (req_len + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    if (map_len == 0 || map_len > USER_MMAP_SIZE)
+    {
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    if ((prot & ~(PROT_READ | PROT_WRITE | PROT_EXEC)) != 0)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if ((flags & ~(MAP_PRIVATE | MAP_SHARED | MAP_FIXED | MAP_ANONYMOUS)) != 0)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if ((flags & (MAP_PRIVATE | MAP_SHARED)) == 0 ||
+        (flags & (MAP_PRIVATE | MAP_SHARED)) == (MAP_PRIVATE | MAP_SHARED))
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (!(flags & MAP_ANONYMOUS) || (flags & MAP_SHARED) || offset != 0)
+    {
+        frame->rax = (uint64_t)-ENOTSUP;
+        return;
+    }
+
+    if (hint != 0)
+    {
+        if ((hint & (PAGE_SIZE - 1)) == 0 && hint >= USER_MMAP_BASE &&
+            hint < USER_MMAP_END && map_len <= USER_MMAP_END - hint &&
+            mmap_range_free(cur->mmap_regions, hint, hint + map_len))
+        {
+            chosen = hint;
+        }
+        else if (flags & MAP_FIXED)
+        {
+            frame->rax = (uint64_t)-EEXIST;
+            return;
+        }
+    }
+    if (chosen == 0)
+    {
+        if ((flags & MAP_FIXED) ||
+            mmap_find_free(cur->mmap_regions, map_len, &chosen) != 0)
+        {
+            frame->rax = (uint64_t)-ENOMEM;
+            return;
+        }
+    }
+    node = (mmap_region_t *)kmalloc(sizeof(*node));
+    if (node == NULL)
+    {
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    if (vmm_map_user_anon(cur->pgdir, chosen, map_len,
+                          (prot & PROT_WRITE) != 0) != 0)
+    {
+        kfree(node);
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    node->start = chosen;
+    node->length = map_len;
+    node->prot = prot;
+    node->next = NULL;
+    pp = &cur->mmap_regions;
+    while (*pp != NULL && (*pp)->start < chosen)
+        pp = &(*pp)->next;
+    node->next = *pp;
+    *pp = node;
+    frame->rax = chosen;
+}
+
+static void do_sys_munmap(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    uint64_t addr = frame->rdi;
+    uint64_t req_len = frame->rsi;
+    uint64_t map_len;
+    uint64_t end;
+    mmap_region_t **pp;
+
+    if (cur == NULL || cur->pgdir == NULL)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (addr == 0 || (addr & (PAGE_SIZE - 1)) != 0 || req_len == 0)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (req_len > USER_MMAP_SIZE - (PAGE_SIZE - 1))
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    map_len = (req_len + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    if (addr < USER_MMAP_BASE || addr >= USER_MMAP_END ||
+        map_len > USER_MMAP_END - addr)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    end = addr + map_len;
+    pp = &cur->mmap_regions;
+    while (*pp != NULL)
+    {
+        mmap_region_t *r = *pp;
+        uint64_t r_end = r->start + r->length;
+        uint64_t cut_start;
+        uint64_t cut_end;
+        mmap_region_t *right = NULL;
+
+        if (r_end <= addr)
+        {
+            pp = &r->next;
+            continue;
+        }
+        if (r->start >= end)
+            break;
+        cut_start = r->start > addr ? r->start : addr;
+        cut_end = r_end < end ? r_end : end;
+        if (cut_start > r->start && cut_end < r_end)
+        {
+            right = (mmap_region_t *)kmalloc(sizeof(*right));
+            if (right == NULL)
+            {
+                frame->rax = (uint64_t)-ENOMEM;
+                return;
+            }
+        }
+        vmm_unmap_user_mapping(cur->pgdir, cut_start, cut_end - cut_start);
+        if (cut_start == r->start && cut_end == r_end)
+        {
+            *pp = r->next;
+            kfree(r);
+        }
+        else if (cut_start == r->start)
+        {
+            r->start = cut_end;
+            r->length = r_end - cut_end;
+            pp = &r->next;
+        }
+        else if (cut_end == r_end)
+        {
+            r->length = cut_start - r->start;
+            pp = &r->next;
+        }
+        else
+        {
+            right->start = cut_end;
+            right->length = r_end - cut_end;
+            right->prot = r->prot;
+            right->next = r->next;
+            r->next = right;
+            r->length = cut_start - r->start;
+            pp = &right->next;
+        }
+    }
+    frame->rax = 0;
 }
 
 typedef void (*sys_fn_t)(exception_frame_t *frame);
@@ -1568,7 +1812,7 @@ static void do_sys_recvfrom(exception_frame_t *frame)
     frame->rax = (uint64_t)rc;
 }
 
-static const sys_fn_t g_sys_table[SYS_RECVFROM + 1] = {
+static const sys_fn_t g_sys_table[SYS_MUNMAP + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1610,6 +1854,8 @@ static const sys_fn_t g_sys_table[SYS_RECVFROM + 1] = {
     [SYS_CONNECT] = do_sys_connect,
     [SYS_SENDTO] = do_sys_sendto,
     [SYS_RECVFROM] = do_sys_recvfrom,
+    [SYS_MMAP] = do_sys_mmap,
+    [SYS_MUNMAP] = do_sys_munmap,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))
