@@ -104,7 +104,7 @@ static int resize_shape(int hit)
 
 static int cursor_pick()
 {
-    struct win *w;
+    cs_window_t *w;
 
     if (g_resizewin != NULL)
         return resize_shape(g_resize_mode);
@@ -127,7 +127,7 @@ static int cursor_pick()
             return resize_shape(hit);
         return CURSOR_SHAPE_ARROW;
     }
-    if (in_settings_btn(g_cx, g_cy))
+    if (g_settings_btn.hit(&g_settings_btn, g_cx, g_cy))
         return CURSOR_SHAPE_HAND;
     if (winbtn_at(g_cx, g_cy) >= 0)
         return CURSOR_SHAPE_HAND;

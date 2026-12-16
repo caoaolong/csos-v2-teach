@@ -137,7 +137,23 @@ static void icon_restore(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
     icon_max(x, y + d, m, t, color, clip);
 }
 
-static void paint_label(const button_t *b, const comp_rect_t *clip)
+static void icon_gear(uint32_t x, uint32_t y, uint32_t fg,
+                      const comp_rect_t *clip)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+
+    comp_fill_clip(x, y + 2 * s, 12 * s, 2 * s, fg, clip);
+    comp_fill_clip(x, y + 8 * s, 12 * s, 2 * s, fg, clip);
+    comp_fill_clip(x, y + 2 * s, 2 * s, 8 * s, fg, clip);
+    comp_fill_clip(x + 10 * s, y + 2 * s, 2 * s, 8 * s, fg, clip);
+    comp_fill_clip(x + 5 * s, y, 2 * s, 2 * s, fg, clip);
+    comp_fill_clip(x + 5 * s, y + 10 * s, 2 * s, 2 * s, fg, clip);
+    comp_fill_clip(x, y + 5 * s, 2 * s, 2 * s, fg, clip);
+    comp_fill_clip(x + 10 * s, y + 5 * s, 2 * s, 2 * s, fg, clip);
+    comp_fill_clip(x + 5 * s, y + 5 * s, 2 * s, 2 * s, fg, clip);
+}
+
+static void paint_label(const cs_button_t *b, const comp_rect_t *clip)
 {
     uint32_t pad = 6 * g_scale;
     uint32_t cw = COMP_FONT_W * g_scale;
@@ -178,8 +194,8 @@ static void paint_label(const button_t *b, const comp_rect_t *clip)
     }
 }
 
-void btn_init(button_t *b, const comp_rect_t *r, uint8_t icon,
-              const char *label, uint8_t style)
+static void button_init_impl(cs_button_t *b, const comp_rect_t *r,
+                             uint8_t icon, const char *label, uint8_t style)
 {
     b->r = *r;
     b->label = label;
@@ -192,7 +208,8 @@ void btn_init(button_t *b, const comp_rect_t *r, uint8_t icon,
     b->muted = 0;
 }
 
-void btn_set_state(button_t *b, int hover, int pressed, int disabled)
+static void button_set_state_impl(cs_button_t *b, int hover, int pressed,
+                                  int disabled)
 {
     if (disabled)
         b->state = BTN_STATE_DISABLED;
@@ -204,7 +221,7 @@ void btn_set_state(button_t *b, int hover, int pressed, int disabled)
         b->state = BTN_STATE_IDLE;
 }
 
-void btn_paint(const button_t *b)
+static void button_paint_impl(const cs_button_t *b)
 {
     comp_rect_t clip;
     uint32_t face;
@@ -234,6 +251,15 @@ void btn_paint(const button_t *b)
         else
             face = shade(b->base, pressed ? -22 : 20);
     }
+    else if (b->style == BTN_STYLE_SETTINGS)
+    {
+        if (b->state == BTN_STATE_HOVER)
+            face = 0x00484850u;
+        else if (pressed)
+            face = 0x00282830u;
+        else if (b->state == BTN_STATE_DISABLED)
+            face = shade(face, -8);
+    }
     else
     {
         if (b->state == BTN_STATE_HOVER)
@@ -244,7 +270,27 @@ void btn_paint(const button_t *b)
             face = shade(face, -8);
     }
     if (face != 0)
-        paint_face(&b->r, face, pressed, &clip);
+    {
+        if (b->style == BTN_STYLE_SETTINGS)
+            comp_fill_clip(b->r.x, b->r.y, b->r.w, b->r.h, face, &clip);
+        else
+            paint_face(&b->r, face, pressed, &clip);
+    }
+
+    if (b->icon == BTN_ICON_GEAR)
+    {
+        uint32_t s = g_scale < 1 ? 1 : g_scale;
+        uint32_t gx = b->r.x + (b->r.w > 12 * s ? (b->r.w - 12 * s) / 2 : 0);
+        uint32_t gy = b->r.y + (b->r.h > 12 * s ? (b->r.h - 12 * s) / 2 : 0);
+
+        if (pressed)
+        {
+            gx += s;
+            gy += s;
+        }
+        icon_gear(gx, gy, b->fg, &clip);
+        return;
+    }
 
     n = 10 * g_scale;
     if (n + 4 * g_scale > b->r.w)
@@ -285,10 +331,20 @@ void btn_paint(const button_t *b)
     }
 }
 
-int btn_hit(const button_t *b, uint32_t x, uint32_t y)
+static int button_hit_impl(const cs_button_t *b, uint32_t x, uint32_t y)
 {
     if (b->r.w == 0 || b->r.h == 0)
         return 0;
     return x >= b->r.x && x < b->r.x + b->r.w && y >= b->r.y &&
            y < b->r.y + b->r.h;
+}
+
+void cs_button_init(cs_button_t *self, const comp_rect_t *r, uint8_t icon,
+                    const char *label, uint8_t style)
+{
+    self->init = button_init_impl;
+    self->set_state = button_set_state_impl;
+    self->paint = button_paint_impl;
+    self->hit = button_hit_impl;
+    button_init_impl(self, r, icon, label, style);
 }

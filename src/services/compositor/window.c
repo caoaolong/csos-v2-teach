@@ -5,104 +5,109 @@
 #include <string.h>
 #include <unistd.h>
 
-/* 窗口创建顺序链表 */
-static struct win *g_whead = NULL;
-static struct win *g_wtail = NULL;
+cs_desktop_t g_desktop;
 
-/* 窗口叠放顺序的动态数组 */
-struct win **g_z = NULL;
-/* 窗口叠放顺序数组当前容量 */
-static int g_zcap;
-
-/* 当前窗口数量 */
-int g_nwin;
-/* 当前焦点窗口 */
-struct win *g_focus = NULL;
-
-/* 鼠标按键状态位 */
-uint32_t g_mbuttons;
-
-/* 正在拖动标题栏的窗口 */
-struct win *g_dragwin = NULL;
-/* 标题栏按钮按下时所属窗口 */
-struct win *g_btnwin = NULL;
-
-int g_btnid = -1;               /* 按下的标题栏按钮：CAP_MIN/MAX/CLOSE；-1=无 */
-struct win *g_resizewin = NULL; /* 正在缩放的窗口 */
-int g_resize_mode = -1;         /* 缩放命中的边/角 FRAME_HIT_*；-1=无 */
-
-bool g_settings_armed;                   /* 任务栏设置按钮已按下，等待释放触发启动 */
-int g_spawn_pending;                     /* SPAWN_SLOT_* 位图：各程序是否正在启动中 */
-uint64_t g_spawn_deadline[SPAWN_SLOT_N]; /* 各启动槽的超时时刻（事件时间） */
-uint64_t g_now_ms;                       /* 最近一次输入事件的时间戳 */
-
-int g_drag_ox; /* 拖动起点：光标相对窗口 frame 原点的 x 偏移 */
-int g_drag_oy; /* 拖动起点：光标相对窗口 frame 原点的 y 偏移 */
-
-unsigned long g_evt_drops;  /* 累计丢弃的非关键事件/几何帧数（诊断） */
-unsigned long g_layout_gen; /* 布局代际：z 序/位置/大小变化时递增，输入层据此判断本轮是否已重排 */
-struct win *g_curw;         /* 当前正在处理的窗口：exec_fill/exec_text 用它裁剪 */
-
-static unsigned long g_win_seq; /* 窗口序号：win_new 时递增，作为稳定 id（任务栏/日志） */
-
-struct win *win_first(void)
+cs_window_t *cs_desktop_first(cs_desktop_t *desktop)
 {
-    return g_whead;
+    return desktop != NULL ? desktop->window_head : NULL;
 }
 
-struct win *win_next(struct win *w)
+cs_window_t *cs_desktop_next(cs_desktop_t *desktop, cs_window_t *window)
 {
-    return w != NULL ? w->tnext : NULL;
+    (void)desktop;
+    return window != NULL ? window->tnext : NULL;
 }
 
-static int z_grow(void)
+static int desktop_z_grow(cs_desktop_t *desktop)
 {
-    int ncap = g_zcap != 0 ? g_zcap * 2 : 8;
-    struct win **nz;
+    int ncap = desktop->z_capacity != 0 ? desktop->z_capacity * 2 : 8;
+    cs_window_t **nz;
 
-    if (g_nwin < g_zcap)
+    if (desktop->window_count < desktop->z_capacity)
         return 0;
-    nz = (struct win **)realloc(g_z, (unsigned long)ncap * sizeof(*nz));
+    nz = (cs_window_t **)realloc(desktop->z_order,
+                                 (unsigned long)ncap * sizeof(*nz));
     if (nz == NULL)
         return -1;
-    g_z = nz;
-    g_zcap = ncap;
+    desktop->z_order = nz;
+    desktop->z_capacity = ncap;
     return 0;
 }
 
-static void tlist_append(struct win *w)
+static void desktop_tlist_append(cs_desktop_t *desktop, cs_window_t *w)
 {
     w->tnext = NULL;
-    w->tprev = g_wtail;
-    if (g_wtail != NULL)
-        g_wtail->tnext = w;
+    w->tprev = desktop->window_tail;
+    if (desktop->window_tail != NULL)
+        desktop->window_tail->tnext = w;
     else
-        g_whead = w;
-    g_wtail = w;
+        desktop->window_head = w;
+    desktop->window_tail = w;
 }
 
-static void tlist_remove(struct win *w)
+static void desktop_tlist_remove(cs_desktop_t *desktop, cs_window_t *w)
 {
     if (w->tprev != NULL)
         w->tprev->tnext = w->tnext;
     else
-        g_whead = w->tnext;
+        desktop->window_head = w->tnext;
     if (w->tnext != NULL)
         w->tnext->tprev = w->tprev;
     else
-        g_wtail = w->tprev;
+        desktop->window_tail = w->tprev;
     w->tnext = NULL;
     w->tprev = NULL;
 }
 
-struct win *win_new(void)
+cs_window_t *win_first(void)
 {
-    struct win *w = (struct win *)malloc(sizeof(*w));
+    return cs_desktop_first(&g_desktop);
+}
 
+cs_window_t *win_next(cs_window_t *w)
+{
+    return cs_desktop_next(&g_desktop, w);
+}
+
+static void window_bind_methods(cs_window_t *w)
+{
+    w->sync_client_geometry = win_sync_client;
+    w->sync_buffer = win_sync_buffer;
+    w->destroy = win_teardown;
+    w->focus_raise = win_focus_raise;
+    w->move_to = move_window;
+    w->resize_to = resize_window;
+    w->minimize = win_minimize;
+    w->toggle_maximize = win_toggle_max;
+    w->add_dirty_rect = win_dirty_rect;
+    w->request_close = do_close;
+
+    w->send_event = evt_send_on;
+    w->forward_input = forward_events;
+    w->send_cursor = send_cursor;
+    w->send_geometry = send_win_geom;
+    w->send_geometry_moved = send_win_geom_move;
+    w->send_focus = ipc_send_focus;
+
+    w->paint = frame_paint;
+    w->paint_caption = frame_paint_caption;
+    w->hit_test = frame_hit;
+    w->caption_at = frame_caption_at;
+}
+
+cs_window_t *cs_desktop_new_window(cs_desktop_t *desktop)
+{
+    cs_window_t *w;
+
+    if (desktop == NULL)
+        return NULL;
+    w = (cs_window_t *)malloc(sizeof(*w));
     if (w == NULL)
         return NULL;
+    window_bind_methods(w);
+    w->desktop = desktop;
     w->focused = 0;
-    w->seq = ++g_win_seq;
+    w->seq = ++desktop->window_sequence;
     w->minimized = 0;
     w->maximized = 0;
     w->cmdfd = -1;
@@ -124,35 +129,52 @@ struct win *win_new(void)
     w->dirty_seq = 0;
     w->shown_seq = 0;
     w->acked_seq = 0;
-    if (z_grow() != 0)
+    if (desktop_z_grow(desktop) != 0)
     {
         free(w);
         return NULL;
     }
-    g_z[g_nwin++] = w;
-    tlist_append(w);
+    desktop->z_order[desktop->window_count++] = w;
+    desktop_tlist_append(desktop, w);
     return w;
 }
 
-void win_unlink_z(struct win *w)
+cs_window_t *cs_window_new(void)
+{
+    return cs_desktop_new_window(&g_desktop);
+}
+
+cs_window_t *win_new(void)
+{
+    return cs_desktop_new_window(&g_desktop);
+}
+
+void cs_desktop_unlink_z(cs_desktop_t *desktop, cs_window_t *w)
 {
     int zi;
 
-    if (w == NULL)
+    if (desktop == NULL || w == NULL)
         return;
-    for (zi = 0; zi < g_nwin; zi++)
+    for (zi = 0; zi < desktop->window_count; zi++)
     {
-        if (g_z[zi] == w)
+        if (desktop->z_order[zi] == w)
         {
-            for (; zi + 1 < g_nwin; zi++)
-                g_z[zi] = g_z[zi + 1];
-            g_nwin--;
+            for (; zi + 1 < desktop->window_count; zi++)
+                desktop->z_order[zi] = desktop->z_order[zi + 1];
+            desktop->window_count--;
             return;
         }
     }
 }
 
-void win_sync_client(struct win *w)
+void win_unlink_z(cs_window_t *w)
+{
+    cs_desktop_unlink_z(w != NULL && w->desktop != NULL ? w->desktop
+                                                        : &g_desktop,
+                        w);
+}
+
+void win_sync_client(cs_window_t *w)
 {
     uint32_t th = title_h();
 
@@ -164,7 +186,7 @@ void win_sync_client(struct win *w)
                    : 0;
 }
 
-int win_sync_buffer(struct win *w)
+int win_sync_buffer(cs_window_t *w)
 {
     uint32_t nw;
     uint32_t nh;
@@ -216,20 +238,22 @@ int win_sync_buffer(struct win *w)
     return 0;
 }
 
-void win_teardown(struct win *w, const char *why)
+void win_teardown(cs_window_t *w, const char *why)
 {
+    cs_desktop_t *d;
     unsigned id;
 
     if (w == NULL)
         return;
+    d = w->desktop != NULL ? w->desktop : &g_desktop;
     id = (unsigned)w->seq;
     if (why != NULL && strcmp(why, "closed") == 0)
         log_success("COMP", "window %u lost (%s, evt drops %lu)\n", id, why,
-                    g_evt_drops);
+                    d->event_drops);
     else
         log_failure("COMP", "window %u lost (%s, evt drops %lu)\n", id,
-                    why != NULL ? why : "?", g_evt_drops);
-    g_evt_drops = 0;
+                    why != NULL ? why : "?", d->event_drops);
+    d->event_drops = 0;
     /* cmdfd 与 evtfd 是同一条全双工 socket：只关闭一次 */
     if (w->cmdfd >= 0)
         close(w->cmdfd);
@@ -244,24 +268,25 @@ void win_teardown(struct win *w, const char *why)
     }
     w->bw = 0;
     w->bh = 0;
-    win_unlink_z(w);
-    tlist_remove(w);
-    if (g_focus == w)
-        g_focus = NULL;
-    if (g_dragwin == w)
-        g_dragwin = NULL;
-    if (g_resizewin == w)
+    cs_desktop_unlink_z(d, w);
+    desktop_tlist_remove(d, w);
+    if (d->focused_window == w)
+        d->focused_window = NULL;
+    if (d->drag_window == w)
+        d->drag_window = NULL;
+    if (d->resize_window == w)
     {
-        g_resizewin = NULL;
-        g_resize_mode = -1;
+        d->resize_window = NULL;
+        d->resize_mode = -1;
     }
-    if (g_btnwin == w)
+    if (d->button_window == w)
     {
-        g_btnwin = NULL;
-        g_btnid = -1;
+        d->button_window = NULL;
+        d->button_id = -1;
     }
-    if (g_curw == w)
-        g_curw = NULL;
+    if (d->current_window == w)
+        d->current_window = NULL;
+    w->desktop = NULL;
     free(w);
 }
 
@@ -278,7 +303,7 @@ void repaint_all()
     /* 按顺序绘制窗口外边框 */
     for (zi = 0; zi < g_nwin; zi++)
     {
-        struct win *w = g_z[zi];
+        cs_window_t *w = g_z[zi];
 
         if (w != NULL)
             frame_paint(w);
@@ -311,13 +336,13 @@ static int rect_covers(const comp_rect_t *a, const comp_rect_t *b)
 
 static int frame_overlap(const comp_rect_t *a, const comp_rect_t *b);
 
-static void repaint_covered_frames(struct win *w, const comp_rect_t *oldf)
+static void repaint_covered_frames(cs_window_t *w, const comp_rect_t *oldf)
 {
     int zi;
 
     for (zi = 0; zi < g_nwin; zi++)
     {
-        struct win *o = g_z[zi];
+        cs_window_t *o = g_z[zi];
 
         if (o != NULL && o != w && !o->minimized &&
             frame_overlap(&o->frame, oldf))
@@ -325,7 +350,7 @@ static void repaint_covered_frames(struct win *w, const comp_rect_t *oldf)
     }
 }
 
-static void dirty_uncovered(struct win *o, const comp_rect_t *r)
+static void dirty_uncovered(cs_window_t *o, const comp_rect_t *r)
 {
     uint32_t cx0;
     uint32_t cy0;
@@ -346,55 +371,67 @@ static void dirty_uncovered(struct win *o, const comp_rect_t *r)
 }
 
 /* 把指定窗口置顶并设为当前焦点窗口 */
-int win_focus_raise(struct win *w)
+int cs_desktop_focus_raise(cs_desktop_t *d, cs_window_t *w)
 {
-    struct win *old;
+    cs_window_t *old;
 
-    if (w == NULL)
+    if (d == NULL || w == NULL)
         return 0;
-    if (w->focused && g_focus == w && !w->minimized &&
-        g_nwin > 0 && g_z[g_nwin - 1] == w)
+    if (w->focused && d->focused_window == w && !w->minimized &&
+        d->window_count > 0 && d->z_order[d->window_count - 1] == w)
         return 0;
     if (w->minimized)
         log_success("COMP", "window %lu unminimized\n", w->seq);
     w->minimized = 0;
-    old = g_focus;
+    old = d->focused_window;
     if (old != NULL && old != w)
     {
         old->focused = 0;
         ipc_send_focus(old, 0);
     }
-    win_unlink_z(w);
-    g_z[g_nwin++] = w;
+    cs_desktop_unlink_z(d, w);
+    d->z_order[d->window_count++] = w;
     w->focused = 1;
-    g_focus = w;
+    d->focused_window = w;
     ipc_send_focus(w, 1);
     if (old != NULL && old != w)
         frame_paint(old);
     frame_paint(w);
     repaint_taskbar();
     win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
-    g_layout_gen++;
+    d->layout_generation++;
     return 1;
 }
 
-void refocus_top(void)
+int win_focus_raise(cs_window_t *w)
+{
+    cs_desktop_t *d = w != NULL && w->desktop != NULL ? w->desktop
+                                                      : &g_desktop;
+    return cs_desktop_focus_raise(d, w);
+}
+
+void cs_desktop_refocus_top(cs_desktop_t *d)
 {
     int zi;
 
-    if (g_focus != NULL || g_nwin <= 0)
+    if (d == NULL || d->focused_window != NULL || d->window_count <= 0)
         return;
-    for (zi = g_nwin - 1; zi >= 0; zi--)
+    for (zi = d->window_count - 1; zi >= 0; zi--)
     {
-        struct win *top = g_z[zi];
+        cs_window_t *top = d->z_order[zi];
 
         if (top == NULL || top->minimized)
             continue;
         top->focused = 1;
-        g_focus = top;
+        d->focused_window = top;
         ipc_send_focus(top, 1);
         return;
     }
+}
+
+void refocus_top(void)
+{
+    cs_desktop_refocus_top(&g_desktop);
 }
 
 static int frame_overlap(const comp_rect_t *a, const comp_rect_t *b)
@@ -407,7 +444,7 @@ static int frame_overlap(const comp_rect_t *a, const comp_rect_t *b)
     return a->x < bx1 && b->x < ax1 && a->y < by1 && b->y < ay1;
 }
 
-int move_window(struct win *w, int nx, int ny)
+int move_window(cs_window_t *w, int nx, int ny)
 {
     uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
     int max_x;
@@ -443,7 +480,7 @@ int move_window(struct win *w, int nx, int ny)
         g_layout_gen++;
         for (zi = 0; zi < g_nwin; zi++)
         {
-            struct win *o = g_z[zi];
+            cs_window_t *o = g_z[zi];
 
             if (o != NULL && o != w && !o->minimized &&
                 frame_overlap(&o->frame, &oldf))
@@ -456,7 +493,7 @@ int move_window(struct win *w, int nx, int ny)
 #define RESIZE_MIN_W 200
 #define RESIZE_MIN_H 120
 
-int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
+int resize_window(cs_window_t *w, int mode, uint32_t cx, uint32_t cy)
 {
     uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
     int x0;
@@ -529,7 +566,7 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
         g_layout_gen++;
         for (zi = 0; zi < g_nwin; zi++)
         {
-            struct win *o = g_z[zi];
+            cs_window_t *o = g_z[zi];
 
             if (o != NULL && o != w && !o->minimized &&
                 frame_overlap(&o->frame, &oldf))
@@ -542,7 +579,7 @@ int resize_window(struct win *w, int mode, uint32_t cx, uint32_t cy)
     return 0;
 }
 
-void win_minimize(struct win *w)
+void win_minimize(cs_window_t *w)
 {
     if (w == NULL || w->minimized)
         return;
@@ -569,7 +606,7 @@ void win_minimize(struct win *w)
     layout_changed();
 }
 
-void win_toggle_max(struct win *w)
+void win_toggle_max(cs_window_t *w)
 {
     uint32_t dh;
 
@@ -602,13 +639,13 @@ void win_toggle_max(struct win *w)
     send_win_geom(w);
 }
 
-struct win *taskbar_nth(int n)
+cs_window_t *cs_desktop_taskbar_nth(cs_desktop_t *d, int n)
 {
-    struct win *w;
+    cs_window_t *w;
 
-    if (n < 0)
+    if (d == NULL || n < 0)
         return NULL;
-    for (w = g_whead; w != NULL; w = w->tnext)
+    for (w = d->window_head; w != NULL; w = w->tnext)
     {
         if (n-- == 0)
             return w;
@@ -616,11 +653,18 @@ struct win *taskbar_nth(int n)
     return NULL;
 }
 
-struct win *win_by_seq(unsigned long seq)
+cs_window_t *taskbar_nth(int n)
 {
-    struct win *w;
+    return cs_desktop_taskbar_nth(&g_desktop, n);
+}
 
-    for (w = g_whead; w != NULL; w = w->tnext)
+cs_window_t *cs_desktop_by_seq(cs_desktop_t *d, unsigned long seq)
+{
+    cs_window_t *w;
+
+    if (d == NULL)
+        return NULL;
+    for (w = d->window_head; w != NULL; w = w->tnext)
     {
         if (w->seq == seq)
             return w;
@@ -628,20 +672,56 @@ struct win *win_by_seq(unsigned long seq)
     return NULL;
 }
 
-int taskbar_count()
+cs_window_t *win_by_seq(unsigned long seq)
 {
-    return g_nwin;
+    return cs_desktop_by_seq(&g_desktop, seq);
+}
+
+int cs_desktop_taskbar_count(cs_desktop_t *d)
+{
+    return d != NULL ? d->window_count : 0;
+}
+
+int taskbar_count(void)
+{
+    return cs_desktop_taskbar_count(&g_desktop);
 }
 
 /* 根据位置找到最顶层窗口 */
-struct win *hit_top(uint32_t x, uint32_t y)
+cs_window_t *cs_desktop_hit_test(cs_desktop_t *d, uint32_t x, uint32_t y)
 {
     int zi;
 
-    for (zi = g_nwin - 1; zi >= 0; zi--)
+    if (d == NULL)
+        return NULL;
+    for (zi = d->window_count - 1; zi >= 0; zi--)
     {
-        if (frame_hit(g_z[zi], x, y) != FRAME_HIT_NONE)
-            return g_z[zi];
+        cs_window_t *w = d->z_order[zi];
+
+        if (frame_hit(w, x, y) != FRAME_HIT_NONE)
+            return w;
     }
     return NULL;
+}
+
+cs_window_t *hit_top(uint32_t x, uint32_t y)
+{
+    return cs_desktop_hit_test(&g_desktop, x, y);
+}
+
+void cs_desktop_init(void)
+{
+    g_desktop.button_id = -1;
+    g_desktop.resize_mode = -1;
+
+    g_desktop.new_window = cs_desktop_new_window;
+    g_desktop.first_window = cs_desktop_first;
+    g_desktop.next_window = cs_desktop_next;
+    g_desktop.unlink_z = cs_desktop_unlink_z;
+    g_desktop.by_sequence = cs_desktop_by_seq;
+    g_desktop.focus_raise = cs_desktop_focus_raise;
+    g_desktop.refocus_top = cs_desktop_refocus_top;
+    g_desktop.hit_test = cs_desktop_hit_test;
+    g_desktop.taskbar_nth = cs_desktop_taskbar_nth;
+    g_desktop.taskbar_count = cs_desktop_taskbar_count;
 }

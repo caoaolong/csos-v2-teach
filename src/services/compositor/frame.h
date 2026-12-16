@@ -29,22 +29,22 @@ enum
 };
 
 /* 第 id 个标题栏按钮的矩形（屏坐标）；窗太窄放不下时 w=h=0 */
-void frame_caption_rect(struct win *w, int id, comp_rect_t *r);
+void frame_caption_rect(cs_window_t *w, int id, comp_rect_t *r);
 
 /* 组好一个按钮（几何 + 图标 + 状态），供绘制/命中复用 */
-void frame_caption_button(struct win *w, int id, button_t *b);
+void frame_caption_button(cs_window_t *w, int id, cs_button_t *b);
 
 /* 指针落在哪个标题栏按钮上：CAP_* 或 CAP_NONE */
-int frame_caption_at(struct win *w, uint32_t x, uint32_t y);
+int frame_caption_at(cs_window_t *w, uint32_t x, uint32_t y);
 
 /* 窗框命中：FRAME_HIT_*；最小化/框外返回 NONE */
-int frame_hit(struct win *w, uint32_t x, uint32_t y);
+int frame_hit(cs_window_t *w, uint32_t x, uint32_t y);
 
 /* 整框绘制（内部管理光标藏/显） */
-void frame_paint(struct win *w);
+void frame_paint(cs_window_t *w);
 
 /* 只重画标题栏（含三按钮）：悬停反馈用，不碰客户区内容 */
-void frame_paint_caption(struct win *w);
+void frame_paint_caption(cs_window_t *w);
 
 void frame_hot_repaint(long old_sig, long new_sig);
 

@@ -93,7 +93,7 @@ int poll_mouse(int mfd)
                 if (mevs[i].value)
                 {
                     /* 根据点击位置找到对应窗口 */
-                    struct win *w = hit_top(g_cx, g_cy);
+                    cs_window_t *w = hit_top(g_cx, g_cy);
                     /* g_mbuttons 中标记鼠标左键按下 */
                     g_mbuttons |= 0x01u;
                     if (w != NULL)
@@ -134,7 +134,7 @@ int poll_mouse(int mfd)
                             frame_paint_caption(w);
                     }
                     /* 点击了设置按钮 */
-                    else if (in_settings_btn(g_cx, g_cy))
+                    else if (g_settings_btn.hit(&g_settings_btn, g_cx, g_cy))
                     {
                         g_settings_armed = 1;
                         repaint_taskbar();
@@ -166,7 +166,7 @@ int poll_mouse(int mfd)
 
                         if (pos >= 0)
                         {
-                            struct win *tw = taskbar_nth(pos);
+                            cs_window_t *tw = taskbar_nth(pos);
 
                             if (tw != NULL)
                             {
@@ -188,43 +188,43 @@ int poll_mouse(int mfd)
                     g_mbuttons &= (uint32_t)~0x01u;
                     if (g_btnwin != NULL)
                     {
-                        struct win *bw = g_btnwin;
+                        cs_window_t *bw = g_btnwin;
                         int bid = g_btnid;
 
                         g_btnwin = NULL;
                         g_btnid = -1;
+                        /* 判断鼠标左键抬起时是否和按下时在同一个标题栏按钮上 */
                         if (frame_caption_at(bw, g_cx, g_cy) == bid)
                         {
-                            log_success("COMP", "caption %d on window %lu\n",
-                                        bid, bw->seq);
-                            if (bid == CAP_CLOSE)
-                                do_close(bw);
-                            else
+                            switch (bid)
                             {
-                                if (bid == CAP_MIN)
-                                    win_minimize(bw);
-                                else if (bid == CAP_MAX)
-                                    win_toggle_max(bw);
-                                if (!bw->minimized)
-                                    frame_paint_caption(bw);
+                            case CAP_CLOSE:
+                                do_close(bw);
+                                break;
+                            case CAP_MIN:
+                                win_minimize(bw);
+                                break;
+                            case CAP_MAX:
+                                win_toggle_max(bw);
+                                break;
+                            default:
+                                break;
                             }
                         }
                         else
                         {
+                            /* 鼠标抬起时的位置没有在按下的按钮上则直接重绘窗口标题栏 */
                             frame_paint_caption(bw);
                         }
                     }
+                    /* 鼠标左键点击设置按钮并抬起 */
                     else if (g_settings_armed)
                     {
-                        int ins = in_settings_btn(g_cx, g_cy);
+                        int ins = g_settings_btn.hit(&g_settings_btn, g_cx, g_cy);
 
                         g_settings_armed = 0;
                         repaint_taskbar();
-                        if (!ins)
-                            log_failure("COMP", "settings dropped (pointer left button)\n");
-                        else if (spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms))
-                            log_failure("COMP", "settings still launching, click ignored\n");
-                        else
+                        if (ins && !spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms))
                             spawn_settings();
                     }
                     else if (g_dragwin != NULL)
@@ -284,14 +284,15 @@ int poll_mouse(int mfd)
                 (g_btnwin->minimized ||
                  frame_caption_at(g_btnwin, g_cx, g_cy) != g_btnid))
             {
-                struct win *bw = g_btnwin;
+                cs_window_t *bw = g_btnwin;
 
                 g_btnwin = NULL;
                 g_btnid = -1;
                 if (!bw->minimized)
                     frame_paint_caption(bw);
             }
-            if (g_settings_armed && !in_settings_btn(g_cx, g_cy))
+            if (g_settings_armed &&
+                !g_settings_btn.hit(&g_settings_btn, g_cx, g_cy))
             {
                 g_settings_armed = 0;
                 repaint_taskbar();
@@ -325,7 +326,7 @@ int poll_mouse(int mfd)
         }
     }
     {
-        struct win *hw = hit_top(g_cx, g_cy);
+        cs_window_t *hw = hit_top(g_cx, g_cy);
 
         if (hw != NULL && forward_events(hw, mevs, nev) != 0)
         {
@@ -386,7 +387,7 @@ int poll_keyboard(int kfd)
         }
     }
     {
-        struct win *fw = g_focus;
+        cs_window_t *fw = g_focus;
 
         if (fw != NULL && forward_events(fw, kevs, nev) != 0)
         {

@@ -45,7 +45,7 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
     }
 }
 
-int evt_send_on(struct win *w, uint16_t type, const void *payload,
+int evt_send_on(cs_window_t *w, uint16_t type, const void *payload,
                 unsigned long len)
 {
     if (w == NULL || w->evtfd < 0)
@@ -53,13 +53,13 @@ int evt_send_on(struct win *w, uint16_t type, const void *payload,
     return evt_send_fd(w->evtfd, type, payload, len);
 }
 
-int forward_events(struct win *w, const input_event_t *evs, long nev)
+int forward_events(cs_window_t *w, const input_event_t *evs, long nev)
 {
     return evt_send_on(w, COMP_MSG_EVTS, evs,
                        (unsigned long)(nev * (long)sizeof(input_event_t)));
 }
 
-int send_cursor(struct win *w)
+int send_cursor(cs_window_t *w)
 {
     comp_cursor_t c;
 
@@ -91,7 +91,7 @@ int send_cursor(struct win *w)
     }
 }
 
-void ipc_send_focus(struct win *w, uint32_t on)
+void ipc_send_focus(cs_window_t *w, uint32_t on)
 {
     if (w == NULL || w->evtfd < 0)
         return;
@@ -100,7 +100,7 @@ void ipc_send_focus(struct win *w, uint32_t on)
 
 /* 拖动/缩放/最大化/恢复期间只登记，不阻塞等待客户端消费；主循环用
  * 非阻塞方式补发，客户端慢或管道满时自动合并成最后一次几何。 */
-int send_win_geom(struct win *w)
+int send_win_geom(cs_window_t *w)
 {
     if (w == NULL)
         return -1;
@@ -111,7 +111,7 @@ int send_win_geom(struct win *w)
 
 /* 拖动/缩放期间只登记，不阻塞等待客户端消费；主循环用非阻塞方式补发，
  * 客户端慢或管道满时自动合并成最后一次几何。 */
-int send_win_geom_move(struct win *w)
+int send_win_geom_move(cs_window_t *w)
 {
     if (w == NULL)
         return -1;
@@ -119,7 +119,7 @@ int send_win_geom_move(struct win *w)
     return 0;
 }
 
-static int try_send_geom(struct win *w)
+static int try_send_geom(cs_window_t *w)
 {
     comp_win_t gw;
     int r;
@@ -138,7 +138,7 @@ static int try_send_geom(struct win *w)
     return r == -2 ? -2 : -1;
 }
 
-static int try_send_expose(struct win *w)
+static int try_send_expose(cs_window_t *w)
 {
     comp_rect_t dmg;
     int r;
@@ -158,8 +158,8 @@ static int try_send_expose(struct win *w)
 
 void ipc_flush_geoms()
 {
-    struct win *w;
-    struct win *nx;
+    cs_window_t *w;
+    cs_window_t *nx;
 
     for (w = win_first(); w != NULL; w = nx)
     {
@@ -179,8 +179,8 @@ void ipc_flush_geoms()
 
 void composite_ack()
 {
-    struct win *w;
-    struct win *nx;
+    cs_window_t *w;
+    cs_window_t *nx;
 
     for (w = win_first(); w != NULL; w = nx)
     {
@@ -210,7 +210,7 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
     uint32_t ch;
     uint32_t i;
     unsigned id;
-    struct win *w;
+    cs_window_t *w;
     uint32_t wid;
 
     if (fd < 0)
@@ -504,7 +504,7 @@ void spawn_poll_resp()
     }
 }
 
-void do_close(struct win *w)
+void do_close(cs_window_t *w)
 {
     unsigned id;
 
@@ -526,7 +526,7 @@ void do_close(struct win *w)
     win_teardown(w, "closed");
     if (g_focus == NULL && g_nwin > 0)
     {
-        struct win *top = g_z[g_nwin - 1];
+        cs_window_t *top = g_z[g_nwin - 1];
 
         if (top != NULL)
         {
@@ -679,8 +679,8 @@ int ipc_poll_privates()
     comp_hdr_t *h = &g_cmdh;
     uint8_t *payload = g_payload;
     int fr;
-    struct win *cw;
-    struct win *nx;
+    cs_window_t *cw;
+    cs_window_t *nx;
 
     for (cw = win_first(); cw != NULL; cw = nx)
     {

@@ -11,7 +11,7 @@ static uint32_t cap_side(void)
     return side;
 }
 
-void frame_caption_rect(struct win *w, int id, comp_rect_t *r)
+void frame_caption_rect(cs_window_t *w, int id, comp_rect_t *r)
 {
     uint32_t side = cap_side();
     uint32_t gap = 2 * g_scale;
@@ -43,7 +43,7 @@ void frame_caption_rect(struct win *w, int id, comp_rect_t *r)
     r->h = side;
 }
 
-void frame_caption_button(struct win *w, int id, button_t *b)
+void frame_caption_button(cs_window_t *w, int id, cs_button_t *b)
 {
     comp_rect_t r;
     uint8_t icon;
@@ -55,16 +55,16 @@ void frame_caption_button(struct win *w, int id, button_t *b)
         icon = w->maximized ? BTN_ICON_RESTORE : BTN_ICON_MAX;
     else
         icon = BTN_ICON_CLOSE;
-    btn_init(b, &r, icon, NULL, BTN_STYLE_CAPTION);
+    cs_button_init(b, &r, icon, NULL, BTN_STYLE_CAPTION);
     b->base = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
     b->fg = w->focused ? COMP_FG_RGB : 0x00D0D0D0u;
     b->danger = (id == CAP_CLOSE) ? 1 : 0;
-    btn_set_state(b, btn_hit(b, g_cx, g_cy),
-                  g_btnwin == w && g_btnid == id, 0);
+    b->set_state(b, b->hit(b, g_cx, g_cy),
+                 g_btnwin == w && g_btnid == id, 0);
 }
 
 /* 检测坐标落在哪个标题栏按钮上 */
-int frame_caption_at(struct win *w, uint32_t x, uint32_t y)
+int frame_caption_at(cs_window_t *w, uint32_t x, uint32_t y)
 {
     int id;
 
@@ -72,17 +72,17 @@ int frame_caption_at(struct win *w, uint32_t x, uint32_t y)
         return CAP_NONE;
     for (id = CAP_MIN; id <= CAP_CLOSE; id++)
     {
-        button_t b;
+        cs_button_t b;
 
         frame_caption_button(w, id, &b);
-        if (btn_hit(&b, x, y))
+        if (b.hit(&b, x, y))
             return id;
     }
     return CAP_NONE;
 }
 
 /* 判断位置是在窗口框架的哪个区域 */
-int frame_hit(struct win *w, uint32_t x, uint32_t y)
+int frame_hit(cs_window_t *w, uint32_t x, uint32_t y)
 {
     uint32_t fx;
     uint32_t fy;
@@ -131,14 +131,14 @@ int frame_hit(struct win *w, uint32_t x, uint32_t y)
     return FRAME_HIT_CLIENT;
 }
 
-static void paint_caption_body(struct win *w)
+static void paint_caption_body(cs_window_t *w)
 {
     uint32_t color = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
     uint32_t text_right;
     comp_rect_t clip;
     comp_rect_t mb;
     uint32_t i;
-    button_t b;
+    cs_button_t b;
     static const int ids[3] = {CAP_MIN, CAP_MAX, CAP_CLOSE};
 
     clip.x = 0;
@@ -201,11 +201,11 @@ static void paint_caption_body(struct win *w)
     for (i = 0; i < 3; i++)
     {
         frame_caption_button(w, ids[i], &b);
-        btn_paint(&b);
+        b.paint(&b);
     }
 }
 
-void frame_paint(struct win *w)
+void frame_paint(cs_window_t *w)
 {
     uint32_t color;
     comp_rect_t clip;
@@ -226,7 +226,7 @@ void frame_paint(struct win *w)
 }
 
 /* 重绘窗口标题栏区域 */
-void frame_paint_caption(struct win *w)
+void frame_paint_caption(cs_window_t *w)
 {
     if (w == NULL || w->minimized)
         return;
@@ -239,7 +239,7 @@ static void hot_paint(long sig)
     {
         unsigned long seq = (unsigned long)((sig - 0x1000000L) / 8);
         int id = (int)((sig - 0x1000000L) % 8);
-        struct win *w;
+        cs_window_t *w;
 
         if (id < CAP_MIN || id > CAP_CLOSE)
             return;
@@ -261,7 +261,7 @@ void frame_hot_repaint(long old_sig, long new_sig)
 
 long frame_hot_sig(void)
 {
-    struct win *hw = hit_top(g_cx, g_cy);
+    cs_window_t *hw = hit_top(g_cx, g_cy);
     int id;
     int zi;
 

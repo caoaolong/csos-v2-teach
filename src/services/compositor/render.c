@@ -20,6 +20,10 @@
 
 uint32_t g_scale = 1;
 
+cs_button_t g_settings_btn;
+
+static void settings_btn_build(cs_button_t *b);
+
 /* 每行在内存里占多少个 4Bytes */
 uint32_t g_stride;
 
@@ -116,9 +120,10 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
 
     g_cx = g_width / 2;
     g_cy = g_height / 2;
-    cursor_init();
     g_max_x = g_width > 0 ? g_width - 1 : 0;
     g_max_y = g_height > 0 ? g_height - 1 : 0;
+    settings_btn_build(&g_settings_btn);
+    cursor_init();
     for (i = 0; i < (unsigned long)npx; i++)
         g_px[i] = COMP_BG_RGB;
     /* 标记为脏帧触发后备缓冲区更新 */
@@ -205,7 +210,7 @@ int display_poll_reinit()
     uint32_t ocx;
     uint32_t ocy;
     uint32_t *px;
-    struct win *w;
+    cs_window_t *w;
 
     /* 读取FrameBuffer信息 */
     if (read_fb_info(&info) != 0)
@@ -601,7 +606,7 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
 
 static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
                       comp_rect_t *out, int cap);
-static int clip_visible(struct win *w, uint32_t x, uint32_t y,
+static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
                         uint32_t ww, uint32_t hh);
 static int diff_strips(const comp_rect_t *a, const comp_rect_t *b,
                        comp_rect_t out[4])
@@ -663,7 +668,7 @@ static int diff_strips(const comp_rect_t *a, const comp_rect_t *b,
     return ns;
 }
 
-static void paint_strips_skip(comp_rect_t *strips, int ns, struct win *skip)
+static void paint_strips_skip(comp_rect_t *strips, int ns, cs_window_t *skip)
 {
     int s;
 
@@ -676,7 +681,7 @@ static void paint_strips_skip(comp_rect_t *strips, int ns, struct win *skip)
         g_clip_a[0] = strips[s];
         for (zi = 0; zi < g_nwin; zi++)
         {
-            struct win *o = g_z[zi];
+            cs_window_t *o = g_z[zi];
             int m = 0;
 
             if (o == NULL || o == skip || o->minimized)
@@ -709,7 +714,7 @@ static void paint_strips_skip(comp_rect_t *strips, int ns, struct win *skip)
     }
 }
 
-void paint_move_gap(struct win *w, const comp_rect_t *oldf)
+void paint_move_gap(cs_window_t *w, const comp_rect_t *oldf)
 {
     comp_rect_t strips[4];
     int ns;
@@ -720,7 +725,7 @@ void paint_move_gap(struct win *w, const comp_rect_t *oldf)
     paint_strips_skip(strips, ns, w);
 }
 
-void paint_grow_gap(struct win *w, const comp_rect_t *oldf)
+void paint_grow_gap(cs_window_t *w, const comp_rect_t *oldf)
 {
     comp_rect_t strips[4];
     int ns;
@@ -823,7 +828,7 @@ static int rect_minus(const comp_rect_t *r, const comp_rect_t *o,
     return n;
 }
 
-static int clip_visible(struct win *w, uint32_t x, uint32_t y,
+static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
                         uint32_t ww, uint32_t hh)
 {
     comp_rect_t first;
@@ -851,7 +856,7 @@ static int clip_visible(struct win *w, uint32_t x, uint32_t y,
         return n;
     for (zi = g_nwin - 1; zi > zpos; zi--)
     {
-        struct win *o = g_z[zi];
+        cs_window_t *o = g_z[zi];
         int m = 0;
 
         if (o == NULL || o == w || o->minimized)
@@ -954,34 +959,14 @@ void settings_btn_rect(comp_rect_t *r)
     r->y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
 }
 
-int in_settings_btn(uint32_t x, uint32_t y)
+static void settings_btn_build(cs_button_t *b)
 {
-    comp_rect_t b;
+    comp_rect_t r;
 
-    settings_btn_rect(&b);
-    if (b.w == 0)
-        return 0;
-    return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
-}
-
-static void paint_gear(uint32_t x, uint32_t y, uint32_t fg)
-{
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-    comp_rect_t scr;
-
-    scr.x = 0;
-    scr.y = 0;
-    scr.w = g_width;
-    scr.h = g_height;
-    comp_fill_clip(x, y + 2 * s, 12 * s, 2 * s, fg, &scr);
-    comp_fill_clip(x, y + 8 * s, 12 * s, 2 * s, fg, &scr);
-    comp_fill_clip(x, y + 2 * s, 2 * s, 8 * s, fg, &scr);
-    comp_fill_clip(x + 10 * s, y + 2 * s, 2 * s, 8 * s, fg, &scr);
-    comp_fill_clip(x + 5 * s, y, 2 * s, 2 * s, fg, &scr);
-    comp_fill_clip(x + 5 * s, y + 10 * s, 2 * s, 2 * s, fg, &scr);
-    comp_fill_clip(x, y + 5 * s, 2 * s, 2 * s, fg, &scr);
-    comp_fill_clip(x + 10 * s, y + 5 * s, 2 * s, 2 * s, fg, &scr);
-    comp_fill_clip(x + 5 * s, y + 5 * s, 2 * s, 2 * s, fg, &scr);
+    settings_btn_rect(&r);
+    cs_button_init(b, &r, BTN_ICON_GEAR, NULL, BTN_STYLE_SETTINGS);
+    b->base = TASKBTN_FACE;
+    b->fg = COMP_FG_RGB;
 }
 
 int winbtn_at(uint32_t x, uint32_t y)
@@ -1004,19 +989,19 @@ int winbtn_at(uint32_t x, uint32_t y)
 void paint_taskbar(void)
 {
     comp_rect_t r;
-    button_t b;
+    cs_button_t b;
     int n;
 
     for (n = 0;; n++)
     {
-        struct win *w = taskbar_nth(n);
+        cs_window_t *w = taskbar_nth(n);
 
         if (w == NULL)
             break;
         winbtn_rect(n, &r);
         if (r.w == 0)
             break;
-        btn_init(&b, &r, BTN_ICON_TEXT, w->title, BTN_STYLE_TASKBAR);
+        cs_button_init(&b, &r, BTN_ICON_TEXT, w->title, BTN_STYLE_TASKBAR);
         if (w->focused)
         {
             b.base = COMP_TITLE_ACTIVE;
@@ -1033,41 +1018,13 @@ void paint_taskbar(void)
             b.base = TASKBAR_BG;
             b.fg = COMP_DIM_FG;
         }
-        btn_set_state(&b, btn_hit(&b, g_cx, g_cy), 0, 0);
-        btn_paint(&b);
+        b.set_state(&b, b.hit(&b, g_cx, g_cy), 0, 0);
+        b.paint(&b);
     }
-    {
-        uint32_t s = g_scale < 1 ? 1 : g_scale;
-        uint32_t face = TASKBTN_FACE;
-        comp_rect_t scr;
-        uint32_t gx;
-        uint32_t gy;
-
-        settings_btn_rect(&r);
-        if (r.w != 0)
-        {
-            int hover = g_cx >= r.x && g_cx < r.x + r.w &&
-                        g_cy >= r.y && g_cy < r.y + r.h;
-
-            if (g_settings_armed)
-                face = 0x00282830u;
-            else if (hover)
-                face = 0x00484850u;
-            scr.x = 0;
-            scr.y = 0;
-            scr.w = g_width;
-            scr.h = g_height;
-            comp_fill_clip(r.x, r.y, r.w, r.h, face, &scr);
-            gx = r.x + (r.w > 12 * s ? (r.w - 12 * s) / 2 : 0);
-            gy = r.y + (r.h > 12 * s ? (r.h - 12 * s) / 2 : 0);
-            if (g_settings_armed)
-            {
-                gx += s;
-                gy += s;
-            }
-            paint_gear(gx, gy, COMP_FG_RGB);
-        }
-    }
+    g_settings_btn.set_state(&g_settings_btn,
+                             g_settings_btn.hit(&g_settings_btn, g_cx, g_cy),
+                             g_settings_armed, 0);
+    g_settings_btn.paint(&g_settings_btn);
 }
 
 void repaint_taskbar(void)
@@ -1387,7 +1344,7 @@ static void buf_glyph(uint32_t *buf, uint32_t stride, uint32_t bw,
     buf_glyph_cp(buf, stride, bw, bh, x, y, (uint8_t)ch, fg);
 }
 
-void win_dirty_rect(struct win *w, uint32_t x, uint32_t y,
+void win_dirty_rect(cs_window_t *w, uint32_t x, uint32_t y,
                     uint32_t wdt, uint32_t hgt)
 {
     uint32_t x1 = x + wdt;
@@ -1435,7 +1392,7 @@ void exec_fill(const uint8_t *p)
                  ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
     uint32_t color = (uint32_t)p[16] | ((uint32_t)p[17] << 8) |
                      ((uint32_t)p[18] << 16) | ((uint32_t)p[19] << 24);
-    struct win *cw = g_curw;
+    cs_window_t *cw = g_curw;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -1460,7 +1417,7 @@ void exec_text(const uint8_t *p, unsigned long len)
     uint32_t cw;
     uint32_t chh;
     unsigned long n;
-    struct win *w = g_curw;
+    cs_window_t *w = g_curw;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -1520,7 +1477,7 @@ void exec_text(const uint8_t *p, unsigned long len)
     }
 }
 
-static void composite_win(struct win *w)
+static void composite_win(cs_window_t *w)
 {
     int n;
     int k;
@@ -1587,7 +1544,7 @@ void repaint_all_composite(void)
     paint_desktop_rect(0, 0, g_width, g_height);
     for (zi = 0; zi < g_nwin; zi++)
     {
-        struct win *w = g_z[zi];
+        cs_window_t *w = g_z[zi];
 
         if (w == NULL || w->minimized)
             continue;

@@ -33,6 +33,8 @@ int main()
     int mfd;
     int kfd;
 
+    cs_desktop_init();
+
     /* 打开FrameBuffer */
     fd = open("/dev/fb0", O_RDONLY);
     if (fd < 0)
