@@ -633,7 +633,12 @@ void task_exit_current(int code)
             __asm__ volatile("hlt");
     flags = spin_lock_irqsave(&g_sched_lock);
     cur->state = TASK_ZOMBIE;
-    cur->exit_code = code;
+    /* 统一为 Linux 风格 wait status：正常退出为 exit_code << 8；
+     * 用户态异常杀死的负退出码按 SIGSEGV(11) 信号终止表示。 */
+    if (code < 0)
+        cur->exit_code = 11 & 0x7f;
+    else
+        cur->exit_code = (code & 0xff) << 8;
 
     for (it = g_all_tasks; it != NULL; it = it->all_next)
         if (it->parent == cur)
@@ -660,7 +665,7 @@ void task_exit_current(int code)
         yield();
 }
 
-static task_t *wait_take_zombie(task_t *cur, int *has_child_out)
+static task_t *wait_take_zombie(task_t *cur, int target_pid, int *has_child_out)
 {
     task_t *prev = NULL;
     task_t *it;
@@ -670,6 +675,8 @@ static task_t *wait_take_zombie(task_t *cur, int *has_child_out)
     for (it = g_all_tasks; it != NULL; prev = it, it = it->all_next)
     {
         if (it->parent != cur)
+            continue;
+        if (target_pid > 0 && it->pid != target_pid)
             continue;
         has_child = 1;
         if (it->state == TASK_ZOMBIE)
@@ -688,7 +695,7 @@ static task_t *wait_take_zombie(task_t *cur, int *has_child_out)
     return z;
 }
 
-int sched_wait_reap(int *pid_out, int *code_out, int nohang)
+int sched_wait_reap(int target_pid, int *pid_out, int *code_out, int nohang)
 {
     task_t *cur = sched_current();
     task_t *z;
@@ -698,7 +705,7 @@ int sched_wait_reap(int *pid_out, int *code_out, int nohang)
     if (cur == NULL || pid_out == NULL || code_out == NULL)
         return -1;
     flags = spin_lock_irqsave(&g_sched_lock);
-    z = wait_take_zombie(cur, &has_child);
+    z = wait_take_zombie(cur, target_pid, &has_child);
     if (z == NULL)
     {
         if (!has_child)

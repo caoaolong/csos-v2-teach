@@ -31,6 +31,7 @@
 #include <kernel/config.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <kernel/fs/sock.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
@@ -681,13 +682,14 @@ static void do_sys_fork(exception_frame_t *frame)
 
 static void do_sys_wait(exception_frame_t *frame)
 {
-    uint64_t ustatus = frame->rdi;
+    int target_pid = (int)frame->rdi;
+    uint64_t ustatus = frame->rsi;
+    int options = (int)frame->rdx;
+    int nohang = (options & WNOHANG) != 0;
     int pid;
     int code;
-    /* rsi 是标志位：bit0 = WNOHANG（有子进程但无僵尸可收时立即返回 0，不睡眠） */
-    int nohang = (frame->rsi & 1) != 0;
 
-    if ((frame->rsi & ~1ULL) != 0)
+    if ((options & ~(WNOHANG | WUNTRACED | WCONTINUED)) != 0)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -699,7 +701,7 @@ static void do_sys_wait(exception_frame_t *frame)
     }
     for (;;)
     {
-        int r = sched_wait_reap(&pid, &code, nohang);
+        int r = sched_wait_reap(target_pid, &pid, &code, nohang);
 
         if (r < 0)
         {

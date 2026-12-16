@@ -7,6 +7,7 @@
 #include <netcfg.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);
@@ -19,8 +20,10 @@ long dup2(int oldfd, int newfd);
 long lseek(int fd, long offset, int whence);
 
 long execve(const char *path, char *const argv[], char *const envp[]);
+int execvp(const char *file, char *const argv[]);
 
 long fork();
+pid_t vfork(void);
 
 long wait(int *status);
 long wait_nohang(int *status);

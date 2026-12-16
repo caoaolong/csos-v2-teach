@@ -2,6 +2,8 @@
 #include "unistd.h"
 #include "errno.h"
 #include "stdio.h"
+#include "stdlib.h"
+#include "string.h"
 
 int errno;
 
@@ -107,7 +109,61 @@ long lseek(int fd, long offset, int whence)
 
 long execve(const char *path, char *const argv[], char *const envp[])
 {
-    return syscall3(SYS_EXECVE, (long)path, (long)argv, (long)envp);
+    long r = syscall3(SYS_EXECVE, (long)path, (long)argv, (long)envp);
+
+    if (r < 0)
+    {
+        errno = ENOENT;
+        return -1;
+    }
+    return r;
+}
+
+int execvp(const char *file, char *const argv[])
+{
+    const char *path;
+    char buf[512];
+
+    if (file == NULL || file[0] == '\0')
+    {
+        errno = ENOENT;
+        return -1;
+    }
+    if (strchr(file, '/') != NULL)
+        return (int)execve(file, argv, environ);
+    path = getenv("PATH");
+    if (path == NULL || path[0] == '\0')
+        path = "/bin:/sbin";
+    while (1)
+    {
+        const char *end = strchr(path, ':');
+        unsigned long len = end != NULL ? (unsigned long)(end - path)
+                                        : strlen(path);
+
+        if (len == 0)
+        {
+            if (strlen(file) + 1 <= sizeof(buf))
+            {
+                strcpy(buf, file);
+                (void)execve(buf, argv, environ);
+            }
+        }
+        else if (len + 1 + strlen(file) + 1 <= sizeof(buf))
+        {
+            unsigned long i;
+
+            for (i = 0; i < len; i++)
+                buf[i] = path[i];
+            buf[len] = '/';
+            strcpy(buf + len + 1, file);
+            (void)execve(buf, argv, environ);
+        }
+        if (end == NULL)
+            break;
+        path = end + 1;
+    }
+    errno = ENOENT;
+    return -1;
 }
 
 long fork(void)
@@ -115,29 +171,32 @@ long fork(void)
     return syscall1(SYS_FORK, 0);
 }
 
-long wait(int *status)
+pid_t vfork(void)
 {
-    long r = syscall3(SYS_WAIT, (long)status, 0, 0);
+    return (pid_t)fork();
+}
+
+pid_t waitpid(pid_t pid, int *status, int options)
+{
+    long r = syscall3(SYS_WAIT, (long)pid, (long)status, (long)options);
 
     if (r < 0)
     {
         errno = (int)-r;
         return -1;
     }
-    return r;
+    return (pid_t)r;
+}
+
+long wait(int *status)
+{
+    return (long)waitpid(-1, status, 0);
 }
 
 /* 无阻塞收割 */
 long wait_nohang(int *status)
 {
-    long r = syscall3(SYS_WAIT, (long)status, 1, 0);
-
-    if (r < 0)
-    {
-        errno = (int)-r;
-        return -1;
-    }
-    return r;
+    return (long)waitpid(-1, status, WNOHANG);
 }
 
 long getpid()

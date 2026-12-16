@@ -2,8 +2,7 @@
 #define CSOS_SYS_MMAN_H
 
 #include <stddef.h>
-
-typedef long off_t;
+#include <sys/types.h>
 
 #define PROT_NONE 0
 #define PROT_READ 0x1
