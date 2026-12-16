@@ -182,14 +182,6 @@ static int elf_collect_segs(const elf64_ehdr_t *e, const elf64_phdr_t *ph,
             if (seg_end > image_end)
                 image_end = seg_end;
         }
-        if (ph[i].p_vaddr + ph[i].p_memsz > USER_FB_BASE)
-        {
-            log_failure("USER", "ELF overlaps fb window [0x%llx, 0x%llx)\n",
-                        (unsigned long long)USER_FB_BASE,
-                        (unsigned long long)USER_IMAGE_END);
-            return -1;
-        }
-
         if (n_load >= max_segs)
         {
             log_failure("USER", "ELF too many LOAD segments\n");
@@ -440,8 +432,8 @@ static void heap_reset_for_task(task_t *self, uint64_t image_end)
     if (base < USER_STACK_TOP)
         base = USER_STACK_TOP;
     base = align_up_u64(base, PAGE_SIZE);
-    if (base > USER_FB_BASE)
-        base = USER_FB_BASE;
+    if (base > USER_IMAGE_END)
+        base = USER_IMAGE_END;
     self->heap_base = base;
     self->heap_brk = base;
 }
@@ -575,6 +567,7 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
 
     log_success("USER", "exec '%s'\n", kpath);
     unmap_user_range(USER_IMAGE_BASE, USER_IMAGE_END);
+    vmm_clear_user_high(sched_current()->pgdir);
 
     /* 段表与句柄安装到当前任务（内部先释放旧映像资源再接管新映像），
      * 页面不再预先装载，入口页由第一次取指时的 demand 缺页补上 */

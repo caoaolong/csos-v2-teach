@@ -23,7 +23,8 @@ SECTIONS
 
     /DISCARD/ : { *(.note*) *(.comment*) *(.eh_frame*) }
 
-    /* 唯一红线：映像末端（含 bss）不得撞上显存窗 0x42000000；
+    /* 映像与堆共用 0x40000000..0x80000000 的 1 GiB 用户槽；
+     * 显存已移到 0x0000008000000000 独立高地址窗，不再占用映像空间。
      * 堆跟在映像末端之后（user.c 跟随），加载器亦按段拒绝越界 */
-    ASSERT(. < 0x42000000, "user image overlaps fb window")
+    ASSERT(. < 0x80000000, "user image exceeds image window")
 }

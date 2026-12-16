@@ -891,7 +891,7 @@ static void do_sys_brk(exception_frame_t *frame)
         frame->rax = cur->heap_brk;
         return;
     }
-    if (new_brk < cur->heap_base || new_brk > USER_FB_BASE)
+    if (new_brk < cur->heap_base || new_brk > USER_IMAGE_END)
     {
         frame->rax = (uint64_t)-1;
         return;

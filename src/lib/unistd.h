@@ -1,9 +1,11 @@
 #ifndef CSOS_LIBC_UNISTD_H
 #define CSOS_LIBC_UNISTD_H
 
+#include <abi.h>
 #include <stat.h>
 #include <icmp.h>
 #include <netcfg.h>
+#include <sys/socket.h>
 
 long write(int fd, const void *buf, unsigned long len);
 long read(int fd, void *buf, unsigned long len);

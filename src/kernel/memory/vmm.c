@@ -775,6 +775,75 @@ int vmm_handle_demand_fault(uint64_t cr2, uint64_t err)
     return 0;
 }
 
+static void free_user_pdpt_tree(uint64_t *pdpt)
+{
+    int pdpti;
+    int pdi;
+    int li;
+
+    if (pdpt == NULL)
+        return;
+    for (pdpti = 0; pdpti < 512; pdpti++)
+    {
+        uint64_t pdpte = pdpt[pdpti];
+        uint64_t *pd;
+
+        if (!(pdpte & PTE_PRESENT) || (pdpte & PTE_HUGE))
+            continue;
+        pd = table_from_entry(pdpte);
+        if (pd == NULL)
+            continue;
+        for (pdi = 0; pdi < 512; pdi++)
+        {
+            uint64_t pde = pd[pdi];
+            uint64_t *pt;
+
+            if (!(pde & PTE_PRESENT) || (pde & PTE_HUGE))
+                continue;
+            pt = table_from_entry(pde);
+            if (pt == NULL)
+                continue;
+            for (li = 0; li < 512; li++)
+            {
+                uint64_t le = pt[li];
+
+                if ((le & PTE_PRESENT) && (le & PTE_USER) &&
+                    !(le & PTE_HUGE) && !(le & PTE_GLOBAL))
+                    pmm_put_page(le & PTE_ADDR_MASK);
+            }
+            free_page((uint64_t)(uintptr_t)pt);
+        }
+        free_page((uint64_t)(uintptr_t)pd);
+    }
+    free_page((uint64_t)(uintptr_t)pdpt);
+}
+
+static void free_user_high_entries(uint64_t *pml4)
+{
+    int i;
+
+    if (pml4 == NULL)
+        return;
+    for (i = 1; i < 256; i++)
+    {
+        uint64_t e = pml4[i];
+        uint64_t *pdpt;
+
+        if (!(e & PTE_PRESENT) || !(e & PTE_USER) || (e & PTE_HUGE))
+            continue;
+        pdpt = table_from_entry(e);
+        if (pdpt != NULL)
+            free_user_pdpt_tree(pdpt);
+        pml4[i] = 0;
+    }
+}
+
+void vmm_clear_user_high(uint64_t *pml4)
+{
+    free_user_high_entries(pml4);
+    flush_tlb_all();
+}
+
 void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end)
 {
     uint64_t slot;
@@ -826,5 +895,8 @@ void vmm_free_user_pml4(uint64_t *pml4, uint64_t start, uint64_t end)
         }
         free_page((uint64_t)(uintptr_t)pdpt);
     }
+    /* 低半区其余用户 PML4 项（显存高地址窗等）是进程独占分配的，
+     * 与内核共享的 PML4 项（无 PTE_USER）区分后整棵释放。 */
+    free_user_high_entries(pml4);
     free_page((uint64_t)(uintptr_t)pml4);
 }
