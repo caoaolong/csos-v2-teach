@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "app_icons.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <unistd.h>
@@ -94,6 +95,7 @@ int main()
     tfont_init();
     if (!g_tfont_ok)
         comp_fatal("font: vector font unavailable");
+    (void)app_icons_load(CSOS_APP_ICONS_PATH);
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
 

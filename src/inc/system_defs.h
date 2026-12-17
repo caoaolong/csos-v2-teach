@@ -8,4 +8,7 @@
 #define CSOS_FONT_MAIN_PATH "/fonts/mono.ttf"
 #define CSOS_FONT_CJK_PATH  "/fonts/cjk.ttf"
 
+/* 桌面应用图标资源与映射文件 */
+#define CSOS_APP_ICONS_PATH "/etc/icons.cfg"
+
 #endif

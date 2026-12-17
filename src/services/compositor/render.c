@@ -1,5 +1,6 @@
 #include "comp.h"
 #include "fatal.h"
+#include "app_icons.h"
 #include "cursor.h"
 #include "frame.h"
 #include "widget.h"
@@ -457,6 +458,65 @@ void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
     if (g_curw == NULL)
         return;
     comp_fill_clip(x, y, w, h, color, &g_curw->win);
+}
+
+/* 带 alpha 的矩形填充：图标资源像素使用 0xAARRGGBB，先与场景缓冲混合 */
+static void comp_blend_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                            uint32_t argb, const comp_rect_t *clip)
+{
+    uint32_t a = argb >> 24;
+    uint32_t sr;
+    uint32_t sg;
+    uint32_t sb;
+    uint32_t na;
+    uint32_t x0;
+    uint32_t y0;
+    uint32_t x1;
+    uint32_t y1;
+    uint32_t i;
+    uint32_t j;
+
+    if (a == 0)
+        return;
+    if (a == 255)
+    {
+        comp_fill_clip(x, y, w, h, argb & 0x00FFFFFFu, clip);
+        return;
+    }
+    x0 = x < clip->x ? clip->x : x;
+    y0 = y < clip->y ? clip->y : y;
+    x1 = x + w > clip->x + clip->w ? clip->x + clip->w : x + w;
+    y1 = y + h > clip->y + clip->h ? clip->y + clip->h : y + h;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    if (x0 >= g_width || y0 >= g_height)
+        return;
+    if (x1 > g_width)
+        x1 = g_width;
+    if (y1 > g_height)
+        y1 = g_height;
+    sr = (argb >> 16) & 0xFFu;
+    sg = (argb >> 8) & 0xFFu;
+    sb = argb & 0xFFu;
+    na = 255 - a;
+    render_mark_dirty(x0, y0, x1 - x0, y1 - y0);
+    for (j = y0; j < y1; j++)
+    {
+        unsigned long off = (unsigned long)j * g_stride;
+
+        for (i = x0; i < x1; i++)
+        {
+            uint32_t dst = g_px[off + i];
+            uint32_t dr = (dst >> 16) & 0xFFu;
+            uint32_t dg = (dst >> 8) & 0xFFu;
+            uint32_t db = dst & 0xFFu;
+            uint32_t r = (sr * a + dr * na + 127) / 255;
+            uint32_t g = (sg * a + dg * na + 127) / 255;
+            uint32_t b = (sb * a + db * na + 127) / 255;
+
+            g_px[off + i] = (r << 16) | (g << 8) | b;
+        }
+    }
 }
 
 void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
@@ -1155,22 +1215,37 @@ void repaint_taskbar(void)
     paint_taskbar();
 }
 
-#define DESK_ICON_X 16
-#define DESK_ICON_Y 16
-#define DESK_ICON_W 64
-#define DESK_ICON_H 72
-#define DESK_ICON_GAP 8
+static const cs_desk_icon_style_t g_desk_icon_style = {
+    .cell_w = 72,
+    .cell_h = 68,
+    .glyph_w = 64,
+    .glyph_h = 48,
+    .label_gap = 4,
+    .font_w = COMP_FONT_W,
+    .font_h = COMP_FONT_H,
+    .origin_x = 16,
+    .origin_y = 16,
+    .gap_x = 8,
+    .gap_y = 8,
+    .sel_bg = 0x002A5A8Au,
+    .label_fg = 0x00FFFFFFu,
+    .label_sel_fg = 0x00FFFFFFu};
 
-int g_desk_sel = -1; /* 选中图标序号，-1 表示无选中 */
+int g_desk_sel = -1;
+
+static uint32_t icon_scale(void)
+{
+    return g_scale < 1 ? 1 : g_scale;
+}
 
 static void icon_origin(int n, uint32_t *ix, uint32_t *iy, uint32_t *s)
 {
-    uint32_t sc = g_scale < 1 ? 1 : g_scale;
+    uint32_t sc = icon_scale();
 
     *s = sc;
-    *ix = DESK_ICON_X;
-    *iy = (uint32_t)DESK_ICON_Y +
-          (uint32_t)n * (DESK_ICON_H + DESK_ICON_GAP) * sc;
+    *ix = g_desk_icon_style.origin_x * sc;
+    *iy = g_desk_icon_style.origin_y * sc +
+          (uint32_t)n * (g_desk_icon_style.cell_h + g_desk_icon_style.gap_y) * sc;
 }
 
 void desktop_icon_rect(int n, comp_rect_t *r)
@@ -1188,8 +1263,8 @@ void desktop_icon_rect(int n, comp_rect_t *r)
     icon_origin(n, &ix, &iy, &s);
     r->x = ix;
     r->y = iy;
-    r->w = DESK_ICON_W * s;
-    r->h = DESK_ICON_H * s;
+    r->w = g_desk_icon_style.cell_w * s;
+    r->h = g_desk_icon_style.cell_h * s;
 }
 
 int desktop_icon_at(uint32_t x, uint32_t y)
@@ -1208,86 +1283,97 @@ int desktop_icon_at(uint32_t x, uint32_t y)
     return -1;
 }
 
-/* 计算机图标：显示器 + 底座 */
-static void paint_explorer_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
-                            const comp_rect_t *scr)
+/* 图标绘制区：64x48 逻辑像素，由统一规格居中放置在卡片内 */
+static void paint_resource_glyph(const cs_app_icon_t *icon, uint32_t ix,
+                                 uint32_t iy, uint32_t s,
+                                 const comp_rect_t *clip)
 {
-    if (sel)
-        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, scr);
-    comp_fill_clip(ix + 8 * s, iy + 4 * s, 44 * s, 30 * s, 0x00909090u, scr);
-    comp_fill_clip(ix + 10 * s, iy + 6 * s, 40 * s, 26 * s, 0x001E3A5Fu, scr);
-    comp_fill_clip(ix + 24 * s, iy + 34 * s, 12 * s, 5 * s, 0x00909090u, scr);
-    comp_fill_clip(ix + 16 * s, iy + 39 * s, 28 * s, 3 * s, 0x00909090u, scr);
-}
+    uint32_t row;
+    uint32_t col;
 
-/* 终端图标：深色屏幕 + “>” 提示符 + 光标块 */
-static void paint_terminal_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
-                            const comp_rect_t *scr)
-{
-    int i;
-
-    if (sel)
-        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, scr);
-    comp_fill_clip(ix + 8 * s, iy + 4 * s, 44 * s, 30 * s, 0x00909090u, scr);
-    comp_fill_clip(ix + 10 * s, iy + 6 * s, 40 * s, 26 * s, 0x00101018u, scr);
-    comp_fill_clip(ix + 10 * s, iy + 11 * s, 40 * s, 1 * s, 0x00303040u, scr);
-    for (i = 0; i < 5; i++)
+    if (icon == NULL)
+        return;
+    for (row = 0; row < APP_ICON_GLYPH_H; row++)
     {
-        comp_fill_clip(ix + (13 + i * 2) * s, iy + (15 + i * 2) * s, 2 * s,
-                       2 * s, 0x0050D080u, scr);
-        comp_fill_clip(ix + (13 + i * 2) * s, iy + (23 - i * 2) * s, 2 * s,
-                       2 * s, 0x0050D080u, scr);
+        col = 0;
+        while (col < APP_ICON_GLYPH_W)
+        {
+            uint32_t color = icon->pixels[row * APP_ICON_GLYPH_W + col];
+            uint32_t start;
+            uint32_t run;
+            uint32_t alpha = color >> 24;
+
+            if (color == 0 || alpha == 0)
+            {
+                col++;
+                continue;
+            }
+            start = col;
+            while (col + 1 < APP_ICON_GLYPH_W &&
+                   icon->pixels[row * APP_ICON_GLYPH_W + col + 1] == color)
+                col++;
+            run = col - start + 1;
+            if (alpha == 255)
+                comp_fill_clip(ix + start * s, iy + row * s, run * s, s,
+                               color & 0x00FFFFFFu, clip);
+            else
+                comp_blend_clip(ix + start * s, iy + row * s, run * s, s,
+                                color, clip);
+            col++;
+        }
     }
-    comp_fill_clip(ix + 26 * s, iy + 23 * s, 9 * s, 2 * s, 0x0050D080u, scr);
 }
 
-/* Notepad 图标：纸张 + 横线 + 铅笔 */
-static void paint_notepad_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
-                               const comp_rect_t *scr)
+static void paint_fallback_glyph(uint32_t ix, uint32_t iy, uint32_t s,
+                                 const comp_rect_t *clip)
 {
-    if (sel)
-        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, scr);
-    comp_fill_clip(ix + 12 * s, iy + 4 * s, 38 * s, 48 * s, 0x00E8E8E8u, scr);
-    comp_fill_clip(ix + 40 * s, iy + 4 * s, 10 * s, 10 * s, 0x00B8BCC4u, scr);
-    comp_fill_clip(ix + 18 * s, iy + 17 * s, 24 * s, 2 * s, 0x00555A66u, scr);
-    comp_fill_clip(ix + 18 * s, iy + 25 * s, 24 * s, 2 * s, 0x00555A66u, scr);
-    comp_fill_clip(ix + 18 * s, iy + 33 * s, 18 * s, 2 * s, 0x00555A66u, scr);
-    comp_fill_clip(ix + 18 * s, iy + 41 * s, 14 * s, 2 * s, 0x00555A66u, scr);
-    comp_fill_clip(ix + 42 * s, iy + 26 * s, 5 * s, 15 * s, 0x00DDBB33u, scr);
-    comp_fill_clip(ix + 42 * s, iy + 41 * s, 5 * s, 3 * s, 0x00888888u, scr);
+    comp_fill_clip(ix + 10 * s, iy + 4 * s, 44 * s, 38 * s, 0x003A4A60u,
+                   clip);
+    comp_fill_clip(ix + 14 * s, iy + 14 * s, 36 * s, 24 * s, 0x002A3646u,
+                   clip);
+    comp_fill_clip(ix + 22 * s, iy + 22 * s, 20 * s, 2 * s, 0x00E8E8E8u,
+                   clip);
 }
 
-/* 图标下方标签：按图标宽度居中，每字符 8*s 宽 */
-static void paint_icon_label(const char *label, uint32_t ix, uint32_t iy,
-                             uint32_t s, int sel, const comp_rect_t *scr)
+static void paint_icon_label(const cs_desk_icon_t *icon,
+                             const comp_rect_t *card, uint32_t s, int sel,
+                             const comp_rect_t *clip)
 {
     uint32_t len = 0;
+    uint32_t maxc;
+    uint32_t font_w = g_desk_icon_style.font_w * s;
+    uint32_t label_y = card->y +
+                       (g_desk_icon_style.glyph_h +
+                        g_desk_icon_style.label_gap) *
+                           s;
+    uint32_t text_w;
     uint32_t lx;
     uint32_t i;
-    uint32_t bw = DESK_ICON_W * s;
+    uint32_t fg = sel ? g_desk_icon_style.label_sel_fg
+                      : g_desk_icon_style.label_fg;
 
-    while (label[len] != '\0')
+    if (icon == NULL || icon->label == NULL || font_w == 0)
+        return;
+    while (icon->label[len] != '\0')
         len++;
     if (len == 0)
         return;
-    lx = ix + (bw > len * 8 * s ? (bw - len * 8 * s) / 2 : 0);
+    maxc = card->w / font_w;
+    if (len > maxc)
+        len = maxc;
+    if (len == 0)
+        return;
+    text_w = len * font_w;
+    lx = card->x + (card->w > text_w ? (card->w - text_w) / 2 : 0);
     for (i = 0; i < len; i++)
-        comp_glyph_clip(lx + i * 8 * s, iy + 46 * s, label[i],
-                        sel ? COMP_FG_RGB : 0x00FFFFFFu, scr);
+        comp_glyph_clip(lx + i * font_w, label_y, icon->label[i], fg, clip);
 }
 
-typedef void (*desk_paint_fn)(uint32_t, uint32_t, uint32_t, int,
-                              const comp_rect_t *);
-
 /* 序号与 comp.h 的 DESK_ICON_* 一一对应，顺序即从上到下的排列 */
-static const struct
-{
-    const char *label;
-    desk_paint_fn paint;
-} g_desk_icons[] = {
-    {"Explorer", paint_explorer_icon},
-    {"Terminal", paint_terminal_icon},
-    {"Notepad", paint_notepad_icon},
+static const cs_desk_icon_t g_desk_icons[] = {
+    {"explorer", "Explorer"},
+    {"terminal", "Terminal"},
+    {"notepad", "Notepad"},
 };
 
 int desktop_icon_count(void)
@@ -1297,27 +1383,51 @@ int desktop_icon_count(void)
 
 static void paint_icon_at(int n)
 {
+    const cs_desk_icon_t *icon;
     comp_rect_t r;
     comp_rect_t scr;
-    uint32_t ix;
-    uint32_t iy;
+    comp_rect_t glyph_clip;
     uint32_t s;
+    uint32_t gw;
+    uint32_t gh;
+    uint32_t gx;
+    uint32_t gy;
     int sel;
 
+    if (n < 0 || n >= desktop_icon_count())
+        return;
+    icon = &g_desk_icons[n];
     desktop_icon_rect(n, &r);
     if (r.w == 0 || r.h == 0)
         return;
+    s = icon_scale();
     scr.x = 0;
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
     sel = (g_desk_sel == n);
-    icon_origin(n, &ix, &iy, &s);
-    g_desk_icons[n].paint(ix, iy, s, sel, &scr);
-    paint_icon_label(g_desk_icons[n].label, ix, iy, s, sel, &scr);
+    if (sel)
+        comp_fill_clip(r.x, r.y, r.w, r.h,
+                       g_desk_icon_style.sel_bg, &scr);
+    gw = g_desk_icon_style.glyph_w * s;
+    gh = g_desk_icon_style.glyph_h * s;
+    gx = r.x + (r.w > gw ? (r.w - gw) / 2 : 0);
+    gy = r.y;
+    glyph_clip.x = gx;
+    glyph_clip.y = gy;
+    glyph_clip.w = gw;
+    glyph_clip.h = gh;
+    {
+        const cs_app_icon_t *res = app_icons_lookup(icon->app);
+
+        if (res != NULL)
+            paint_resource_glyph(res, gx, gy, s, &glyph_clip);
+        else
+            paint_fallback_glyph(gx, gy, s, &glyph_clip);
+    }
+    paint_icon_label(icon, &r, s, sel, &scr);
 }
 
-/* 选中态变化时只重画图标列，省掉一次整屏合成 */
 void repaint_desktop_icons(void)
 {
     comp_rect_t first;
