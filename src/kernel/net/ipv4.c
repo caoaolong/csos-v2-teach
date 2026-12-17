@@ -5,6 +5,7 @@
 #include <kernel/net/icmp.h>
 #include <kernel/net/udp.h>
 #include <kernel/net/tcp.h>
+#include <kernel/net/dhcp.h>
 #include <kernel/net/netdev.h>
 
 /* ---- 字节序与校验和 ---- */
@@ -140,7 +141,8 @@ static void ipv4_method_on_frame(cs_ipv4_t *self, netdev_t *dev, uint8_t *f,
     if ((net_rd16(f + 20) & 0x3FFFu) != 0)
         return; /* 分片一律不收 */
     dst = net_rd32(f + 30);
-    if (dst != netcfg_our_ip())
+    if (dst != netcfg_our_ip() && dst != 0xFFFFFFFFu &&
+        !dhcp_accept_ipv4_dst(dst))
         return;
     src = net_rd32(f + 26);
     ttl = f[22];
@@ -151,7 +153,7 @@ static void ipv4_method_on_frame(cs_ipv4_t *self, netdev_t *dev, uint8_t *f,
     }
     else if (f[23] == IPV4_PROTO_UDP)
     {
-        udp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
+        udp_on_frame(dev, f, src, dst, ETH_HDR_LEN + ihl,
                      (uint16_t)(total - ihl));
     }
     else if (f[23] == IPV4_PROTO_TCP)

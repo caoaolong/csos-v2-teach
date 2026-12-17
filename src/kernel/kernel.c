@@ -35,6 +35,7 @@
 #include <kernel/string.h>
 #include <kernel/part/part.h>
 #include <kernel/fs/mount.h>
+#include <kernel/net/dhcp.h>
 #include <kernel/net/netcfg.h>
 #include <kernel/config.h>
 #include <kernel/fd.h>
@@ -147,6 +148,13 @@ void kernel_main(boot_info_t *boot_info)
     init_partitions();
     init_mounts();
     netcfg_init();
+    {
+        csos_netcfg_t netcfg;
+
+        netcfg_get(&netcfg);
+        if (netcfg.dhcp)
+            (void)dhcp_acquire();
+    }
 
     /* 进入用户态 */
     if (task_create_pinned(user_task, "init") == NULL)

@@ -5,6 +5,7 @@
 #include <kernel/net/net_stack.h>
 #include <kernel/net/netdev.h>
 #include <kernel/net/ipv4.h>
+#include <kernel/net/dhcp.h>
 #include <kernel/net/tcp.h>
 #include <kernel/tsc.h>
 #include <kernel/spinlock.h>
@@ -82,5 +83,6 @@ void net_input_tick(netdev_t *dev)
         net_input_on_frame(dev, g_net_input_frame, (uint64_t)n, rx_us);
     }
     tcp_tick();
+    dhcp_tick();
     spin_unlock_irqrestore(&g_net_input_lock, lock_flags);
 }

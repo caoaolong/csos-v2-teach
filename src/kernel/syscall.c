@@ -23,6 +23,7 @@
 #include <kernel/memory/heap.h>
 #include <kernel/memory/vmm.h>
 #include <kernel/net/arp.h>
+#include <kernel/net/dhcp.h>
 #include <kernel/net/icmp.h>
 #include <kernel/net/netcfg.h>
 #include <kernel/net/netdev.h>
@@ -1376,7 +1377,15 @@ static void do_sys_netcfg_set(exception_frame_t *frame)
         frame->rax = (uint64_t)-EFAULT;
         return;
     }
-    r = netcfg_apply(&cfg);
+    if (cfg.dhcp > 1)
+    {
+        frame->rax = (uint64_t)(int64_t)-EINVAL;
+        return;
+    }
+    if (cfg.dhcp)
+        r = dhcp_acquire();
+    else
+        r = netcfg_apply(&cfg);
     frame->rax = r == 0 ? 0 : (uint64_t)(int64_t)r;
 }
 

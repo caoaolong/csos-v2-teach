@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* 运行时网络配置。IP 一律为大端序，与 ping/ARP 接口一致。
- * dhcp=1 表示希望使用 DHCP；客户端尚未实现时内核仍按静态字段工作。 */
+ * dhcp=1 表示由内核 DHCP 客户端获取租约并覆写 ip/mask/gw/dns。 */
 typedef struct csos_netcfg
 {
     uint32_t ip;

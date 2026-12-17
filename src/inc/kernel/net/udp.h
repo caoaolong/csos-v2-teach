@@ -61,8 +61,8 @@ struct cs_udp
     void (*init)(cs_udp_t *self);
     udp_pcb_t *(*alloc_pcb)(cs_udp_t *self);
     void (*input)(cs_udp_t *self, netdev_t *dev, const uint8_t *frame,
-                  uint32_t src_ip_be, uint16_t udp_offset,
-                  uint16_t udp_len);
+                  uint32_t src_ip_be, uint32_t dst_ip_be,
+                  uint16_t udp_offset, uint16_t udp_len);
 };
 
 void cs_udp_init(cs_udp_t *self);
@@ -79,6 +79,6 @@ int udp_recvfrom(udp_pcb_t *pcb, void *buf, uint32_t cap,
                  uint32_t *src_ip_be, uint16_t *src_port_host);
 
 void udp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
-                  uint16_t udp_offset, uint16_t udp_len);
+                  uint32_t dst_ip_be, uint16_t udp_offset, uint16_t udp_len);
 
 #endif

@@ -1,5 +1,6 @@
 #include <kernel/net/net_stack.h>
 
+#include <kernel/net/dhcp.h>
 #include <kernel/net/net_input.h>
 
 static void net_stack_method_init(cs_net_stack_t *self)
@@ -10,6 +11,7 @@ static void net_stack_method_init(cs_net_stack_t *self)
     cs_icmp_init(&self->icmp);
     cs_udp_init(&self->udp);
     cs_tcp_init(&self->tcp);
+    dhcp_init();
 }
 
 static void net_stack_method_input(cs_net_stack_t *self, netdev_t *dev,

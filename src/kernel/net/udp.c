@@ -3,6 +3,7 @@
 
 #include <abi.h>
 #include <kernel/net/arp.h>
+#include <kernel/net/dhcp.h>
 #include <kernel/net/ipv4.h>
 #include <kernel/net/net_input.h>
 #include <kernel/net/net_stack.h>
@@ -342,7 +343,8 @@ static int udp_method_recvfrom(udp_pcb_t *pcb, void *buf, uint32_t cap,
 
 static void udp_manager_input(cs_udp_t *self, netdev_t *dev,
                               const uint8_t *frame, uint32_t src_ip_be,
-                              uint16_t udp_offset, uint16_t udp_len)
+                              uint32_t dst_ip_be, uint16_t udp_offset,
+                              uint16_t udp_len)
 {
     uint64_t flags;
     uint16_t src_port;
@@ -366,7 +368,7 @@ static void udp_manager_input(cs_udp_t *self, netdev_t *dev,
 
     if (net_rd16(udp_hdr + 6) != 0)
     {
-        uint16_t sum = udp_pseudo_sum(src_ip_be, netcfg_our_ip(), length);
+        uint16_t sum = udp_pseudo_sum(src_ip_be, dst_ip_be, length);
 
         if (net_checksum(udp_hdr, length, sum) != 0)
             return;
@@ -377,6 +379,13 @@ static void udp_manager_input(cs_udp_t *self, netdev_t *dev,
     payload_len = (uint16_t)(length - UDP_HDR_LEN);
     if (payload_len > UDP_MAX_PAYLOAD)
         return;
+
+    if (dst_port == DHCP_CLIENT_PORT)
+    {
+        dhcp_on_udp(dev, frame, src_ip_be, src_port, dst_port,
+                    udp_hdr + UDP_HDR_LEN, payload_len);
+        return;
+    }
 
     flags = spin_lock_irqsave(&self->lock);
     for (i = 0; i < UDP_PCB_MAX; i++)
@@ -450,7 +459,8 @@ int udp_recvfrom(udp_pcb_t *pcb, void *buf, uint32_t cap,
 }
 
 void udp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
-                  uint16_t udp_offset, uint16_t udp_len)
+                  uint32_t dst_ip_be, uint16_t udp_offset, uint16_t udp_len)
 {
-    g_udp.input(&g_udp, dev, frame, src_ip_be, udp_offset, udp_len);
+    g_udp.input(&g_udp, dev, frame, src_ip_be, dst_ip_be, udp_offset,
+                udp_len);
 }

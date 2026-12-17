@@ -247,7 +247,7 @@ static int draw_modes(uint32_t x0, uint32_t y0, uint32_t w)
     return 0;
 }
 
-/* ---- 网络配置（内存态 + /etc/network.conf 落盘；后端未接，先存起来） ---- */
+/* ---- 网络配置（/etc/network.conf 落盘 + 内核 netcfg 运行时应用） ---- */
 #define NET_CONF_PATH "/etc/network.conf"
 #define NET_NFIELDS 5
 #define NET_FOCUS_SAVE (2 + NET_NFIELDS)
@@ -468,14 +468,24 @@ static void net_quad_text(uint32_t be, char *out)
     out[o] = '\0';
 }
 
-/* 静态配置立即生效，不必重启；DHCP 模式暂只落盘。
- * 成功 1（含 DHCP 无需应用），失败 0。 */
+static void net_show_runtime(void);
+
+/* 静态配置立即生效；DHCP 模式由内核重新执行发现/请求并应用租约。
+ * 成功 1，失败 0。 */
 static int net_apply_runtime(void)
 {
     csos_netcfg_t c;
 
     if (g_net_dhcp)
-        return 1;
+    {
+        if (netcfg_get(&c) != 0)
+            return 0;
+        c.dhcp = 1;
+        c._pad[0] = 0;
+        c._pad[1] = 0;
+        c._pad[2] = 0;
+        return netcfg_set(&c) == 0;
+    }
     c.ip = net_quad_be(g_net_bufs[0]);
     c.mask = net_quad_be(g_net_bufs[1]);
     c.gw = net_quad_be(g_net_bufs[2]);
@@ -582,12 +592,16 @@ int ui_net_do_save(void)
         }
     }
     close(fd);
-    if (g_net_dhcp)
-        net_status("saved; DHCP pending");
-    else if (net_apply_runtime())
-        net_status("saved & applied");
+    if (net_apply_runtime())
+    {
+        if (g_net_dhcp)
+            net_show_runtime();
+        net_status(g_net_dhcp ? "saved & DHCP applied" : "saved & applied");
+    }
     else
-        net_status("saved (apply failed)");
+    {
+        net_status(g_net_dhcp ? "saved (DHCP failed)" : "saved (apply failed)");
+    }
     return 0;
 }
 

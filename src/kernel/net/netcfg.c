@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <abi.h>
+#include <kernel/net/dhcp.h>
 #include <kernel/net/netcfg.h>
 #include <kernel/fs/vfs.h>
 #include <kernel/serial.h>
@@ -307,6 +308,8 @@ int netcfg_apply(const csos_netcfg_t *in)
 
     if (netcfg_validate(in) != 0)
         return -EINVAL;
+    if (!in->dhcp)
+        dhcp_stop();
     flags = spin_lock_irqsave(&g_netcfg_lock);
     g_netcfg = *in;
     spin_unlock_irqrestore(&g_netcfg_lock, flags);
