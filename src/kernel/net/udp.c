@@ -464,3 +464,33 @@ void udp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
     g_udp.input(&g_udp, dev, frame, src_ip_be, dst_ip_be, udp_offset,
                 udp_len);
 }
+
+int udp_snapshot(csos_netstat_entry_t *out, unsigned long cap)
+{
+    uint64_t flags = spin_lock_irqsave(&g_udp.lock);
+    uint32_t i;
+    unsigned long n = 0;
+
+    if (out != NULL)
+    {
+        for (i = 0; i < UDP_PCB_MAX && n < cap; i++)
+        {
+            udp_pcb_t *p = &g_udp.pcbs[i];
+            csos_netstat_entry_t *e;
+
+            if (!p->used || p->local_port == 0)
+                continue;
+            e = &out[n];
+            kernel_memset(e, 0, (uint32_t)sizeof(*e));
+            e->local_ip = netcfg_our_ip();
+            e->remote_ip = p->peer_ip_be;
+            e->local_port = p->local_port;
+            e->remote_port = p->peer_port;
+            e->state = p->connected ? 1u : 0u;
+            e->rx_pending = p->count;
+            n++;
+        }
+    }
+    spin_unlock_irqrestore(&g_udp.lock, flags);
+    return (int)n;
+}

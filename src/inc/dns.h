@@ -54,6 +54,10 @@ int dns_get_servers(uint32_t servers[2]);
 /* 直接向 DNS 服务器查询（不走 hosts/cache；支持 UDP 及 TC 后的 TCP 回退）。 */
 int dns_query(const char *name, csos_dns_result_t *out);
 
+/* 直接向指定 DNS 服务器（IPv4 大端序）查询，支持 UDP 及 TC 后的 TCP 回退。 */
+int dns_query_server(uint32_t server_ip, const char *name,
+                     csos_dns_result_t *out);
+
 /* 完整解析流程：数值 IP / /etc/hosts / DNS 缓存 / 网络查询，并写回缓存。 */
 int dns_resolve_ex(const char *name, csos_dns_result_t *out);
 

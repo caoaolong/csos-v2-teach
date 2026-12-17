@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <kernel/net/netdev.h>
+#include <netinfo.h>
 
 #define DHCP_CLIENT_PORT 68u
 #define DHCP_SERVER_PORT 67u
@@ -28,5 +29,8 @@ int dhcp_accept_ipv4_dst(uint32_t dst_ip_be);
 void dhcp_on_udp(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
                  uint16_t src_port, uint16_t dst_port,
                  const uint8_t *payload, uint16_t payload_len);
+
+/* 取 DHCP 租约/状态快照，供只读信息接口使用。 */
+void dhcp_get_info(csos_dhcp_info_t *out);
 
 #endif

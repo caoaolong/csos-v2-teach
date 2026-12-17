@@ -26,10 +26,12 @@
 #include <kernel/net/dhcp.h>
 #include <kernel/net/icmp.h>
 #include <kernel/net/netcfg.h>
+#include <kernel/net/tcp.h>
 #include <kernel/net/netdev.h>
 #include <kernel/net/udp.h>
 #include <kernel/net/ipv4.h>
 #include <kernel/config.h>
+#include <netinfo.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -1261,6 +1263,118 @@ static void do_sys_arp_lookup(exception_frame_t *frame)
     frame->rax = 0;
 }
 
+static void do_sys_netdev_info(exception_frame_t *frame)
+{
+    uint64_t ubuf = frame->rdi;
+    uint64_t cap = frame->rsi;
+    csos_netdev_info_t tmp[CSOS_NETDEV_MAX];
+    uint64_t total;
+    int n;
+    int i;
+
+    if (cap == 0 || cap > CSOS_NETDEV_MAX)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    total = cap * sizeof(csos_netdev_info_t);
+    if (!user_range_ok(ubuf, total))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    kernel_memset(tmp, 0, (uint32_t)sizeof(tmp));
+    n = netdev_info_snapshot(tmp, (unsigned long)cap);
+    for (i = 0; i < n; i++)
+    {
+        if (copy_to_user(ubuf + (uint64_t)i * sizeof(csos_netdev_info_t),
+                         &tmp[i], sizeof(tmp[i])) != 0)
+            break;
+    }
+    frame->rax = (uint64_t)i;
+}
+
+static void do_sys_dhcp_info(exception_frame_t *frame)
+{
+    uint64_t uout = frame->rdi;
+    csos_dhcp_info_t info;
+
+    if (!user_range_ok(uout, sizeof(info)))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    dhcp_get_info(&info);
+    if (copy_to_user(uout, &info, sizeof(info)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static void do_sys_netstat_tcp(exception_frame_t *frame)
+{
+    uint64_t ubuf = frame->rdi;
+    uint64_t cap = frame->rsi;
+    csos_netstat_entry_t tmp[CSOS_NETSTAT_MAX];
+    uint64_t total;
+    int n;
+    int i;
+
+    if (cap == 0 || cap > CSOS_NETSTAT_MAX)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    total = cap * sizeof(csos_netstat_entry_t);
+    if (!user_range_ok(ubuf, total))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    kernel_memset(tmp, 0, (uint32_t)sizeof(tmp));
+    n = tcp_snapshot(tmp, (unsigned long)cap);
+    for (i = 0; i < n; i++)
+    {
+        if (copy_to_user(ubuf + (uint64_t)i * sizeof(csos_netstat_entry_t),
+                         &tmp[i], sizeof(tmp[i])) != 0)
+            break;
+    }
+    frame->rax = (uint64_t)i;
+}
+
+static void do_sys_netstat_udp(exception_frame_t *frame)
+{
+    uint64_t ubuf = frame->rdi;
+    uint64_t cap = frame->rsi;
+    csos_netstat_entry_t tmp[CSOS_NETSTAT_MAX];
+    uint64_t total;
+    int n;
+    int i;
+
+    if (cap == 0 || cap > CSOS_NETSTAT_MAX)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    total = cap * sizeof(csos_netstat_entry_t);
+    if (!user_range_ok(ubuf, total))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    kernel_memset(tmp, 0, (uint32_t)sizeof(tmp));
+    n = udp_snapshot(tmp, (unsigned long)cap);
+    for (i = 0; i < n; i++)
+    {
+        if (copy_to_user(ubuf + (uint64_t)i * sizeof(csos_netstat_entry_t),
+                         &tmp[i], sizeof(tmp[i])) != 0)
+            break;
+    }
+    frame->rax = (uint64_t)i;
+}
+
 static void do_sys_arp_table(exception_frame_t *frame)
 {
     uint64_t ubuf = frame->rdi;
@@ -1922,7 +2036,7 @@ static void do_sys_shutdown(exception_frame_t *frame)
     frame->rax = rc == 0 ? 0 : (uint64_t)(int64_t)rc;
 }
 
-static const sys_fn_t g_sys_table[SYS_SHUTDOWN + 1] = {
+static const sys_fn_t g_sys_table[SYS_NETSTAT_UDP + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1970,6 +2084,10 @@ static const sys_fn_t g_sys_table[SYS_SHUTDOWN + 1] = {
     [SYS_DUP] = do_sys_dup,
     [SYS_YIELD] = do_sys_yield,
     [SYS_SHUTDOWN] = do_sys_shutdown,
+    [SYS_NETDEV_INFO] = do_sys_netdev_info,
+    [SYS_DHCP_INFO] = do_sys_dhcp_info,
+    [SYS_NETSTAT_TCP] = do_sys_netstat_tcp,
+    [SYS_NETSTAT_UDP] = do_sys_netstat_udp,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

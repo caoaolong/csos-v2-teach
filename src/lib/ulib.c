@@ -901,6 +901,54 @@ long netcfg_set(const csos_netcfg_t *in)
     return 0;
 }
 
+long netdev_info(void *buf, unsigned long cap)
+{
+    long r = syscall2(SYS_NETDEV_INFO, (long)buf, (long)cap);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return r;
+}
+
+long dhcp_info(csos_dhcp_info_t *out)
+{
+    long r = syscall1(SYS_DHCP_INFO, (long)out);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+long netstat_tcp(void *buf, unsigned long cap)
+{
+    long r = syscall2(SYS_NETSTAT_TCP, (long)buf, (long)cap);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return r;
+}
+
+long netstat_udp(void *buf, unsigned long cap)
+{
+    long r = syscall2(SYS_NETSTAT_UDP, (long)buf, (long)cap);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return r;
+}
+
 long modeset(unsigned long w, unsigned long h)
 {
     long r = syscall2(SYS_MODESET, (long)w, (long)h);

@@ -82,6 +82,27 @@ static void print_name_dot(const char *name)
     printf("%s.", name != NULL && name[0] != '\0' ? name : "?");
 }
 
+static int parse_dns_server_arg(const char *arg, uint32_t *ip)
+{
+    const char *p = arg;
+
+    if (p == NULL || p[0] == '\0')
+        return -1;
+    if (p[0] == '@')
+        p++;
+    if (dns_parse_ipv4(p, ip) != 0 || *ip == 0 || *ip == 0xFFFFFFFFu)
+        return -1;
+    return 0;
+}
+
+static void print_usage(int dig_mode)
+{
+    if (dig_mode)
+        printf("usage: dig [@server] <host>\n");
+    else
+        printf("usage: nslookup <host> [dns-server]\n");
+}
+
 int dns_cmd_main(int argc, char *argv[], int dig_mode)
 {
     csos_dns_result_t res;
@@ -89,21 +110,62 @@ int dns_cmd_main(int argc, char *argv[], int dig_mode)
     char server_str[16];
     int nservers;
     uint32_t i;
-    const char *host;
+    const char *host = NULL;
+    uint32_t override_ip = 0;
+    int has_override = 0;
+    int argi;
+    int rc;
 
-    if (argc != 2)
+    for (argi = 1; argi < argc; argi++)
+    {
+        const char *a = argv[argi];
+
+        if (a[0] == '@')
+        {
+            if (has_override || parse_dns_server_arg(a, &override_ip) != 0)
+            {
+                printf("%s: bad DNS server '%s'\n",
+                       dig_mode ? "dig" : "nslookup", a);
+                print_usage(dig_mode);
+                return 1;
+            }
+            has_override = 1;
+        }
+        else if (host == NULL)
+        {
+            host = a;
+        }
+        else if (!has_override &&
+                 parse_dns_server_arg(a, &override_ip) == 0)
+        {
+            has_override = 1;
+        }
+        else
+        {
+            print_usage(dig_mode);
+            return 1;
+        }
+    }
+    if (host == NULL)
     {
         print_current_dns();
-        if (dig_mode)
-            printf("usage: dig <host>\n");
-        else
-            printf("usage: nslookup <host>\n");
+        print_usage(dig_mode);
         return 1;
     }
-    host = argv[1];
 
     print_current_dns();
-    if (dns_query(host, &res) != 0)
+    if (has_override)
+    {
+        char obuf[16];
+
+        ip_str(override_ip, obuf);
+        printf("Query DNS: %s\n", obuf);
+    }
+    if (has_override)
+        rc = dns_query_server(override_ip, host, &res);
+    else
+        rc = dns_query(host, &res);
+    if (rc != 0)
     {
         int e = errno;
 
@@ -112,11 +174,18 @@ int dns_cmd_main(int argc, char *argv[], int dig_mode)
         return 1;
     }
 
-    nservers = dns_get_servers(servers);
-    if (nservers > 0)
-        ip_str(servers[0], server_str);
+    if (has_override)
+    {
+        ip_str(override_ip, server_str);
+    }
     else
-        strcpy(server_str, "0.0.0.0");
+    {
+        nservers = dns_get_servers(servers);
+        if (nservers > 0)
+            ip_str(servers[0], server_str);
+        else
+            strcpy(server_str, "0.0.0.0");
+    }
 
     if (dig_mode)
     {

@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <icmp.h>
 #include <netcfg.h>
+#include <netinfo.h>
 
 #ifndef STDIN_FILENO
 #define STDIN_FILENO 0
@@ -86,6 +87,10 @@ long arp_table(void *buf, unsigned long cap);
 long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms);
 long netcfg_get(csos_netcfg_t *out);
 long netcfg_set(const csos_netcfg_t *in);
+long netdev_info(void *buf, unsigned long cap);
+long dhcp_info(csos_dhcp_info_t *out);
+long netstat_tcp(void *buf, unsigned long cap);
+long netstat_udp(void *buf, unsigned long cap);
 long modeset(unsigned long w, unsigned long h);
 
 #endif

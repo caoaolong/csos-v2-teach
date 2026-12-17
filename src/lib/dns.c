@@ -988,8 +988,8 @@ static int dns_tcp_exchange(uint32_t server_ip, const uint8_t *query,
     return dns_parse_response_all(resp, total, id, out);
 }
 
-static int dns_query_server(uint32_t server_ip, const char *name,
-                            csos_dns_result_t *out)
+int dns_query_server(uint32_t server_ip, const char *name,
+                     csos_dns_result_t *out)
 {
     uint8_t query[DNS_MAX_QUERY];
     int attempt;

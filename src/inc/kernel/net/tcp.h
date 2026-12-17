@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <kernel/net/netdev.h>
+#include <netinfo.h>
 #include <kernel/spinlock.h>
 
 #define TCP_HDR_LEN 20u
@@ -113,5 +114,6 @@ int tcp_local_info(tcp_pcb_t *pcb, uint32_t *ip_be, uint16_t *port_host);
 void tcp_tick(void);
 void tcp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
                   uint16_t tcp_offset, uint16_t tcp_len);
+int tcp_snapshot(csos_netstat_entry_t *out, unsigned long cap);
 
 #endif

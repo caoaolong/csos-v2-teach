@@ -51,6 +51,10 @@
 #define SYS_DUP 46
 #define SYS_YIELD 47
 #define SYS_SHUTDOWN 48
+#define SYS_NETDEV_INFO 49
+#define SYS_DHCP_INFO 50
+#define SYS_NETSTAT_TCP 51
+#define SYS_NETSTAT_UDP 52
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1

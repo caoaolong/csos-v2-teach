@@ -1419,3 +1419,34 @@ void tcp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
                                seq, ack, flags, window, payload, payload_len);
     spin_unlock_irqrestore(&g_tcp.lock, lock_flags);
 }
+
+int tcp_snapshot(csos_netstat_entry_t *out, unsigned long cap)
+{
+    uint64_t flags = spin_lock_irqsave(&g_tcp.lock);
+    uint32_t i;
+    unsigned long n = 0;
+
+    if (out != NULL)
+    {
+        for (i = 0; i < TCP_PCB_MAX && n < cap; i++)
+        {
+            tcp_pcb_t *p = &g_tcp.pcbs[i];
+            csos_netstat_entry_t *e;
+
+            if (!p->used || p->state == TCP_CLOSED)
+                continue;
+            e = &out[n];
+            kernel_memset(e, 0, (uint32_t)sizeof(*e));
+            e->local_ip = p->local_ip_be != 0 ? p->local_ip_be
+                                               : netcfg_our_ip();
+            e->remote_ip = p->remote_ip_be;
+            e->local_port = p->local_port;
+            e->remote_port = p->remote_port;
+            e->state = p->state;
+            e->rx_pending = p->rx_count;
+            n++;
+        }
+    }
+    spin_unlock_irqrestore(&g_tcp.lock, flags);
+    return (int)n;
+}

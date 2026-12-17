@@ -298,3 +298,33 @@ int64_t net_recv_frame(netdev_t *dev, void *buf, unsigned long cap)
     spin_unlock_irqrestore(&dev->lock, flags);
     return (int64_t)len;
 }
+
+int netdev_info_snapshot(csos_netdev_info_t *out, unsigned long cap)
+{
+    uint64_t flags = spin_lock_irqsave(&g_reg_lock);
+    uint32_t i;
+    unsigned long n = 0;
+
+    if (out != NULL)
+    {
+        for (i = 0; i < g_netdev_count && n < cap; i++)
+        {
+            netdev_t *d = g_netdevs[i];
+            csos_netdev_info_t *oi = &out[n];
+
+            if (d == NULL)
+                continue;
+            kernel_memset(oi, 0, (uint32_t)sizeof(*oi));
+            kernel_strncpy(oi->name, d->name, CSOS_NETDEV_NAME_MAX);
+            kernel_memcpy(oi->mac, d->mac, NETDEV_MAC_LEN);
+            oi->state = (uint8_t)d->state;
+            oi->tx_packets = d->tx_packets;
+            oi->rx_packets = d->rx_packets;
+            oi->tx_dropped = d->tx_dropped;
+            oi->rx_dropped = d->rx_dropped;
+            n++;
+        }
+    }
+    spin_unlock_irqrestore(&g_reg_lock, flags);
+    return (int)n;
+}

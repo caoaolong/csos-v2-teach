@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <netinfo.h>
 #include <kernel/spinlock.h>
 
 #define NETDEV_NAME_MAX 16
@@ -86,5 +87,6 @@ uint32_t netdev_count(void);
 int net_send_frame(netdev_t *dev, const void *buf, uint64_t len);
 int net_poll_rx(netdev_t *dev);
 int64_t net_recv_frame(netdev_t *dev, void *buf, uint64_t cap);
+int netdev_info_snapshot(csos_netdev_info_t *out, unsigned long cap);
 
 #endif

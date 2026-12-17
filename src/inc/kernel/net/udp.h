@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <kernel/net/netdev.h>
+#include <netinfo.h>
 #include <kernel/spinlock.h>
 
 #define UDP_HDR_LEN 8u
@@ -80,5 +81,6 @@ int udp_recvfrom(udp_pcb_t *pcb, void *buf, uint32_t cap,
 
 void udp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
                   uint32_t dst_ip_be, uint16_t udp_offset, uint16_t udp_len);
+int udp_snapshot(csos_netstat_entry_t *out, unsigned long cap);
 
 #endif

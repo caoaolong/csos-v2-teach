@@ -879,3 +879,39 @@ void dhcp_tick(void)
 
     spin_unlock_irqrestore(&c->lock, flags);
 }
+
+void dhcp_get_info(csos_dhcp_info_t *out)
+{
+    uint64_t flags;
+    uint64_t now;
+
+    if (out == NULL)
+        return;
+    kernel_memset(out, 0, (uint32_t)sizeof(*out));
+    flags = spin_lock_irqsave(&g_dhcp.lock);
+    out->state = g_dhcp.state;
+    if ((g_dhcp.state == DHCP_STATE_BOUND ||
+         g_dhcp.state == DHCP_STATE_RENEWING ||
+         g_dhcp.state == DHCP_STATE_REBINDING) &&
+        g_dhcp.lease_ip != 0)
+    {
+        out->has_lease = 1;
+        out->ip = g_dhcp.lease_ip;
+        out->mask = g_dhcp.lease_mask;
+        out->gw = g_dhcp.lease_gw;
+        out->dns1 = g_dhcp.lease_dns1;
+        out->dns2 = g_dhcp.lease_dns2;
+        out->server_id = g_dhcp.lease_server_id;
+        out->lease_sec = g_dhcp.lease_sec;
+        now = monotonic_us();
+        if (g_dhcp.lease_expiry_us > now)
+        {
+            uint64_t rem = (g_dhcp.lease_expiry_us - now) / 1000000ull;
+
+            if (rem > 0xFFFFFFFFull)
+                rem = 0xFFFFFFFFull;
+            out->remaining_sec = (uint32_t)rem;
+        }
+    }
+    spin_unlock_irqrestore(&g_dhcp.lock, flags);
+}
