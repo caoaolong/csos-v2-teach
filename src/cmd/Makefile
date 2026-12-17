@@ -12,6 +12,8 @@ RMDIR_ELF = $(BUILD_DIR)/rmdir.elf
 TOUCH_ELF = $(BUILD_DIR)/touch.elf
 ARP_ELF = $(BUILD_DIR)/arp.elf
 PING_ELF = $(BUILD_DIR)/ping.elf
+NSLOOKUP_ELF = $(BUILD_DIR)/nslookup.elf
+DIG_ELF = $(BUILD_DIR)/dig.elf
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -56,3 +58,11 @@ $(ARP_ELF): $(BUILD_DIR)/cmd/arp.o $(CRT0) $(LIBC_A) $(USER_LD)
 $(PING_ELF): $(BUILD_DIR)/cmd/ping.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/ping.o -T $(USER_LD)
+
+$(NSLOOKUP_ELF): $(BUILD_DIR)/cmd/nslookup.o $(BUILD_DIR)/cmd/dns_cmd.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/nslookup.o $(BUILD_DIR)/cmd/dns_cmd.o -T $(USER_LD)
+
+$(DIG_ELF): $(BUILD_DIR)/cmd/dig.o $(BUILD_DIR)/cmd/dns_cmd.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/dig.o $(BUILD_DIR)/cmd/dns_cmd.o -T $(USER_LD)
