@@ -59,6 +59,8 @@ ARP_DST    = /bin/arp
 PING_DST   = /bin/ping
 NSLOOKUP_DST = /bin/nslookup
 DIG_DST    = /bin/dig
+WGET_DST   = /bin/wget
+IFCONFIG_DST = /bin/ifconfig
 
 EDK2_DIR   = edk2
 OVMF_NEW   = $(EDK2_DIR)/Build/OvmfX64/NOOPT_VS2026/FV/OVMF.fd
@@ -96,9 +98,9 @@ KERNEL_DEPS   = $(KERNEL_OBJS:.o=.d)
 USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(NOTEPAD_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) \
             $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) \
-            $(PING_ELF) $(NSLOOKUP_ELF) $(DIG_ELF)
+            $(PING_ELF) $(NSLOOKUP_ELF) $(DIG_ELF) $(WGET_ELF) $(IFCONFIG_ELF)
 
-APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig tinycc
+APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig tinycc
 INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons sysroot
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
@@ -128,7 +130,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-notepad install-settings \
         install-font install-cjk install-icons install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
-        install-nslookup install-dig \
+        install-nslookup install-dig install-wget install-ifconfig \
         tinycc-objects $(APP_NAMES) font cjk icons
 
 all: kernel
@@ -258,7 +260,7 @@ install-all: $(KERNEL) $(USER_ELFS) tinycc \
 	install-init .WAIT install-compositor .WAIT install-explorer .WAIT install-terminal .WAIT install-notepad .WAIT install-settings \
 	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
-	.WAIT install-nslookup .WAIT install-dig \
+	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
 	.WAIT install-sysroot .WAIT install-tinycc
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f $(OVMF_NEW) OVMF.fd
@@ -368,6 +370,16 @@ install-dig: $(DIG_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(DIG_ELF) $(DIG_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	cp -f $(DIG_ELF) qemu/hda-contents/dig.elf
+
+install-wget: $(WGET_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(WGET_ELF) $(WGET_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(WGET_ELF) qemu/hda-contents/wget.elf
+
+install-ifconfig: $(IFCONFIG_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(IFCONFIG_ELF) $(IFCONFIG_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(IFCONFIG_ELF) qemu/hda-contents/ifconfig.elf
 
 # ---- 虚拟网卡 ----
 NET              ?= 1

@@ -14,6 +14,8 @@ ARP_ELF = $(BUILD_DIR)/arp.elf
 PING_ELF = $(BUILD_DIR)/ping.elf
 NSLOOKUP_ELF = $(BUILD_DIR)/nslookup.elf
 DIG_ELF = $(BUILD_DIR)/dig.elf
+WGET_ELF = $(BUILD_DIR)/wget.elf
+IFCONFIG_ELF = $(BUILD_DIR)/ifconfig.elf
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -66,3 +68,11 @@ $(NSLOOKUP_ELF): $(BUILD_DIR)/cmd/nslookup.o $(BUILD_DIR)/cmd/dns_cmd.o $(CRT0) 
 $(DIG_ELF): $(BUILD_DIR)/cmd/dig.o $(BUILD_DIR)/cmd/dns_cmd.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/dig.o $(BUILD_DIR)/cmd/dns_cmd.o -T $(USER_LD)
+
+$(WGET_ELF): $(BUILD_DIR)/cmd/wget.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/wget.o -T $(USER_LD)
+
+$(IFCONFIG_ELF): $(BUILD_DIR)/cmd/ifconfig.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/ifconfig.o -T $(USER_LD)
