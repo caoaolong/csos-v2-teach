@@ -1,72 +1,90 @@
 #ifndef CSOS_LIBC_UNISTD_H
 #define CSOS_LIBC_UNISTD_H
 
-#include <abi.h>
-#include <stat.h>
-#include <icmp.h>
-#include <netcfg.h>
-#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
+#include <fcntl.h>
+#include <icmp.h>
+#include <netcfg.h>
 
-long write(int fd, const void *buf, unsigned long len);
-long read(int fd, void *buf, unsigned long len);
+#ifndef STDIN_FILENO
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+#endif
+
+ssize_t write(int fd, const void *buf, size_t len);
+ssize_t read(int fd, void *buf, size_t len);
 void sleep(unsigned long ms);
-void exit(int code);
+void _exit(int code) __attribute__((noreturn));
+void exit(int code) __attribute__((noreturn));
 
-long open(const char *path, int flags);
-long close(int fd);
-long dup2(int oldfd, int newfd);
-long lseek(int fd, long offset, int whence);
+int close(int fd);
+int dup(int oldfd);
+int dup2(int oldfd, int newfd);
+off_t lseek(int fd, off_t offset, int whence);
 
-long execve(const char *path, char *const argv[], char *const envp[]);
+int execve(const char *path, char *const argv[], char *const envp[]);
 int execvp(const char *file, char *const argv[]);
+int execl(const char *path, const char *arg, ...);
+int execlp(const char *file, const char *arg, ...);
+int execv(const char *path, char *const argv[]);
 
-long fork();
+pid_t fork(void);
 pid_t vfork(void);
 
-long wait(int *status);
-long wait_nohang(int *status);
+pid_t wait(int *status);
+pid_t waitpid(pid_t pid, int *status, int options);
+pid_t wait_nohang(int *status);
 
-long getpid(void);
+pid_t getpid(void);
+pid_t getppid(void);
+uid_t getuid(void);
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
 
-long getppid(void);
-
-long brk(void *addr);
+int brk(void *addr);
 void *sbrk(long incr);
 
-long pipe(int fds[2]);
+int pipe(int fds[2]);
+int socketpair(int domain, int type, int protocol, int sv[2]);
 
-long socketpair(int domain, int type, int protocol, int sv[2]);
-
-int listen(int fd, int backlog);
-int accept(int fd);
-
-void *fbmap();
-
-long fbctl(int op);
-
-long mkfifo(const char *path, int mode);
-long chdir(const char *path);
-long getcwd(char *buf, unsigned long size);
+int chdir(const char *path);
+char *getcwd(char *buf, size_t size);
 long getdents(const char *path, void *buf, unsigned long cap);
 
-long unlink(const char *path);
-long mkdir(const char *path, int mode);
-long rmdir(const char *path);
-long rename(const char *from, const char *to);
-long stat(const char *path, csos_stat_t *out);
+int unlink(const char *path);
+int rmdir(const char *path);
+int rename(const char *from, const char *to);
+int access(const char *path, int mode);
+int isatty(int fd);
+long readlink(const char *path, char *buf, size_t bufsiz);
+int truncate(const char *path, off_t length);
+int ftruncate(int fd, off_t length);
+int link(const char *oldpath, const char *newpath);
+int symlink(const char *target, const char *linkpath);
+int fsync(int fd);
+int chown(const char *path, uid_t owner, gid_t group);
+
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+
+void *fbmap(void);
+long fbctl(int op);
 
 long listparts(void *buf, unsigned long cap);
 
 long arp_resolve(unsigned long ip_be, unsigned char mac_out[6]);
 long arp_table(void *buf, unsigned long cap);
-
 long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms);
-
 long netcfg_get(csos_netcfg_t *out);
 long netcfg_set(const csos_netcfg_t *in);
-
 long modeset(unsigned long w, unsigned long h);
 
 #endif

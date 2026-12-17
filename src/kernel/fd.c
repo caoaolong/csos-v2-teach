@@ -219,6 +219,40 @@ void fd_table_cleanup(task_t *t)
     }
 }
 
+int fd_dup(int oldfd)
+{
+    task_t *t = sched_current();
+    fd_entry_t *e;
+    int fd = -1;
+    int i;
+    uint64_t flags;
+
+    if (t == NULL || oldfd < 0 || oldfd >= FD_MAX)
+        return -1;
+    flags = spin_lock_irqsave(&g_fd_lock);
+    e = t->fds[oldfd];
+    if (e == NULL)
+    {
+        spin_unlock_irqrestore(&g_fd_lock, flags);
+        return -1;
+    }
+    for (i = 0; i < FD_MAX; i++)
+    {
+        if (t->fds[i] == NULL)
+        {
+            fd = i;
+            break;
+        }
+    }
+    if (fd >= 0)
+    {
+        e->refs++;
+        t->fds[fd] = e;
+    }
+    spin_unlock_irqrestore(&g_fd_lock, flags);
+    return fd;
+}
+
 int fd_dup2(int oldfd, int newfd)
 {
     task_t *t;

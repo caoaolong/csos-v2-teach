@@ -14,7 +14,7 @@ int main(int argc, char *argv[])
     const char *src;
     const char *dst;
     char target[MV_PATH_MAX];
-    csos_stat_t st;
+    struct stat st;
     const char *leaf;
     const char *p;
     unsigned long n;
@@ -27,7 +27,7 @@ int main(int argc, char *argv[])
     src = argv[1];
     dst = argv[2];
 
-    if (stat(dst, &st) == 0 && st.is_dir)
+    if (stat(dst, &st) == 0 && S_ISDIR(st.st_mode))
     {
         leaf = src;
         for (p = src; *p != '\0'; p++)

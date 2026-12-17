@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <abi.h>
+#include <sys/types.h>
 
 typedef uint32_t socklen_t;
 typedef uint16_t sa_family_t;
@@ -26,7 +27,7 @@ struct sockaddr
 struct sockaddr_in
 {
     sa_family_t sin_family;
-    in_port_t sin_port; /* 网络字节序 */
+    in_port_t sin_port;
     struct in_addr sin_addr;
     uint8_t sin_zero[8];
 };
@@ -36,6 +37,46 @@ struct sockaddr_un
     sa_family_t sun_family;
     char sun_path[108];
 };
+
+#ifndef AF_UNSPEC
+#define AF_UNSPEC 0
+#endif
+#ifndef AF_UNIX
+#define AF_UNIX 1
+#endif
+#ifndef AF_INET
+#define AF_INET 2
+#endif
+#ifndef SOCK_STREAM
+#define SOCK_STREAM 1
+#endif
+#ifndef SOCK_DGRAM
+#define SOCK_DGRAM 2
+#endif
+#ifndef SOCK_RAW
+#define SOCK_RAW 3
+#endif
+#ifndef SOCK_SEQPACKET
+#define SOCK_SEQPACKET 5
+#endif
+#ifndef SOCK_NONBLOCK
+#define SOCK_NONBLOCK 0x800
+#endif
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0x80000
+#endif
+
+#define SOL_SOCKET 1
+#define SO_REUSEADDR 2
+#define SO_ERROR 4
+#define SO_BROADCAST 6
+#define SO_RCVBUF 8
+#define SO_SNDBUF 7
+
+#define MSG_PEEK 0x02
+#define MSG_DONTWAIT 0x40
+#define MSG_NOSIGNAL 0x4000
+#define MSG_TRUNC 0x20
 
 static inline uint16_t htons(uint16_t value)
 {
@@ -60,15 +101,24 @@ static inline uint32_t ntohl(uint32_t value)
     return htonl(value);
 }
 
-/* socket/bind/connect/sendto/recvfrom 与 Linux 形态一致；close() 见 unistd.h。 */
 int socket(int domain, int type, int protocol);
 int bind(int fd, const struct sockaddr *addr, socklen_t addrlen);
 int connect(int fd, const struct sockaddr *addr, socklen_t addrlen);
+int listen(int fd, int backlog);
+int accept(int fd);
+int shutdown(int fd, int how);
+int socketpair(int domain, int type, int protocol, int sv[2]);
 ssize_t send(int fd, const void *buf, size_t len, int flags);
 ssize_t sendto(int fd, const void *buf, size_t len, int flags,
                const struct sockaddr *dest_addr, socklen_t addrlen);
 ssize_t recv(int fd, void *buf, size_t len, int flags);
 ssize_t recvfrom(int fd, void *buf, size_t len, int flags,
                  struct sockaddr *src_addr, socklen_t *addrlen);
+int setsockopt(int fd, int level, int optname, const void *optval,
+               socklen_t optlen);
+int getsockopt(int fd, int level, int optname, void *optval,
+               socklen_t *optlen);
+int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen);
+int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen);
 
 #endif

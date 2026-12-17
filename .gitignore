@@ -35,3 +35,5 @@ package.json
 package-lock.json
 
 .workbuddy/
+
+third_party/

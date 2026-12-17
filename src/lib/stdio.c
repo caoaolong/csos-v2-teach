@@ -307,7 +307,7 @@ FILE *tmpfile(void)
     for (tries = 0; tries < 32; tries++)
     {
         char name[L_tmpnam];
-        csos_stat_t st;
+        struct stat st;
         long fd;
         FILE *f;
 
@@ -605,161 +605,40 @@ int setvbuf(FILE *stream, char *buf, int mode, size_t size)
     return 0;
 }
 
-static int fmt_uint(char *buf, unsigned long long v, int base, int upper)
-{
-    static const char dig_lo[] = "0123456789abcdef";
-    static const char dig_hi[] = "0123456789ABCDEF";
-    const char *dig = upper ? dig_hi : dig_lo;
-    char rev[32];
-    int n = 0;
-    int i = 0;
+typedef void (*csos_fmt_put_fn)(void *ctx, char c);
+extern int __csos_vformat(csos_fmt_put_fn put, void *ctx, const char *fmt,
+                          va_list ap);
 
-    if (v == 0)
-        rev[n++] = '0';
-    while (v > 0 && n < 32)
-    {
-        rev[n++] = dig[v % (unsigned)base];
-        v /= (unsigned)base;
-    }
-    while (n > 0)
-        buf[i++] = rev[--n];
-    buf[i] = '\0';
-    return i;
+struct vfprintf_ctx
+{
+    FILE *f;
+    int err;
+};
+
+static void vfprintf_put(void *ctx, char c)
+{
+    struct vfprintf_ctx *v = (struct vfprintf_ctx *)ctx;
+
+    if (v->err)
+        return;
+    if (file_putc_raw(v->f, (unsigned char)c) == EOF)
+        v->err = 1;
 }
 
 int vfprintf(FILE *stream, const char *fmt, va_list ap)
 {
-    long total = 0;
-    char tmp[32];
-    int n;
+    struct vfprintf_ctx ctx;
+    int r;
 
     if (stream == NULL || fmt == NULL)
         return -1;
     file_prepare_write(stream);
-    for (; *fmt != '\0'; fmt++)
-    {
-        if (*fmt != '%')
-        {
-            if (file_putc_raw(stream, (unsigned char)*fmt) == EOF)
-                return EOF;
-            total++;
-            continue;
-        }
-        fmt++;
-        {
-            int longs = 0;
-
-            while (*fmt == 'l')
-            {
-                longs++;
-                fmt++;
-            }
-            switch (*fmt)
-            {
-            case '\0':
-                goto done;
-            case '%':
-                if (file_putc_raw(stream, '%') == EOF)
-                    return EOF;
-                total++;
-                break;
-            case 'c':
-            {
-                char ch = (char)va_arg(ap, int);
-
-                if (file_putc_raw(stream, (unsigned char)ch) == EOF)
-                    return EOF;
-                total++;
-                break;
-            }
-            case 's':
-            {
-                const char *s = va_arg(ap, const char *);
-
-                if (s == NULL)
-                    s = "(null)";
-                if (file_puts_raw(stream, s) != 0)
-                    return EOF;
-                total += (long)strlen(s);
-                break;
-            }
-            case 'd':
-            case 'i':
-            {
-                long long v;
-
-                if (longs >= 2)
-                    v = va_arg(ap, long long);
-                else if (longs == 1)
-                    v = va_arg(ap, long);
-                else
-                    v = va_arg(ap, int);
-                if (v < 0)
-                {
-                    if (file_putc_raw(stream, '-') == EOF)
-                        return EOF;
-                    total++;
-                    v = -v;
-                }
-                n = fmt_uint(tmp, (unsigned long long)v, 10, 0);
-                if (n > 0 && file_puts_raw(stream, tmp) != 0)
-                    return EOF;
-                total += n;
-                break;
-            }
-            case 'u':
-            case 'x':
-            case 'X':
-            case 'o':
-            case 'p':
-            {
-                unsigned long long v;
-                int base = 10;
-                int upper = 0;
-
-                if (*fmt == 'x' || *fmt == 'p')
-                    base = 16;
-                else if (*fmt == 'X')
-                {
-                    base = 16;
-                    upper = 1;
-                }
-                else if (*fmt == 'o')
-                    base = 8;
-                if (*fmt == 'p')
-                    v = (unsigned long long)(unsigned long)va_arg(ap, void *);
-                else if (longs >= 2)
-                    v = va_arg(ap, unsigned long long);
-                else if (longs == 1)
-                    v = va_arg(ap, unsigned long);
-                else
-                    v = va_arg(ap, unsigned int);
-                if (*fmt == 'p')
-                {
-                    if (file_puts_raw(stream, "0x") != 0)
-                        return EOF;
-                    total += 2;
-                }
-                n = fmt_uint(tmp, v, base, upper);
-                for (int i = 0; i < n; i++)
-                {
-                    if (file_putc_raw(stream, (unsigned char)tmp[i]) == EOF)
-                        return EOF;
-                }
-                total += n;
-                break;
-            }
-            default:
-                if (file_putc_raw(stream, '%') == EOF ||
-                    file_putc_raw(stream, (unsigned char)*fmt) == EOF)
-                    return EOF;
-                total += 2;
-                break;
-            }
-        }
-    }
-done:
-    return (int)total;
+    ctx.f = stream;
+    ctx.err = 0;
+    r = __csos_vformat(vfprintf_put, &ctx, fmt, ap);
+    if (ctx.err)
+        return EOF;
+    return r;
 }
 
 int fprintf(FILE *stream, const char *fmt, ...)
@@ -848,4 +727,98 @@ int log_failure(const char *mod, const char *fmt, ...)
     r = log_vstatus(0, mod, fmt, ap);
     va_end(ap);
     return r;
+}
+
+
+FILE *fdopen(int fd, const char *mode)
+{
+    FILE *f;
+    int plus = 0;
+    const char *p;
+
+    if (fd < 0 || mode == NULL)
+        return NULL;
+    if (mode[0] != 'r' && mode[0] != 'w' && mode[0] != 'a')
+        return NULL;
+    for (p = mode + 1; *p != '\0'; p++)
+    {
+        if (*p == '+')
+            plus = 1;
+        else if (*p != 'b')
+            return NULL;
+    }
+    (void)plus;
+    f = file_new(fd);
+    return f;
+}
+
+FILE *freopen(const char *path, const char *mode, FILE *stream)
+{
+    int flags;
+    int plus = 0;
+    const char *p;
+    long fd;
+
+    if (stream == NULL || path == NULL || mode == NULL)
+        return NULL;
+    if (mode[0] == 'r')
+        flags = O_RDONLY;
+    else if (mode[0] == 'w')
+        flags = O_WRONLY | O_CREAT | O_TRUNC;
+    else if (mode[0] == 'a')
+        flags = O_WRONLY | O_CREAT | O_APPEND;
+    else
+        return NULL;
+    for (p = mode + 1; *p != '\0'; p++)
+    {
+        if (*p == '+')
+            plus = 1;
+        else if (*p != 'b')
+            return NULL;
+    }
+    if (plus)
+    {
+        flags &= ~0x03;
+        flags |= O_RDWR;
+    }
+    (void)fflush(stream);
+    if (stream->fd >= 0)
+        (void)close(stream->fd);
+    stream->fd = -1;
+    fd = open(path, flags);
+    if (fd < 0)
+        return NULL;
+    stream->fd = (int)fd;
+    stream->eof = 0;
+    stream->error = 0;
+    stream->has_unget = 0;
+    stream->rpos = 0;
+    stream->rlen = 0;
+    stream->wlen = 0;
+    return stream;
+}
+
+void setbuf(FILE *stream, char *buf)
+{
+    (void)setvbuf(stream, buf, buf != NULL ? _IOFBF : _IONBF, BUFSIZ);
+}
+
+int fgetpos(FILE *stream, long *pos)
+{
+    long p;
+
+    if (pos == NULL)
+        return -1;
+    p = ftell(stream);
+    if (p < 0)
+        return -1;
+    *pos = p;
+    return 0;
+}
+
+int fsetpos(FILE *stream, const long *pos)
+{
+    if (pos == NULL)
+        return -1;
+    return fseek(stream, *pos, SEEK_SET);
 }

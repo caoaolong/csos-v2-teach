@@ -6,8 +6,9 @@
   依次完成运行前的全部准备工作：
     1. 检查必备工具（交叉编译器、make、csfs、py 启动器等）与环境变量（NASM_PREFIX、IASL_PREFIX）；
     2. 创建磁盘镜像 qemu\DEXT4.img（2G，单分区 ext4 根盘）并完成分区与格式化（全程命令行，经 Node 调用 csos-fsshell 的 core 库实现）；
-    3. 编译内核与用户程序（make all）；
-    4. 在 cmd 环境中执行 edksetup 并编译 EDK2 的 CsosBootPkg 与 OVMF。
+    3. 编译内核（make kernel）；
+    4. 在 cmd 环境中执行 edksetup 并编译 EDK2 的 CsosBootPkg 与 OVMF；
+    5. 编译用户程序并安装 OS 到磁盘镜像与启动盘（make install，含 sysroot）。
   全部为增量操作，可重复执行；已完成的步骤会自动跳过或走增量。
 
 .EXAMPLE
@@ -26,7 +27,7 @@
 param(
     # 跳过磁盘镜像的创建与检查
     [switch]$SkipImages,
-    # 跳过内核与用户程序构建（make all）
+    # 跳过内核与 OS 安装构建（make kernel / make install）
     [switch]$SkipKernel,
     # 跳过全部 EDK2 构建（BaseTools、CsosBootPkg、OVMF）
     [switch]$SkipEdk2,
@@ -79,8 +80,10 @@ function Assert-EnvFile([string]$VarName, [string]$FileName, [string]$Hint) {
 function Test-Prerequisites {
     Write-Step '检查必备工具与环境变量'
 
-    if (-not $SkipImages) {
+    if (-not $SkipImages -or -not $SkipKernel) {
         Assert-Command 'csfs' '请先安装：npm install -g csos-fsshell（或在本地包目录 npm link）。'
+    }
+    if (-not $SkipImages) {
         # 建盘的分区/格式化经 Node 调用 csos-fsshell 的 core 库完成，故 node/npm 也必须可用
         Assert-Command 'node' 'csfs 及其 core 库都依赖 Node.js，请先安装 Node.js。'
         Assert-Command 'npm' '需要用 npm root -g 定位全局安装的 csos-fsshell 包。'
@@ -220,12 +223,20 @@ function Initialize-DiskImages {
 }
 
 function Build-Kernel {
-    Write-Step '编译内核与用户程序（make all）'
+    Write-Step '编译内核（make kernel）'
     Push-Location $ProjectRoot
     try {
-        Invoke-Native 'make' @('all') '内核构建'
+        Invoke-Native 'make' @('kernel') '内核构建'
     } finally { Pop-Location }
     Write-Host "内核产物：$(Join-Path $ProjectRoot 'build\kernel.elf')"
+}
+
+function Install-Os {
+    Write-Step '编译用户程序并安装 OS（make install）'
+    Push-Location $ProjectRoot
+    try {
+        Invoke-Native 'make' @('install') 'OS 安装'
+    } finally { Pop-Location }
 }
 
 function Build-Edk2 {
@@ -253,9 +264,10 @@ try {
     if (-not $SkipImages) { Initialize-DiskImages } else { Write-Step '跳过磁盘镜像（-SkipImages）' }
     if (-not $SkipKernel) { Build-Kernel }          else { Write-Step '跳过内核构建（-SkipKernel）' }
     if (-not $SkipEdk2)    { Build-Edk2 }            else { Write-Step '跳过 EDK2 构建（-SkipEdk2）' }
+    if (-not $SkipKernel)  { Install-Os }            else { Write-Step '跳过用户程序构建与 OS 安装（-SkipKernel）' }
 
     Write-Step '初始化完成'
-    Write-Host '下一步运行：make qemu（编译、装盘并启动 QEMU，带 gdb 调试桩）'
+    Write-Host '下一步运行：make qemu（只编译内核并启动 QEMU，带 gdb 调试桩）'
 } catch {
     Write-Host "`n初始化中断：$($_.Exception.Message)" -ForegroundColor Red
     exit 1

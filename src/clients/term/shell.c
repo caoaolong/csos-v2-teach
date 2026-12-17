@@ -38,7 +38,7 @@ int shell_prompt(void)
     if (term_puts(g_last_exit == 0 ? "\x1b[32mo\x1b[0m "
                                    : "\x1b[31mo\x1b[0m ") != 0)
         return -1;
-    if (getcwd(g_cwd_buf, sizeof(g_cwd_buf)) == 0)
+    if (getcwd(g_cwd_buf, sizeof(g_cwd_buf)) != NULL)
     {
         if (term_puts(g_cwd_buf) != 0)
             return -1;
@@ -570,7 +570,7 @@ static int shell_run_line(void)
     }
     if (strcmp(g_argv[0], "pwd") == 0)
     {
-        if (getcwd(g_cwd_buf, sizeof(g_cwd_buf)) != 0)
+        if (getcwd(g_cwd_buf, sizeof(g_cwd_buf)) == NULL)
         {
             if (term_puts("pwd failed\n") != 0)
                 return -1;

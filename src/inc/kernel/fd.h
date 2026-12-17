@@ -33,6 +33,7 @@ void fd_clone_table(struct task *dst, struct task *src);
 void fd_table_cleanup(struct task *t);
 
 /* oldfd 共享到 newfd（同描述、共享 offset）；成功返回 newfd，失败返回 -1 */
+int fd_dup(int oldfd);
 int fd_dup2(int oldfd, int newfd);
 
 #endif

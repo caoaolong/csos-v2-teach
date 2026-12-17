@@ -44,14 +44,41 @@
 
 ### 4. 构建
 
-#### 4.1 内核与用户程序（Cygwin bash 或任意能调到 make 的终端）
+#### 4.1 内核构建（Cygwin bash 或任意能调到 make 的终端）
 
 ```bash
-make all        # 产物：build/kernel.elf、init.elf、compositor.elf、term.elf 等
+make            # 仅编译内核，产物：build/kernel.elf
+make kernel     # 同上
 make clean      # 清理 build/
 ```
 
-#### 4.2 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
+#### 4.2 用户程序与 OS 安装
+
+用户程序编译与系统文件安装都在统一 `Makefile` 中，通过独立目标完成：
+
+```bash
+make install            # 重建并安装全部应用/字体/TinyCC，并安装 sysroot 与启动盘文件
+make install ls         # 只重建并安装一个应用（也支持 make install APP=ls）
+make install tinycc     # 只构建并安装 TinyCC
+make install-sysroot    # 只安装标准头文件与 crt0.o/libc.a 到 /usr/{include,lib}
+```
+
+`make install` 会把所需文件拷贝到两个位置：
+
+- `qemu/DEXT4.img` 第 1 分区（ext4 根文件系统）：`/sbin/init`、`/sbin/compositor`、`/bin/term`、`/bin/fm`、`/bin/settings`、`/bin/ls` 等命令、`/fonts/*`，以及 sysroot `/usr/include`、`/usr/lib`；
+- `qemu/hda-contents`（UEFI 启动的 FAT 盘）：`OVMF.fd`、`EFI/BOOT/BOOTX64.EFI`、`kernel.elf` 以及各用户程序 ELF。
+
+TinyCC 源码位于 `third_party/tinycc`，`make install tinycc` 会交叉构建并安装：
+
+- `/bin/tcc`
+- `/usr/lib/tcc/libtcc1.a`
+- `/usr/lib/tcc/include`
+- `/usr/lib/libtcc.a`
+- `/usr/include/libtcc.h`
+
+单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor term fm settings ls cat rm mkdir mv rmdir touch arp ping tinycc font cjk sysroot`。
+
+#### 4.3 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
 
 每个新窗口都要先执行一次 `edksetup` 再 `build`，裸跑 `edksetup.bat`（不带 `VS2026`）会走默认的旧版 VS 环境：
 
@@ -66,7 +93,7 @@ build -a X64 -t VS2026 -b NOOPT -p OvmfPkg\OvmfPkgX64.dsc
 - CsosBootPkg 产物：`Build\CsosBootPkg\DEBUG_VS2026\X64\EfiBoot.efi`、`GopMode.efi`；
 - OVMF 产物：`Build\OvmfX64\NOOPT_VS2026\FV\OVMF.fd`。Makefile 写死的就是 `NOOPT_VS2026` 路径，不要换成 DEBUG/RELEASE 构建。
 
-#### 4.3 磁盘镜像（首次必做）
+#### 4.4 磁盘镜像（首次必做）
 
 `csfs create` 只生成空白镜像（无分区表），建好后用 TUI 建分区并格式化：
 
@@ -76,7 +103,7 @@ csfs qemu\DEXT4.img
 ```
 
 - `DEXT4.img`：MBR 分区表，第 1 分区占满整个磁盘（1MiB 对齐），格式化为 **ext4**，挂载为根目录 `/`；
-- `make` 会把 init、compositor、终端和字体等装入该分区；
+- `make install` 会把 init、compositor、终端和字体等装入该分区；
 - 分区/文件系统约定与 `qemu\hda-contents\csos.cfg` 保持一致：`root=hd0p0`、`mount hd0p0 / ext4`。
 
 ### 5. 运行
@@ -85,7 +112,9 @@ csfs qemu\DEXT4.img
 make qemu
 ```
 
-一条龙完成：编译全部程序 → 用 `csfs` 把 init/compositor/终端/字体等装入 `DEXT4.img` 第 1 分区 → 把 `OVMF.fd`、`BOOTX64.EFI`（即 EfiBoot.efi）与各 ELF 拷到 `qemu\hda-contents` → 启动 QEMU。QEMU 带 `-s -S` 启动（暂停等待 gdb 连入 `127.0.0.1:1234`），配合 VS Code 里现成的 “QEMU Kernel (gdb)” 调试配置断点调试；不需要调试时去掉 `-s -S` 自行启动亦可。另有 `qemu.bat` 可在不重新构建时直接拉起虚拟机（仍需上述产物与镜像齐备）。
+启动前首次（以及用户程序、字体或 EDK2 产物更新后）需要先执行 `make install` 完成 OS 安装。
+
+`make qemu` 只编译内核并把最新 `build/kernel.elf` 同步到 `qemu\hda-contents\kernel.elf`，然后启动 QEMU，不再编译全部用户程序，也不再调用 `csfs` 写 `DEXT4.img`。QEMU 带 `-s -S` 启动（暂停等待 gdb 连入 `127.0.0.1:1234`），配合 VS Code 里现成的 “QEMU Kernel (gdb)” 调试配置断点调试；不需要调试时去掉 `-s -S` 自行启动亦可。另有 `qemu.bat` 可在不重新构建时直接拉起虚拟机（仍需上述产物与镜像齐备）。
 
 注：`make vbox`（生成 VirtualBox 镜像）另外依赖 `csos-image` 命令，不在 `csos-fsshell` 包内。
 
@@ -98,4 +127,4 @@ make qemu
 | `Cannot find BaseTools Bin Win32` | 首次运行时的上游脚本误报（变量展开时序问题），后续汇总行里 `EDK_TOOLS_BIN` 正确即可，无视 |
 | `error C2220 / C4819` | 中文代码页与 `/WX` 冲突；见第 3 节的 `/wd4819` 补丁 |
 | `make: csfs: No such file or directory` | 未装 `csos-fsshell`，或其全局 bin 目录不在 PATH |
-| `install-init` 找不到 `qemu/DEXT4.img` | 未按 4.3 创建并分区格式化镜像 |
+| `make install` 找不到 `qemu/DEXT4.img` | 未按 4.4 创建并分区格式化镜像 |

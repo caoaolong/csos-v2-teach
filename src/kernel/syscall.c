@@ -750,6 +750,12 @@ static void do_sys_sleep(exception_frame_t *frame)
     frame->rax = 0;
 }
 
+static void do_sys_time_ms(exception_frame_t *frame)
+{
+    (void)frame;
+    frame->rax = uptime_ms();
+}
+
 static void do_sys_read(exception_frame_t *frame)
 {
     vfs_file_t *f;
@@ -834,21 +840,21 @@ static void do_sys_open(exception_frame_t *frame)
 
     if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
     {
-        frame->rax = (uint64_t)-1;
+        frame->rax = (uint64_t)-EFAULT;
         return;
     }
 
     rc = vfs_open(kpath, (int)flags, &vf);
     if (rc != VFS_OK)
     {
-        frame->rax = (uint64_t)-1;
+        frame->rax = vfs_rc_to_errno(rc);
         return;
     }
     fd = fd_install(vf);
     if (fd < 0)
     {
         vfs_close(vf);
-        frame->rax = (uint64_t)-1;
+        frame->rax = (uint64_t)-ENOMEM;
         return;
     }
     frame->rax = (uint64_t)fd;
@@ -857,7 +863,7 @@ static void do_sys_open(exception_frame_t *frame)
 static void do_sys_close(exception_frame_t *frame)
 {
     if (fd_close((int)frame->rdi) != VFS_OK)
-        frame->rax = (uint64_t)-1;
+        frame->rax = (uint64_t)-EBADF;
     else
         frame->rax = 0;
 }
@@ -866,7 +872,14 @@ static void do_sys_dup2(exception_frame_t *frame)
 {
     int r = fd_dup2((int)frame->rdi, (int)frame->rsi);
 
-    frame->rax = r < 0 ? (uint64_t)-1 : (uint64_t)r;
+    frame->rax = r < 0 ? (uint64_t)-EBADF : (uint64_t)r;
+}
+
+static void do_sys_dup(exception_frame_t *frame)
+{
+    int r = fd_dup((int)frame->rdi);
+
+    frame->rax = r < 0 ? (uint64_t)-EBADF : (uint64_t)r;
 }
 
 static void do_sys_lseek(exception_frame_t *frame)
@@ -877,11 +890,11 @@ static void do_sys_lseek(exception_frame_t *frame)
     f = fd_get((int)frame->rdi);
     if (f == NULL)
     {
-        frame->rax = (uint64_t)-1;
+        frame->rax = (uint64_t)-EBADF;
         return;
     }
     n = vfs_seek(f, (int64_t)frame->rsi, (int)frame->rdx);
-    frame->rax = n < 0 ? (uint64_t)-1 : (uint64_t)n;
+    frame->rax = n < 0 ? (uint64_t)-EINVAL : (uint64_t)n;
 }
 
 static void do_sys_brk(exception_frame_t *frame)
@@ -1816,7 +1829,7 @@ static void do_sys_recvfrom(exception_frame_t *frame)
     frame->rax = (uint64_t)rc;
 }
 
-static const sys_fn_t g_sys_table[SYS_MUNMAP + 1] = {
+static const sys_fn_t g_sys_table[SYS_DUP + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1860,6 +1873,8 @@ static const sys_fn_t g_sys_table[SYS_MUNMAP + 1] = {
     [SYS_RECVFROM] = do_sys_recvfrom,
     [SYS_MMAP] = do_sys_mmap,
     [SYS_MUNMAP] = do_sys_munmap,
+    [SYS_TIME_MS] = do_sys_time_ms,
+    [SYS_DUP] = do_sys_dup,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

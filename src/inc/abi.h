@@ -47,6 +47,8 @@
 #define SYS_RECVFROM 42
 #define SYS_MMAP 43
 #define SYS_MUNMAP 44
+#define SYS_TIME_MS 45
+#define SYS_DUP 46
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1
@@ -83,6 +85,7 @@
 #define ENOMEM 12
 #define EEXIST 17
 #define ECHILD 10
+#define EBADF 9
 #define EAGAIN 11
 #define ENOTDIR 20
 #define EISDIR 21

@@ -6,8 +6,6 @@ endif
 
 INIT_DIR  = $(SRC_DIR)/init
 INIT_ELF  = $(BUILD_DIR)/init.elf
-INIT_BIN  = $(BUILD_DIR)/init.bin
-INIT_BLOB = $(BUILD_DIR)/init_blob.o
 
 INIT_SRCS_S = $(wildcard $(INIT_DIR)/*.S)
 INIT_SRCS_C = $(wildcard $(INIT_DIR)/*.c)
@@ -23,16 +21,8 @@ $(BUILD_DIR)/init/%.o: $(SRC_DIR)/init/%.c
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -I$(INIT_DIR) -c -o $@ $<
 
-# init 程序：ELF 留符号供 gdb，bin 剥离后嵌入内核
+# init 程序：ELF 留符号供 gdb；安装到根文件系统 /sbin/init
 # （crt0/libc 由 user.ld 隐入；-T 置 .o 后：ld 单遍，归档需后搜）
 $(INIT_ELF): $(CRT0) $(INIT_OBJS) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(INIT_OBJS) -T $(USER_LD)
-
-$(INIT_BIN): $(INIT_ELF)
-	$(OBJCOPY) -O binary $< $@
-
-# init.bin → 目标文件（build 下执行，符号 _binary_init_bin_*）
-$(INIT_BLOB): $(INIT_BIN)
-	mkdir -p $(dir $@)
-	cd $(BUILD_DIR) && $(LD) -r -b binary -o init_blob.o init.bin

@@ -1,4 +1,5 @@
 #include <abi.h>
+#include <stat.h>
 #include "unistd.h"
 #include "errno.h"
 #include "stdio.h"
@@ -54,69 +55,158 @@ static long syscall6(long num, long a, long b, long c, long d, long e,
     return ret;
 }
 
-long write(int fd, const void *buf, unsigned long len)
+static long syscall2(long num, long a, long b)
+{
+    long ret;
+
+    __asm__ volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(num), "D"(a), "S"(b)
+        : "memory");
+    return ret;
+}
+
+static int ret_errno(long r)
+{
+    int e = (int)-r;
+
+    if (e <= 0 || e > 133)
+        e = EIO;
+    return e;
+}
+
+ssize_t write(int fd, const void *buf, size_t len)
 {
     long r = syscall3(SYS_WRITE, (long)fd, (long)buf, (long)len);
 
-    if (r == -EAGAIN)
+    if (r < 0)
     {
-        errno = EAGAIN;
+        errno = (r == -1) ? EBADF : ret_errno(r);
         return -1;
     }
-    return r;
+    return (ssize_t)r;
 }
 
-long read(int fd, void *buf, unsigned long len)
+ssize_t read(int fd, void *buf, size_t len)
 {
     long r = syscall3(SYS_READ, (long)fd, (long)buf, (long)len);
 
-    if (r == -EAGAIN)
+    if (r < 0)
     {
-        errno = EAGAIN;
+        errno = (r == -1) ? EBADF : ret_errno(r);
         return -1;
     }
-    return r;
+    return (ssize_t)r;
 }
 
-void exit(int code)
+void _exit(int code)
 {
-    (void)fflush(NULL);
     syscall1(SYS_EXIT, (long)code);
     for (;;)
     {
     }
 }
 
-long open(const char *path, int flags)
+#define ATEXIT_MAX 32
+static void (*g_atexit[ATEXIT_MAX])(void);
+static int g_atexit_count;
+
+int atexit(void (*func)(void))
 {
-    return syscall3(SYS_OPEN, (long)path, (long)flags, 0);
+    if (func == NULL || g_atexit_count >= ATEXIT_MAX)
+        return -1;
+    g_atexit[g_atexit_count++] = func;
+    return 0;
 }
 
-long close(int fd)
+void exit(int code)
 {
-    return syscall1(SYS_CLOSE, (long)fd);
+    while (g_atexit_count > 0)
+    {
+        void (*fn)(void) = g_atexit[--g_atexit_count];
+
+        fn();
+    }
+    (void)fflush(NULL);
+    _exit(code);
 }
 
-long dup2(int oldfd, int newfd)
+int open(const char *path, int flags, ...)
 {
-    return syscall3(SYS_DUP2, (long)oldfd, (long)newfd, 0);
+    long r = syscall3(SYS_OPEN, (long)path, (long)flags, 0);
+
+    if (r < 0)
+    {
+        errno = (r == -1) ? EIO : ret_errno(r);
+        return -1;
+    }
+    return (int)r;
 }
 
-long lseek(int fd, long offset, int whence)
+int close(int fd)
 {
-    return syscall3(SYS_LSEEK, (long)fd, offset, (long)whence);
+    long r = syscall1(SYS_CLOSE, (long)fd);
+
+    if (r < 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    return 0;
 }
 
-long execve(const char *path, char *const argv[], char *const envp[])
+int dup(int oldfd)
+{
+    long r = syscall1(SYS_DUP, (long)oldfd);
+
+    if (r < 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    return (int)r;
+}
+
+int dup2(int oldfd, int newfd)
+{
+    long r = syscall3(SYS_DUP2, (long)oldfd, (long)newfd, 0);
+
+    if (r < 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    return (int)r;
+}
+
+off_t lseek(int fd, off_t offset, int whence)
+{
+    long r = syscall3(SYS_LSEEK, (long)fd, offset, (long)whence);
+
+    if (r < 0)
+    {
+        errno = (r == -1) ? EBADF : ret_errno(r);
+        return -1;
+    }
+    return (off_t)r;
+}
+
+int execve(const char *path, char *const argv[], char *const envp[])
 {
     long r = syscall3(SYS_EXECVE, (long)path, (long)argv, (long)envp);
 
     if (r < 0)
     {
-        errno = ENOENT;
+        errno = (r == -1) ? ENOENT : ret_errno(r);
         return -1;
     }
-    return r;
+    return 0;
+}
+
+int execv(const char *path, char *const argv[])
+{
+    return execve(path, argv, environ);
 }
 
 int execvp(const char *file, char *const argv[])
@@ -130,7 +220,7 @@ int execvp(const char *file, char *const argv[])
         return -1;
     }
     if (strchr(file, '/') != NULL)
-        return (int)execve(file, argv, environ);
+        return execve(file, argv, environ);
     path = getenv("PATH");
     if (path == NULL || path[0] == '\0')
         path = "/bin:/sbin";
@@ -166,14 +256,56 @@ int execvp(const char *file, char *const argv[])
     return -1;
 }
 
-long fork(void)
+int execl(const char *path, const char *arg, ...)
 {
-    return syscall1(SYS_FORK, 0);
+    char *argv[64];
+    int argc = 0;
+    va_list ap;
+
+    argv[argc++] = (char *)arg;
+    va_start(ap, arg);
+    while (argc < 64 && arg != NULL)
+    {
+        char *next = va_arg(ap, char *);
+
+        argv[argc++] = next;
+        arg = next;
+    }
+    va_end(ap);
+    if (argc == 64)
+        argv[63] = NULL;
+    return execv(path, argv);
+}
+
+int execlp(const char *file, const char *arg, ...)
+{
+    char *argv[64];
+    int argc = 0;
+    va_list ap;
+
+    argv[argc++] = (char *)arg;
+    va_start(ap, arg);
+    while (argc < 64 && arg != NULL)
+    {
+        char *next = va_arg(ap, char *);
+
+        argv[argc++] = next;
+        arg = next;
+    }
+    va_end(ap);
+    if (argc == 64)
+        argv[63] = NULL;
+    return execvp(file, argv);
+}
+
+pid_t fork(void)
+{
+    return (pid_t)syscall1(SYS_FORK, 0);
 }
 
 pid_t vfork(void)
 {
-    return (pid_t)fork();
+    return fork();
 }
 
 pid_t waitpid(pid_t pid, int *status, int options)
@@ -182,46 +314,72 @@ pid_t waitpid(pid_t pid, int *status, int options)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return (pid_t)r;
 }
 
-long wait(int *status)
+pid_t wait(int *status)
 {
-    return (long)waitpid(-1, status, 0);
+    return waitpid(-1, status, 0);
 }
 
-/* 无阻塞收割 */
-long wait_nohang(int *status)
+pid_t wait_nohang(int *status)
 {
-    return (long)waitpid(-1, status, WNOHANG);
+    return waitpid(-1, status, WNOHANG);
 }
 
-long getpid()
+pid_t getpid(void)
 {
-    return syscall1(SYS_GETPID, 0);
+    return (pid_t)syscall1(SYS_GETPID, 0);
 }
 
-long getppid()
+pid_t getppid(void)
 {
-    return syscall1(SYS_GETPPID, 0);
+    return (pid_t)syscall1(SYS_GETPPID, 0);
 }
 
-long brk(void *addr)
+uid_t getuid(void)
+{
+    return 0;
+}
+
+uid_t geteuid(void)
+{
+    return 0;
+}
+
+gid_t getgid(void)
+{
+    return 0;
+}
+
+gid_t getegid(void)
+{
+    return 0;
+}
+
+int brk(void *addr)
 {
     long r = syscall1(SYS_BRK, (long)addr);
 
     return r < 0 ? -1 : 0;
 }
 
-long pipe(int fds[2])
+int pipe(int fds[2])
 {
-    return syscall3(SYS_PIPE, (long)fds, 0, 0);
+    long r = syscall3(SYS_PIPE, (long)fds, 0, 0);
+
+    if (r < 0)
+    {
+        errno = (r == -1) ? ENOMEM : ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
-long socketpair(int domain, int type, int protocol, int sv[2])
+int socketpair(int domain, int type, int protocol, int sv[2])
 {
     long r;
 
@@ -229,37 +387,25 @@ long socketpair(int domain, int type, int protocol, int sv[2])
     r = syscall3(SYS_SOCKETPAIR, (long)domain, (long)type, (long)sv);
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
 }
 
-static long syscall2(long num, long a, long b)
-{
-    long ret;
-
-    __asm__ volatile(
-        "int $0x80"
-        : "=a"(ret)
-        : "a"(num), "D"(a), "S"(b)
-        : "memory");
-    return ret;
-}
-
-long mkfifo(const char *path, int mode)
+int mkfifo(const char *path, mode_t mode)
 {
     long r = syscall2(SYS_MKFIFO, (long)path, (long)mode);
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
 }
 
-/* AF_UNIX SOCK_SEQPACKET 命名 socket 的最小集合。 */
+/* AF_UNIX SOCK_SEQPACKET 命名 socket 最小集合。 */
 int socket(int domain, int type, int protocol)
 {
     long r;
@@ -268,7 +414,7 @@ int socket(int domain, int type, int protocol)
     r = syscall3(SYS_SOCKET, (long)domain, (long)type, 0);
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return (int)r;
@@ -280,7 +426,7 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
@@ -292,7 +438,7 @@ int listen(int fd, int backlog)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
@@ -304,7 +450,7 @@ int accept(int fd)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return (int)r;
@@ -316,15 +462,10 @@ int connect(int fd, const struct sockaddr *addr, socklen_t addrlen)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
-}
-
-ssize_t send(int fd, const void *buf, size_t len, int flags)
-{
-    return sendto(fd, buf, len, flags, NULL, 0);
 }
 
 ssize_t sendto(int fd, const void *buf, size_t len, int flags,
@@ -335,15 +476,15 @@ ssize_t sendto(int fd, const void *buf, size_t len, int flags,
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return (ssize_t)r;
 }
 
-ssize_t recv(int fd, void *buf, size_t len, int flags)
+ssize_t send(int fd, const void *buf, size_t len, int flags)
 {
-    return recvfrom(fd, buf, len, flags, NULL, NULL);
+    return sendto(fd, buf, len, flags, NULL, 0);
 }
 
 ssize_t recvfrom(int fd, void *buf, size_t len, int flags,
@@ -354,94 +495,313 @@ ssize_t recvfrom(int fd, void *buf, size_t len, int flags,
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return (ssize_t)r;
 }
 
-long chdir(const char *path)
+ssize_t recv(int fd, void *buf, size_t len, int flags)
+{
+    return recvfrom(fd, buf, len, flags, NULL, NULL);
+}
+
+int shutdown(int fd, int how)
+{
+    (void)fd;
+    (void)how;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int setsockopt(int fd, int level, int optname, const void *optval,
+               socklen_t optlen)
+{
+    (void)fd;
+    (void)level;
+    (void)optname;
+    (void)optval;
+    (void)optlen;
+    return 0;
+}
+
+int getsockopt(int fd, int level, int optname, void *optval,
+               socklen_t *optlen)
+{
+    (void)fd;
+    (void)level;
+    (void)optname;
+    (void)optval;
+    (void)optlen;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen)
+{
+    (void)fd;
+    (void)addr;
+    (void)addrlen;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen)
+{
+    (void)fd;
+    (void)addr;
+    (void)addrlen;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int chdir(const char *path)
 {
     long r = syscall1(SYS_CHDIR, (long)path);
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
 }
 
-long getcwd(char *buf, unsigned long size)
+char *getcwd(char *buf, size_t size)
 {
-    long r = syscall2(SYS_GETCWD, (long)buf, (long)size);
+    long r;
 
+    if (buf == NULL || size == 0)
+    {
+        errno = EINVAL;
+        return NULL;
+    }
+    r = syscall2(SYS_GETCWD, (long)buf, (long)size);
     if (r < 0)
     {
-        errno = (int)-r;
-        return -1;
+        errno = ret_errno(r);
+        return NULL;
     }
-    return 0;
+    return buf;
 }
 
-long unlink(const char *path)
+int unlink(const char *path)
 {
     long r = syscall1(SYS_UNLINK, (long)path);
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
 }
 
-long rename(const char *from, const char *to)
+int rename(const char *from, const char *to)
 {
     long r = syscall2(SYS_RENAME, (long)from, (long)to);
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
 }
 
-long mkdir(const char *path, int mode)
+int mkdir(const char *path, mode_t mode)
 {
     long r = syscall1(SYS_MKDIR, (long)path);
 
     (void)mode;
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
 }
 
-long rmdir(const char *path)
+int rmdir(const char *path)
 {
     long r = syscall1(SYS_RMDIR, (long)path);
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
 }
 
-long stat(const char *path, csos_stat_t *out)
+int stat(const char *path, struct stat *out)
 {
-    long r = syscall2(SYS_STAT, (long)path, (long)out);
+    csos_stat_t raw;
+    long r;
 
-    if (r < 0)
+    if (out == NULL)
     {
-        errno = (int)-r;
+        errno = EFAULT;
         return -1;
     }
+    r = syscall2(SYS_STAT, (long)path, (long)&raw);
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    out->st_mode = raw.is_dir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
+    out->st_size = (off_t)raw.size;
+    out->st_nlink = 1;
+    out->st_blksize = 4096;
+    out->st_blocks = (blkcnt_t)((raw.size + 511) / 512);
+    return 0;
+}
+
+int lstat(const char *path, struct stat *out)
+{
+    return stat(path, out);
+}
+
+int fstat(int fd, struct stat *out)
+{
+    off_t cur;
+    off_t end;
+    long r;
+
+    if (out == NULL || fd < 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    cur = lseek(fd, 0, SEEK_CUR);
+    if (cur < 0)
+    {
+        cur = 0;
+    }
+    errno = 0;
+    end = lseek(fd, 0, SEEK_END);
+    if (end < 0)
+    {
+        /* 非可寻址 fd（console/kbd/pipe/socket）按字符设备返回 */
+        out->st_mode = S_IFCHR | 0600;
+        out->st_nlink = 1;
+        return 0;
+    }
+    r = lseek(fd, cur, SEEK_SET);
+    (void)r;
+    out->st_mode = S_IFREG | 0644;
+    out->st_size = end;
+    out->st_nlink = 1;
+    out->st_blksize = 4096;
+    out->st_blocks = (blkcnt_t)((end + 511) / 512);
+    return 0;
+}
+
+int access(const char *path, int mode)
+{
+    struct stat st;
+
+    (void)mode;
+    return stat(path, &st);
+}
+
+int isatty(int fd)
+{
+    (void)fd;
+    errno = ENOTTY;
+    return 0;
+}
+
+long readlink(const char *path, char *buf, size_t bufsiz)
+{
+    (void)path;
+    (void)buf;
+    (void)bufsiz;
+    errno = EINVAL;
+    return -1;
+}
+
+int truncate(const char *path, off_t length)
+{
+    (void)path;
+    (void)length;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int ftruncate(int fd, off_t length)
+{
+    (void)fd;
+    (void)length;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int link(const char *oldpath, const char *newpath)
+{
+    (void)oldpath;
+    (void)newpath;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int symlink(const char *target, const char *linkpath)
+{
+    (void)target;
+    (void)linkpath;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int fsync(int fd)
+{
+    (void)fd;
+    return 0;
+}
+
+int chown(const char *path, uid_t owner, gid_t group)
+{
+    (void)path;
+    (void)owner;
+    (void)group;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int fcntl(int fd, int cmd, ...)
+{
+    (void)fd;
+    switch (cmd)
+    {
+    case F_GETFD:
+        return 0;
+    case F_SETFD:
+    case F_SETFL:
+        return 0;
+    case F_GETFL:
+        return O_RDWR;
+    default:
+        errno = EINVAL;
+        return -1;
+    }
+}
+
+int mprotect(void *addr, size_t len, int prot)
+{
+    (void)addr;
+    (void)len;
+    (void)prot;
+    return 0;
+}
+
+int madvise(void *addr, size_t len, int advice)
+{
+    (void)addr;
+    (void)len;
+    (void)advice;
     return 0;
 }
 
@@ -451,7 +811,7 @@ long getdents(const char *path, void *buf, unsigned long cap)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return r;
@@ -463,7 +823,7 @@ long listparts(void *buf, unsigned long cap)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return r;
@@ -475,7 +835,7 @@ long arp_resolve(unsigned long ip_be, unsigned char mac_out[6])
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
@@ -487,7 +847,7 @@ long arp_table(void *buf, unsigned long cap)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return r;
@@ -500,7 +860,7 @@ long ping(unsigned long ip_be, csos_pingres_t *out, unsigned long timeout_ms)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
@@ -512,7 +872,7 @@ long netcfg_get(csos_netcfg_t *out)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
@@ -524,7 +884,7 @@ long netcfg_set(const csos_netcfg_t *in)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
@@ -536,7 +896,7 @@ long modeset(unsigned long w, unsigned long h)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;
@@ -562,7 +922,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return MAP_FAILED;
     }
     return (void *)r;
@@ -574,7 +934,7 @@ int munmap(void *addr, size_t length)
 
     if (r < 0)
     {
-        errno = (int)-r;
+        errno = ret_errno(r);
         return -1;
     }
     return 0;

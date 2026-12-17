@@ -7,10 +7,14 @@ endif
 LIB_DIR  = $(SRC_DIR)/lib
 LIBC_A   = $(BUILD_DIR)/lib/libc.a
 CRT0     = $(BUILD_DIR)/lib/crt0.o
+CRTI     = $(BUILD_DIR)/lib/crti.o
+CRTN     = $(BUILD_DIR)/lib/crtn.o
 
 LIB_SRCS_C = $(wildcard $(LIB_DIR)/*.c)
-LIBC_OBJS  = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(LIB_SRCS_C))
-LIB_DEPS   = $(LIBC_OBJS:.o=.d) $(CRT0:.o=.d)
+LIB_SRCS_S = $(filter-out $(LIB_DIR)/crt0.S $(LIB_DIR)/crti.S $(LIB_DIR)/crtn.S,$(wildcard $(LIB_DIR)/*.S))
+LIBC_OBJS  = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(LIB_SRCS_C)) \
+             $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(LIB_SRCS_S))
+LIB_DEPS   = $(LIBC_OBJS:.o=.d) $(CRT0:.o=.d) $(CRTI:.o=.d) $(CRTN:.o=.d)
 
 $(BUILD_DIR)/lib/%.o: $(SRC_DIR)/lib/%.S
 	mkdir -p $(dir $@)
