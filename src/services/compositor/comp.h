@@ -283,6 +283,7 @@ void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
                     uint32_t height, uint32_t cx, uint32_t cy);
 void exec_fill(const uint8_t *p);
 void exec_text(const uint8_t *p, unsigned long len);
+void exec_scroll(const uint8_t *p, unsigned long len);
 
 /* ipc.c：与客户端的 socket 协议 */
 int evt_send_on(cs_window_t *w, uint16_t type, const void *payload,

@@ -136,8 +136,8 @@ int main()
             fbctl(FB_WAIT_VBLANK);
             present_frame();
             fbctl(FB_FLUSH);
-            composite_ack();
         }
+        composite_ack();
         if (!busy)
             sleep(5);
     }

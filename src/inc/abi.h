@@ -49,6 +49,7 @@
 #define SYS_MUNMAP 44
 #define SYS_TIME_MS 45
 #define SYS_DUP 46
+#define SYS_YIELD 47
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1

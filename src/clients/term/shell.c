@@ -9,7 +9,7 @@ char g_line[SHELL_MAX_LINE + 1];
 unsigned long g_line_len;
 char g_argbuf[SHELL_MAX_LINE + 1];
 char *g_argv[SHELL_MAX_ARGS + 1];
-uint8_t g_cap[256];
+uint8_t g_cap[1024];
 
 char g_cwd_buf[256];
 char g_exec_path[256 + 6];
@@ -493,14 +493,27 @@ static int shell_run_external(int argc)
             break;
         if (n < 0)
             break;
+        if (term_batch_begin() != 0)
+        {
+            close(fds[0]);
+            wait(&st);
+            return -1;
+        }
         for (k = 0; k < (unsigned long)n; k++)
         {
             if (term_putc((char)g_cap[k]) != 0)
             {
+                (void)term_batch_end();
                 close(fds[0]);
                 wait(&st);
                 return -1;
             }
+        }
+        if (term_batch_end() != 0)
+        {
+            close(fds[0]);
+            wait(&st);
+            return -1;
         }
     }
     close(fds[0]);

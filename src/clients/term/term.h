@@ -68,9 +68,11 @@ int cursor_show(void);
 int full_redraw(void);
 /* 清屏快路径：整窗一次 FILL + 状态栏，避免逐行重画塞满 cmd 管道 */
 int screen_clear(void);
-void scroll_up(void);
+int scroll_up(void);
 int term_putc(char ch);
 int term_puts(const char *s);
+int term_batch_begin(void);
+int term_batch_end(void);
 void term_reset(void);
 /* 空闲节拍：有输入保持可见并重启周期，否则按节拍闪烁。返回 0 正常，-1 需重连 */
 int screen_tick(int has_input);
@@ -79,7 +81,7 @@ extern char g_line[SHELL_MAX_LINE + 1];
 extern unsigned long g_line_len;
 extern char g_argbuf[SHELL_MAX_LINE + 1];
 extern char *g_argv[SHELL_MAX_ARGS + 1];
-extern uint8_t g_cap[256];
+extern uint8_t g_cap[1024];
 
 extern char g_cwd_buf[256];
 extern char g_exec_path[256 + 6];

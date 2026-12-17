@@ -52,10 +52,112 @@ uint32_t *g_px;
 
 int g_dirty;
 
+#define RENDER_DIRTY_MAX 64
+static comp_rect_t g_render_dirty[RENDER_DIRTY_MAX];
+static int g_render_dirty_count;
+static int g_cursor_drawn;
+static comp_rect_t g_cursor_drawn_rect;
+
 #define CLIP_RECTS_MAX 64
 
 static comp_rect_t g_clip_a[CLIP_RECTS_MAX];
 static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
+
+static int rect_touch(const comp_rect_t *a, const comp_rect_t *b)
+{
+    return a->x <= b->x + b->w && b->x <= a->x + a->w &&
+           a->y <= b->y + b->h && b->y <= a->y + a->h;
+}
+
+static void rect_union(comp_rect_t *a, const comp_rect_t *b)
+{
+    uint32_t x0 = a->x < b->x ? a->x : b->x;
+    uint32_t y0 = a->y < b->y ? a->y : b->y;
+    uint32_t x1 = a->x + a->w > b->x + b->w ? a->x + a->w : b->x + b->w;
+    uint32_t y1 = a->y + a->h > b->y + b->h ? a->y + a->h : b->y + b->h;
+
+    a->x = x0;
+    a->y = y0;
+    a->w = x1 - x0;
+    a->h = y1 - y0;
+}
+
+/* 记录场景缓冲区 g_px 的脏矩形，present_frame 只拷贝这些区域 */
+static void render_mark_dirty(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    uint64_t x1;
+    uint64_t y1;
+    comp_rect_t nr;
+    int i = 0;
+
+    if (w == 0 || h == 0 || g_width == 0 || g_height == 0)
+        return;
+    x1 = (uint64_t)x + w;
+    y1 = (uint64_t)y + h;
+    if (x >= g_width || y >= g_height)
+        return;
+    if (x1 > g_width)
+        x1 = g_width;
+    if (y1 > g_height)
+        y1 = g_height;
+    if (x1 <= x || y1 <= y)
+        return;
+    nr.x = x;
+    nr.y = y;
+    nr.w = (uint32_t)(x1 - x);
+    nr.h = (uint32_t)(y1 - y);
+    while (i < g_render_dirty_count)
+    {
+        if (rect_touch(&nr, &g_render_dirty[i]))
+        {
+            rect_union(&nr, &g_render_dirty[i]);
+            g_render_dirty[i] = g_render_dirty[--g_render_dirty_count];
+            i = 0;
+        }
+        else
+        {
+            i++;
+        }
+    }
+    if (g_render_dirty_count < RENDER_DIRTY_MAX)
+    {
+        g_render_dirty[g_render_dirty_count++] = nr;
+    }
+    else
+    {
+        comp_rect_t u = nr;
+
+        for (i = 0; i < g_render_dirty_count; i++)
+            rect_union(&u, &g_render_dirty[i]);
+        g_render_dirty[0] = u;
+        g_render_dirty_count = 1;
+    }
+    g_dirty = 1;
+}
+
+static void render_copy_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    uint32_t i;
+    uint32_t j;
+
+    if (g_front == NULL || g_px == NULL || w == 0 || h == 0)
+        return;
+    if (x >= g_width || y >= g_height)
+        return;
+    if (x + w > g_width)
+        w = g_width - x;
+    if (y + h > g_height)
+        h = g_height - y;
+    if (w == 0 || h == 0)
+        return;
+    for (j = 0; j < h; j++)
+    {
+        unsigned long off = (unsigned long)(y + j) * g_stride + x;
+
+        for (i = 0; i < w; i++)
+            g_front[off + i] = g_px[off + i];
+    }
+}
 
 /* FrameBuffer 几何校验 */
 int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h)
@@ -127,25 +229,39 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     for (i = 0; i < (unsigned long)npx; i++)
         g_px[i] = COMP_BG_RGB;
     /* 标记为脏帧触发后备缓冲区更新 */
-    g_dirty = 1;
+    g_render_dirty_count = 0;
+    g_cursor_drawn = 0;
+    render_mark_dirty(0, 0, g_width, g_height);
     return 0;
 }
 
 void present_frame()
 {
-    unsigned long n;
-    unsigned long i;
+    int i;
 
     if (!g_dirty)
         return;
     g_dirty = 0;
     if (g_front == NULL || g_px == g_front)
+    {
+        g_render_dirty_count = 0;
         return;
-    n = (unsigned long)g_stride * g_height;
-    for (i = 0; i < n; i++)
-        g_front[i] = g_px[i];
+    }
+    /* 先只拷贝场景脏矩形；旧光标区域也从场景恢复，再叠加当前光标 */
+    if (g_cursor_drawn)
+        render_copy_rect(g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
+                         g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
+    for (i = 0; i < g_render_dirty_count; i++)
+    {
+        comp_rect_t *r = &g_render_dirty[i];
+
+        render_copy_rect(r->x, r->y, r->w, r->h);
+    }
+    g_render_dirty_count = 0;
     /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
     cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
+    cursor_current_rect(&g_cursor_drawn_rect);
+    g_cursor_drawn = 1;
 }
 
 static int fb_info_sane(const fb_info_t *i)
@@ -328,7 +444,7 @@ void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
         x1 = g_width;
     if (y1 > g_height)
         y1 = g_height;
-    g_dirty = 1;
+    render_mark_dirty(x0, y0, x1 - x0, y1 - y0);
     for (j = y0; j < y1; j++)
     {
         for (i = x0; i < x1; i++)
@@ -350,7 +466,8 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
     uint32_t r;
     uint32_t c;
 
-    g_dirty = 1;
+    render_mark_dirty(x, y, COMP_FONT_W * g_scale,
+                      COMP_FONT_H * g_scale);
 
     a = tfont_glyph_alpha(ch, g_scale);
     if (a == NULL)
@@ -414,7 +531,6 @@ static void comp_glyph_cp_clip(uint32_t x, uint32_t y, uint32_t cp,
     uint32_t c;
     int cells = 1;
 
-    g_dirty = 1;
     a = tfont_glyph_cp(cp, g_scale, &cells);
     if (a == NULL)
     {
@@ -425,6 +541,8 @@ static void comp_glyph_cp_clip(uint32_t x, uint32_t y, uint32_t cp,
         cells = 1;
     if (cells > 2)
         cells = 2;
+    render_mark_dirty(x, y, (uint32_t)cells * COMP_FONT_W * g_scale,
+                      COMP_FONT_H * g_scale);
     {
         uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_scale;
         uint32_t chh = COMP_FONT_H * g_scale;
@@ -568,7 +686,7 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
         h = g_height - dy;
     if (w == 0 || h == 0)
         return;
-    g_dirty = 1;
+    render_mark_dirty(dx, dy, w, h);
     rtl = (dx > sx);
     if (dy > sy || (dy == sy && rtl))
     {
@@ -1477,6 +1595,67 @@ void exec_text(const uint8_t *p, unsigned long len)
     }
 }
 
+void exec_scroll(const uint8_t *p, unsigned long len)
+{
+    uint32_t x;
+    uint32_t y;
+    uint32_t wdt;
+    uint32_t hgt;
+    uint32_t dy;
+    uint32_t color;
+    cs_window_t *w = g_curw;
+    uint32_t x0;
+    uint32_t y0;
+    uint32_t x1;
+    uint32_t y1;
+    uint32_t i;
+    uint32_t j;
+
+    if (len < 24)
+        return;
+    x = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+        ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    y = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+        ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+    wdt = (uint32_t)p[8] | ((uint32_t)p[9] << 8) |
+          ((uint32_t)p[10] << 16) | ((uint32_t)p[11] << 24);
+    hgt = (uint32_t)p[12] | ((uint32_t)p[13] << 8) |
+          ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
+    dy = (uint32_t)p[16] | ((uint32_t)p[17] << 8) |
+         ((uint32_t)p[18] << 16) | ((uint32_t)p[19] << 24);
+    color = (uint32_t)p[20] | ((uint32_t)p[21] << 8) |
+            ((uint32_t)p[22] << 16) | ((uint32_t)p[23] << 24);
+
+    if (w == NULL || w->minimized || w->buf == NULL || wdt == 0 || hgt == 0 ||
+        dy == 0)
+        return;
+    if (x >= w->bw || y >= w->bh)
+        return;
+    x0 = x;
+    y0 = y;
+    x1 = x + wdt > w->bw ? w->bw : x + wdt;
+    y1 = y + hgt > w->bh ? w->bh : y + hgt;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    if (dy >= y1 - y0)
+    {
+        for (j = y0; j < y1; j++)
+            for (i = x0; i < x1; i++)
+                w->buf[(unsigned long)j * w->bw + i] = color;
+    }
+    else
+    {
+        for (j = y0; j + dy < y1; j++)
+            for (i = x0; i < x1; i++)
+                w->buf[(unsigned long)j * w->bw + i] =
+                    w->buf[(unsigned long)(j + dy) * w->bw + i];
+        for (; j < y1; j++)
+            for (i = x0; i < x1; i++)
+                w->buf[(unsigned long)j * w->bw + i] = color;
+    }
+    win_dirty_rect(w, x0, y0, x1 - x0, y1 - y0);
+}
+
 static void composite_win(cs_window_t *w)
 {
     int n;
@@ -1522,7 +1701,7 @@ static void composite_win(cs_window_t *w)
                     w->buf[(unsigned long)by * w->bw + bx];
             }
         }
-        g_dirty = 1;
+        render_mark_dirty(x0, y0, x1 - x0, y1 - y0);
     }
     w->dirty_valid = 0;
     w->shown_seq = w->dirty_seq;

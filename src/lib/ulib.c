@@ -27,6 +27,13 @@ void sleep(unsigned long ms)
     syscall1(SYS_SLEEP, (long)ms);
 }
 
+int sched_yield(void)
+{
+    long r = syscall1(SYS_YIELD, 0);
+
+    return r < 0 ? -1 : 0;
+}
+
 static long syscall3(long num, long a, long b, long c)
 {
     long ret;

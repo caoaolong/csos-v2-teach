@@ -43,6 +43,11 @@ bool g_cursor_on;
 unsigned long g_tick;
 unsigned long g_last_toggle;
 
+/* 输出批次：外部命令输出时只更新本地网格/脏行，整批结束再发 IPC */
+static int g_batch_active;
+static int g_batch_scrolled;
+static uint8_t g_batch_dirty[TERM_MAX_ROWS];
+
 int send_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
     uint8_t p[20];
@@ -405,21 +410,35 @@ int cursor_show(void)
 int full_redraw(void)
 {
     uint32_t cy;
+    int rc = 0;
 
     g_cursor_on = 0;
+    if (comp_begin_frame(g_cmdfd) != 0)
+        return -1;
     /* 整个客户区只发一条 FILL 铺底，代替每行一条 FILL + 空行文本：
        消息数从 2×行数 降到 1+有字行数，避免一次性写满 cmd 管道 */
     if (g_ww > 0 && g_wh > 0)
     {
         if (send_fill(0, 0, g_ww, g_wh, TERM_BG) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto out;
+        }
     }
     for (cy = 0; cy + 1 < g_rows; cy++)
     {
         if (draw_row_ex(cy, 0) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto out;
+        }
     }
-    return draw_status();
+    if (draw_status() != 0)
+        rc = -1;
+out:
+    if (comp_end_frame(g_cmdfd) != 0)
+        return -1;
+    return rc;
 }
 
 /* 清屏快路径：一条整窗 FILL 代替逐行重画（full_redraw 会在 clear 时
@@ -428,6 +447,7 @@ int screen_clear(void)
 {
     uint32_t y;
     uint32_t x;
+    int rc = 0;
 
     for (y = 0; y < TERM_MAX_ROWS; y++)
     {
@@ -440,15 +460,25 @@ int screen_clear(void)
     g_cx = 0;
     g_cy = 0;
     g_cursor_on = 0;
+    if (comp_begin_frame(g_cmdfd) != 0)
+        return -1;
     if (g_ww > 0 && g_wh > 0)
     {
         if (send_fill(0, 0, g_ww, g_wh, TERM_BG) != 0)
-            return -1;
+        {
+            rc = -1;
+            goto out;
+        }
     }
-    return draw_status();
+    if (draw_status() != 0)
+        rc = -1;
+out:
+    if (comp_end_frame(g_cmdfd) != 0)
+        return -1;
+    return rc;
 }
 
-void scroll_up(void)
+static void scroll_arrays(void)
 {
     uint32_t y;
     uint32_t x;
@@ -464,6 +494,24 @@ void scroll_up(void)
         g_screen[g_rows - 2][x] = ' ';
     for (x = 0; x < TERM_MAX_COLS; x++)
         g_attr[g_rows - 2][x] = TERM_FG;
+}
+
+int scroll_up(void)
+{
+    comp_scroll_t s;
+
+    scroll_arrays();
+    /* 直接让 compositor 在窗口后备缓冲里上滚一个字符行并清底，
+       不再整屏 full_redraw（整屏重画会发数十帧，卡住事件循环） */
+    s.x = 0;
+    s.y = 0;
+    s.w = g_ww;
+    s.h = (g_rows > 1) ? (g_rows - 1) * g_ch : 0;
+    s.dy = g_ch;
+    s.color = TERM_BG;
+    if (s.w == 0 || s.h == 0)
+        return 0;
+    return (int)comp_scroll_up(g_cmdfd, &s);
 }
 
 static void ansi_apply(void)
@@ -548,6 +596,11 @@ static int ansi_csi_final(char ch)
         }
         g_cx = 0;
         g_cy = 0;
+        if (g_batch_active)
+        {
+            g_batch_scrolled = 1;
+            return 0;
+        }
         return full_redraw();
     }
     if (c == 'H')
@@ -577,6 +630,12 @@ static int ansi_csi_final(char ch)
         {
             g_screen[g_cy][x] = ' ';
             g_attr[g_cy][x] = TERM_FG;
+        }
+        if (g_batch_active)
+        {
+            if (g_cy < TERM_MAX_ROWS)
+                g_batch_dirty[g_cy] = 1;
+            return 0;
         }
         if (g_cx >= g_cols)
             return 0;
@@ -610,8 +669,118 @@ static int ansi_csi_final(char ch)
     return 0;
 }
 
+static int term_putc_batch(char ch)
+{
+    if (ch == '\n')
+    {
+        g_cx = 0;
+        g_cy++;
+        if (g_cy + 1 >= g_rows)
+        {
+            g_cy = g_rows - 2;
+            scroll_arrays();
+            g_batch_scrolled = 1;
+        }
+        return 0;
+    }
+    if (ch == '\b')
+    {
+        if (g_cx > 0)
+        {
+            g_cx--;
+            g_screen[g_cy][g_cx] = ' ';
+            g_attr[g_cy][g_cx] = TERM_FG;
+            if (g_cy < TERM_MAX_ROWS)
+                g_batch_dirty[g_cy] = 1;
+        }
+        return 0;
+    }
+    if (ch == 0 || (unsigned char)ch < 32)
+        return 0;
+    g_screen[g_cy][g_cx] = ch;
+    g_attr[g_cy][g_cx] = g_ansi_fg;
+    if (g_cy < TERM_MAX_ROWS)
+        g_batch_dirty[g_cy] = 1;
+    g_cx++;
+    if (g_cx >= g_cols)
+    {
+        g_cx = 0;
+        g_cy++;
+        if (g_cy + 1 >= g_rows)
+        {
+            g_cy = g_rows - 2;
+            scroll_arrays();
+            g_batch_scrolled = 1;
+        }
+    }
+    return 0;
+}
+
+int term_batch_begin(void)
+{
+    if (g_batch_active)
+        return 0;
+    if (g_cursor_on)
+    {
+        if (cursor_hide() != 0)
+            return -1;
+    }
+    g_batch_active = 1;
+    g_batch_scrolled = 0;
+    memset(g_batch_dirty, 0, sizeof(g_batch_dirty));
+    return 0;
+}
+
+int term_batch_end(void)
+{
+    uint32_t cy;
+    int any = 0;
+    int rc = 0;
+
+    if (!g_batch_active)
+        return 0;
+    g_batch_active = 0;
+    if (g_batch_scrolled)
+    {
+        g_batch_scrolled = 0;
+        memset(g_batch_dirty, 0, sizeof(g_batch_dirty));
+        return full_redraw();
+    }
+    for (cy = 0; cy + 1 < g_rows && cy < TERM_MAX_ROWS; cy++)
+    {
+        if (g_batch_dirty[cy] != 0)
+        {
+            any = 1;
+            break;
+        }
+    }
+    if (!any)
+    {
+        memset(g_batch_dirty, 0, sizeof(g_batch_dirty));
+        return 0;
+    }
+    g_cursor_on = 0;
+    if (comp_begin_frame(g_cmdfd) != 0)
+        return -1;
+    for (cy = 0; cy + 1 < g_rows && cy < TERM_MAX_ROWS; cy++)
+    {
+        if (g_batch_dirty[cy] == 0)
+            continue;
+        if (draw_row(cy) != 0)
+        {
+            rc = -1;
+            break;
+        }
+    }
+    memset(g_batch_dirty, 0, sizeof(g_batch_dirty));
+    if (comp_end_frame(g_cmdfd) != 0)
+        return -1;
+    return rc;
+}
+
 int term_putc(char ch)
 {
+    /* ANSI 序列只在本地更新状态/网格，不打断当前输出批次 */
     if (g_ansi_st != 0)
         return ansi_feed(ch);
     if (ch == 0x1B)
@@ -619,6 +788,8 @@ int term_putc(char ch)
         g_ansi_st = 1;
         return 0;
     }
+    if (g_batch_active)
+        return term_putc_batch(ch);
     if (g_cursor_on)
     {
         g_cursor_on = 0;
@@ -632,8 +803,7 @@ int term_putc(char ch)
         if (g_cy + 1 >= g_rows)
         {
             g_cy = g_rows - 2;
-            scroll_up();
-            return full_redraw();
+            return scroll_up();
         }
         return 0;
     }
@@ -664,8 +834,7 @@ int term_putc(char ch)
         if (g_cy + 1 >= g_rows)
         {
             g_cy = g_rows - 2;
-            scroll_up();
-            return full_redraw();
+            return scroll_up();
         }
     }
     return 0;
@@ -673,11 +842,25 @@ int term_putc(char ch)
 
 int term_puts(const char *s)
 {
+    int own = 0;
+
+    if (!g_batch_active)
+    {
+        if (term_batch_begin() != 0)
+            return -1;
+        own = 1;
+    }
     while (*s != '\0')
     {
         if (term_putc(*s++) != 0)
+        {
+            if (own)
+                (void)term_batch_end();
             return -1;
+        }
     }
+    if (own && term_batch_end() != 0)
+        return -1;
     return 0;
 }
 
@@ -711,6 +894,9 @@ void term_reset(void)
     g_ctrl = 0;
     g_ansi_st = 0;
     g_ansi_fg = TERM_FG;
+    g_batch_active = 0;
+    g_batch_scrolled = 0;
+    memset(g_batch_dirty, 0, sizeof(g_batch_dirty));
 }
 
 int screen_tick(int has_input)

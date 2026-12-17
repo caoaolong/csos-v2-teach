@@ -1829,7 +1829,13 @@ static void do_sys_recvfrom(exception_frame_t *frame)
     frame->rax = (uint64_t)rc;
 }
 
-static const sys_fn_t g_sys_table[SYS_DUP + 1] = {
+static void do_sys_yield(exception_frame_t *frame)
+{
+    yield();
+    frame->rax = 0;
+}
+
+static const sys_fn_t g_sys_table[SYS_YIELD + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1875,6 +1881,7 @@ static const sys_fn_t g_sys_table[SYS_DUP + 1] = {
     [SYS_MUNMAP] = do_sys_munmap,
     [SYS_TIME_MS] = do_sys_time_ms,
     [SYS_DUP] = do_sys_dup,
+    [SYS_YIELD] = do_sys_yield,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

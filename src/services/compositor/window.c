@@ -213,6 +213,8 @@ int win_sync_buffer(cs_window_t *w)
     }
     cw = 0;
     ch = 0;
+    for (j = 0; j < (unsigned long)nw * (unsigned long)nh; j++)
+        nb[j] = COMP_BG_RGB;
     if (w->buf != NULL)
     {
         cw = w->bw < nw ? w->bw : nw;

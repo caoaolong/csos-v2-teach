@@ -6,7 +6,9 @@
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
 
-#define SOCK_QSLOTS 16u
+/* 每条 IPC 绘制消息占一个槽；32 槽可容纳一个 1024B 输出批次的整帧，
+ * 减少客户端在高频绘制时的 EAGAIN 背压次数 */
+#define SOCK_QSLOTS 32u
 #define SOCK_NAME_MAX 64u
 #define SOCK_MAX_BACKLOG 8
 #define SOCK_MAX_LISTENERS 8

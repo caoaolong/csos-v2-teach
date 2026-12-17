@@ -19,6 +19,7 @@
 ssize_t write(int fd, const void *buf, size_t len);
 ssize_t read(int fd, void *buf, size_t len);
 void sleep(unsigned long ms);
+int sched_yield(void);
 void _exit(int code) __attribute__((noreturn));
 void exit(int code) __attribute__((noreturn));
 

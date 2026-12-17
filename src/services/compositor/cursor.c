@@ -80,6 +80,42 @@ void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
     }
 }
 
+void cursor_current_rect(comp_rect_t *out)
+{
+    const struct cursor_shape *s = &g_shapes[g_cursor_cur];
+    int x0;
+    int y0;
+    int x1;
+    int y1;
+
+    if (out == NULL)
+        return;
+    x0 = (int)g_cx - s->hx;
+    y0 = (int)g_cy - s->hy;
+    x1 = x0 + (int)s->w;
+    y1 = y0 + (int)s->h;
+    if (x0 < 0)
+        x0 = 0;
+    if (y0 < 0)
+        y0 = 0;
+    if (x1 > (int)g_width)
+        x1 = (int)g_width;
+    if (y1 > (int)g_height)
+        y1 = (int)g_height;
+    if (x1 <= x0 || y1 <= y0)
+    {
+        out->x = 0;
+        out->y = 0;
+        out->w = 0;
+        out->h = 0;
+        return;
+    }
+    out->x = (uint32_t)x0;
+    out->y = (uint32_t)y0;
+    out->w = (uint32_t)(x1 - x0);
+    out->h = (uint32_t)(y1 - y0);
+}
+
 void cursor_init()
 {
     g_cursor_cur = CURSOR_SHAPE_ARROW;

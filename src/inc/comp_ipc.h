@@ -29,6 +29,7 @@
 #define COMP_MSG_WIN_CURSOR 10 /* 客户端上报指针形状：1 字节 shape */
 #define COMP_MSG_FRAME_BEGIN 11 /* C->S：开始一批绘制，compositor 暂不上屏 */
 #define COMP_MSG_FRAME_END 12   /* C->S：结束绘制批，compositor 合成并上屏 */
+#define COMP_MSG_SCROLL_UP 13   /* C->S：窗口缓冲区内上滚并填充底部 */
 
 /* 客户端光标形状（与 compositor 的 CURSOR_SHAPE_* 一一对应） */
 #define COMP_CURSOR_ARROW 0
@@ -94,6 +95,16 @@ typedef struct comp_win
     uint32_t scale;
 } comp_win_t;
 
+typedef struct comp_scroll
+{
+    uint32_t x;
+    uint32_t y;
+    uint32_t w;
+    uint32_t h;
+    uint32_t dy;
+    uint32_t color;
+} comp_scroll_t;
+
 typedef struct comp_create_req
 {
     uint32_t w;
@@ -135,7 +146,7 @@ static inline long comp_write_all(int fd, const void *buf, unsigned long len)
             if (errno == EINTR || errno == EAGAIN)
             {
                 if (errno == EAGAIN)
-                    sleep(2);
+                    (void)sched_yield();
                 continue;
             }
             return -1;
@@ -179,6 +190,11 @@ static inline long comp_end_frame(int fd)
     return comp_send(fd, COMP_MSG_FRAME_END, NULL, 0);
 }
 
+static inline long comp_scroll_up(int fd, const comp_scroll_t *scroll)
+{
+    return comp_send(fd, COMP_MSG_SCROLL_UP, scroll, sizeof(*scroll));
+}
+
 static inline int comp_try_send(int fd, uint16_t type, const void *payload,
                                 unsigned long len, uint8_t *scratch)
 {
@@ -205,8 +221,8 @@ static inline int comp_try_send(int fd, uint16_t type, const void *payload,
         return 0;
     if (r < 0 && errno == EAGAIN)
         return 1;
-    if (r == -EIO)
-        return -2; /* 对端无读者：客户端已退出或还没打开事件管 */
+    if (r < 0 && errno == EIO)
+        return -2; /* 对端无读者：客户端已退出或还没打开事件端 */
     if (r >= 0)
         return -3; /* 短写：帧已部分写入，流不可恢复 */
     return -4;

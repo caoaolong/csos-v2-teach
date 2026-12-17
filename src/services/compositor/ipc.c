@@ -17,7 +17,8 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
     int retries;
     int r;
 
-    /* 逐帧/光标/确认帧必须非阻塞：丢一帧不影响正确性。
+    /* 逐帧/光标可丢；FRAME_DONE 必须让 composite_ack() 看到失败后重试，
+     * 否则客户端会一直停在 g_frame_inflight=1，后续 EXPOSE/缩放不再重画。
      * 其余控制帧（ASSIGN/GEOM/EXPOSE/CLOSE）也只给很短的窗口：
      * 对端正常时一拍就能写入；对端已死时快速放弃，绝不能在这里
      * 用 sleep 把 compositor 主循环卡住（曾经是 500*2 tick ≈ 10s）。 */
@@ -36,10 +37,8 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
         if (retries-- <= 0)
         {
             g_evt_drops++;
-            return (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR ||
-                    type == COMP_MSG_FRAME_DONE)
-                       ? 0
-                       : -1;
+            return (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR) ? 0
+                                                                       : -1;
         }
         sleep(2);
     }
@@ -731,6 +730,8 @@ int ipc_poll_privates()
                 exec_fill(payload);
             else if (h->type == COMP_MSG_TEXT)
                 exec_text(payload, h->len);
+            else if (h->type == COMP_MSG_SCROLL_UP)
+                exec_scroll(payload, h->len);
             else if (h->type == COMP_MSG_DESTROY)
             {
                 /* 客户端主动退出：属于正常关闭，不该按失败上报 */
