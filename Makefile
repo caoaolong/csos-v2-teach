@@ -25,8 +25,9 @@ include $(SRC_DIR)/lib/Makefile
 include $(SRC_DIR)/widgets/Makefile
 include $(SRC_DIR)/init/Makefile
 include $(SRC_DIR)/services/compositor/Makefile
-include $(SRC_DIR)/clients/term/Makefile
-include $(SRC_DIR)/clients/fm/Makefile
+include $(SRC_DIR)/clients/explorer/Makefile
+include $(SRC_DIR)/clients/terminal/Makefile
+include $(SRC_DIR)/clients/notepad/Makefile
 include $(SRC_DIR)/clients/settings/Makefile
 include $(SRC_DIR)/cmd/Makefile
 
@@ -35,8 +36,9 @@ INIT_IMG   = qemu/DEXT4.img
 INIT_PART  = 1
 INIT_DST   = /sbin/init
 COMP_DST   = /sbin/compositor
-TERM_DST   = /bin/term
-FM_DST     = /bin/fm
+EXPLORER_DST = /bin/explorer
+TERMINAL_DST = /bin/terminal
+NOTEPAD_DST  = /bin/notepad
 SETTINGS_DST = /bin/settings
 FONT_SRC   = qemu/hda-contents/fonts/mono.ttf
 FONT_DST   = /fonts/mono.ttf
@@ -85,11 +87,12 @@ KERNEL_OBJS   = $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_S)) \
                 $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(KERNEL_SRCS_C))
 KERNEL_DEPS   = $(KERNEL_OBJS:.o=.d)
 
-USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(TERM_ELF) $(FM_ELF) $(SETTINGS_ELF) \
-            $(LS_ELF) $(CAT_ELF) $(RM_ELF) $(MKDIR_ELF) $(MV_ELF) \
-            $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) $(PING_ELF)
+USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
+            $(NOTEPAD_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) \
+            $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) \
+            $(PING_ELF)
 
-APP_NAMES = init compositor term fm settings ls cat rm mkdir mv rmdir touch arp ping tinycc
+APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc
 INSTALL_SELECTABLE = $(APP_NAMES) font cjk sysroot
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
@@ -106,15 +109,17 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
 -include $(KERNEL_DEPS)
 -include $(INIT_DEPS)
 -include $(COMP_DEPS)
--include $(TERM_DEPS)
--include $(FM_DEPS)
+-include $(EXPLORER_DEPS)
+-include $(TERMINAL_DEPS)
+-include $(NOTEPAD_DEPS)
 -include $(SETTINGS_DEPS)
 -include $(LIB_DEPS)
 -include $(WIDGET_DEPS)
 -include $(CMD_DEPS)
 
 .PHONY: all kernel clean qemu install install-all install-sysroot install-tinycc sysroot vbox tinycc \
-        install-init install-compositor install-term install-fm install-settings \
+        install-init install-compositor install-explorer install-terminal \
+        install-notepad install-settings \
         install-font install-cjk install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
         tinycc-objects $(APP_NAMES) font cjk
@@ -174,10 +179,15 @@ install: $(INSTALL_TARGETS)
 # ---- TinyCC ----
 tinycc: $(TINYCC_ELF) $(TINYCC_LIBTCC1)
 
+# TinyCC 0.9.28rc configure 即使目标是交叉编译，只要 cross_prefix 为空就会尝试
+# 用交叉 cc 编译并运行宿主机 conftest（必然找不到宿主机头文件/无法执行）。
+# 传一个仅含空格的 cross_prefix 使其走交叉分支跳过 conftest；GNU make 会忽略
+# config.mak 中 CC/AR 值前的空格，实际命令仍是 $(CC)/$(AR)。
 $(TINYCC_BUILD)/config.h: $(TINYCC_SRC)/configure Makefile | sysroot
 	mkdir -p $(TINYCC_BUILD)
 	cd $(TINYCC_BUILD) && sh ../../$(TINYCC_SRC)/configure \
 		--cc=$(CC) --ar=$(AR) --cpu=x86_64 --targetos=Linux --prefix=/usr \
+		--cross-prefix=' ' \
 		--config-backtrace=no --config-bcheck=no --config-semlock=0 --config-predefs=no \
 		--sysincludepaths='{B}/include:/usr/include' \
 		--libpaths='{B}:/usr/lib' \
@@ -238,7 +248,7 @@ install-sysroot: sysroot
 # 所有 install-* 都写同一块磁盘镜像；csfs 不能并发写同一镜像（会互相覆盖位图/目录），
 # 用 .WAIT 串行化安装步骤，同时保留前面编译任务的并行。
 install-all: $(KERNEL) $(USER_ELFS) tinycc \
-	install-init .WAIT install-compositor .WAIT install-term .WAIT install-fm .WAIT install-settings \
+	install-init .WAIT install-compositor .WAIT install-explorer .WAIT install-terminal .WAIT install-notepad .WAIT install-settings \
 	.WAIT install-font .WAIT install-cjk .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-sysroot .WAIT install-tinycc
@@ -258,15 +268,20 @@ install-compositor: $(COMP_ELF)
 	$(CSFS) $(INIT_IMG) cp $(COMP_ELF) $(COMP_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	cp -f $(COMP_ELF) qemu/hda-contents/compositor.elf
 
-install-term: $(TERM_ELF)
+install-explorer: $(EXPLORER_ELF)
 	mkdir -p qemu/hda-contents
-	$(CSFS) $(INIT_IMG) cp $(TERM_ELF) $(TERM_DST) --partition $(INIT_PART) --mkdirs --overwrite
-	cp -f $(TERM_ELF) qemu/hda-contents/term.elf
+	$(CSFS) $(INIT_IMG) cp $(EXPLORER_ELF) $(EXPLORER_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(EXPLORER_ELF) qemu/hda-contents/explorer.elf
 
-install-fm: $(FM_ELF)
+install-terminal: $(TERMINAL_ELF)
 	mkdir -p qemu/hda-contents
-	$(CSFS) $(INIT_IMG) cp $(FM_ELF) $(FM_DST) --partition $(INIT_PART) --mkdirs --overwrite
-	cp -f $(FM_ELF) qemu/hda-contents/fm.elf
+	$(CSFS) $(INIT_IMG) cp $(TERMINAL_ELF) $(TERMINAL_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(TERMINAL_ELF) qemu/hda-contents/terminal.elf
+
+install-notepad: $(NOTEPAD_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(NOTEPAD_ELF) $(NOTEPAD_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(NOTEPAD_ELF) qemu/hda-contents/notepad.elf
 
 install-settings: $(SETTINGS_ELF)
 	mkdir -p qemu/hda-contents
@@ -349,6 +364,7 @@ endif
 
 # ---- VirtualBox 镜像 ----
 VBOX_OUT = qemu/vbox
+VBOX_ESP_STAGE = $(VBOX_OUT)/.esp-stage
 VM_NAME ?= CSOS
 ifdef VBOX_MSDIR
 VBOXMANAGE ?= $(VBOX_MSDIR)/VBoxManage.exe
@@ -361,9 +377,74 @@ endif
 VMEM ?= 2048
 VBOX_NIC ?= 82540EM
 
+# 当前根盘为单盘 DEXT4.img（hd0p0）；VirtualBox 映射为：
+#   IDE  Primary Master : ESP.vhd（UEFI 启动盘，由 hda-contents 打包）
+#   SATA port 0         : DEXT4.vdi（唯一数据/根盘，root=hd0p0）
+# ESP 生成复用 csos-image build-esp；其 CLI 版本检查仍要求 --qemu 目录含
+# DMBR.img/DGPT.img，故在临时 staging 目录放入占位文件避免改动 qemu/。
+# 若虚拟机已存在且已关机，会先卸下旧介质再挂载新生成的 ESP.vhd/DEXT4.vdi。
 vbox: install-all
-	csos-image all --qemu qemu --out $(VBOX_OUT) --vm "$(VM_NAME)" --force
-	"$(VBOXMANAGE)" modifyvm "$(VM_NAME)" --memory $(VMEM) --nictype1 $(VBOX_NIC)
+	@set -e; \
+	VBOX="$(VBOXMANAGE)"; \
+	VM="$(VM_NAME)"; \
+	OUT="$(VBOX_OUT)"; \
+	STAGE="$(VBOX_ESP_STAGE)"; \
+	OUT_POSIX="$$(pwd)/$$OUT"; \
+	OUT_WIN=$$(cygpath -m "$$OUT_POSIX" 2>/dev/null || printf '%s' "$$OUT_POSIX"); \
+	DEXT4_WIN=$$(cygpath -m "$$(pwd)/qemu/DEXT4.img" 2>/dev/null || printf '%s' "$$(pwd)/qemu/DEXT4.img"); \
+	trap 'rm -rf "$$STAGE"' EXIT; \
+	echo "[vbox] 生成 ESP 启动盘..."; \
+	rm -rf "$$STAGE"; \
+	mkdir -p "$$STAGE/hda-contents/EFI/BOOT" "$$OUT"; \
+	cp -f qemu/hda-contents/EFI/BOOT/BOOTX64.EFI "$$STAGE/hda-contents/EFI/BOOT/"; \
+	cp -f qemu/hda-contents/kernel.elf "$$STAGE/hda-contents/"; \
+	cp -f qemu/hda-contents/csos.cfg "$$STAGE/hda-contents/"; \
+	: > "$$STAGE/DMBR.img"; \
+	: > "$$STAGE/DGPT.img"; \
+	csos-image build-esp --qemu "$$STAGE" --out "$$OUT" --force; \
+	rm -rf "$$STAGE"; \
+	VM_EXISTS=0; \
+	if "$$VBOX" showvminfo "$$VM" --machinereadable >/dev/null 2>&1; then \
+		VM_EXISTS=1; \
+		STATE=$$("$$VBOX" showvminfo "$$VM" --machinereadable | tr -d '\r' | sed -n 's/^VMState="\(.*\)"/\1/p'); \
+		if [ "$$STATE" != "poweroff" ] && [ "$$STATE" != "aborted" ]; then \
+			echo "错误：虚拟机 $$VM 当前状态为 $$STATE，请先关机后重跑 make vbox" >&2; \
+			exit 1; \
+		fi; \
+		echo "[vbox] 卸下旧虚拟机 $$VM 的介质附件..."; \
+		for slot in "IDE 0 0" "IDE 0 1" "IDE 1 0" "IDE 1 1" "SATA 0 0" "SATA 1 0"; do \
+			set -- $$slot; \
+			"$$VBOX" storageattach "$$VM" --storagectl "$$1" --port "$$2" --device "$$3" --type hdd --medium none >/dev/null 2>&1 || true; \
+		done; \
+	fi; \
+	for old in "$$OUT_WIN/ESP.vhd" "$$OUT_WIN/DEXT4.vdi" "$$OUT_WIN/DMBR.vdi" "$$OUT_WIN/DGPT.vdi"; do \
+		"$$VBOX" closemedium disk "$$old" >/dev/null 2>&1 || true; \
+	done; \
+	rm -f "$$OUT/ESP.vhd.new" "$$OUT/DEXT4.vdi.new"; \
+	echo "[vbox] 转换 ESP.img -> ESP.vhd 与 DEXT4.img -> DEXT4.vdi..."; \
+	"$$VBOX" convertfromraw "$$OUT_WIN/ESP.img" "$$OUT_WIN/ESP.vhd.new" --format VHD --variant Fixed; \
+	"$$VBOX" convertfromraw "$$DEXT4_WIN" "$$OUT_WIN/DEXT4.vdi.new" --format VDI; \
+	"$$VBOX" closemedium disk "$$OUT_WIN/ESP.vhd.new" >/dev/null 2>&1 || true; \
+	"$$VBOX" closemedium disk "$$OUT_WIN/DEXT4.vdi.new" >/dev/null 2>&1 || true; \
+	mv -f "$$OUT/ESP.vhd.new" "$$OUT/ESP.vhd"; \
+	mv -f "$$OUT/DEXT4.vdi.new" "$$OUT/DEXT4.vdi"; \
+	rm -f "$$OUT/DMBR.vdi" "$$OUT/DGPT.vdi" "$$OUT/ESP.vdi" "$$OUT/create-vm.bat"; \
+	if [ "$$VM_EXISTS" = 0 ]; then \
+		echo "[vbox] 创建虚拟机 $$VM..."; \
+		"$$VBOX" createvm --name "$$VM" --ostype "Other_64" --register >/dev/null; \
+		"$$VBOX" modifyvm "$$VM" --memory "$(VMEM)" --cpus 1 --firmware efi --chipset piix3 --ioapic on --audio none --boot1 disk --boot2 none --boot3 none --boot4 none --graphicscontroller vboxvga --vram 128 --mouse ps2 --keyboard ps2 --nic1 nat --nictype1 "$(VBOX_NIC)" >/dev/null; \
+		"$$VBOX" storagectl "$$VM" --name IDE --add ide >/dev/null; \
+		"$$VBOX" storagectl "$$VM" --name SATA --add sata --controller IntelAhci --portcount 2 >/dev/null; \
+	else \
+		INFO=$$("$$VBOX" showvminfo "$$VM" --machinereadable | tr -d '\r'); \
+		echo "$$INFO" | grep -q '^storagecontrollername[0-9]*="IDE"' || "$$VBOX" storagectl "$$VM" --name IDE --add ide >/dev/null; \
+		echo "$$INFO" | grep -q '^storagecontrollername[0-9]*="SATA"' || "$$VBOX" storagectl "$$VM" --name SATA --add sata --controller IntelAhci --portcount 2 >/dev/null; \
+		"$$VBOX" modifyvm "$$VM" --memory "$(VMEM)" --nictype1 "$(VBOX_NIC)" >/dev/null; \
+	fi; \
+	"$$VBOX" modifyvm "$$VM" --uart1 0x3F8 4 --uartmode1 file "$$OUT_WIN/serial.log" >/dev/null; \
+	"$$VBOX" storageattach "$$VM" --storagectl IDE --port 0 --device 0 --type hdd --medium "$$OUT_WIN/ESP.vhd" >/dev/null; \
+	"$$VBOX" storageattach "$$VM" --storagectl SATA --port 0 --device 0 --type hdd --medium "$$OUT_WIN/DEXT4.vdi" >/dev/null; \
+	echo "[vbox] 完成：$$VM 已挂载 IDE ESP.vhd + SATA port0 DEXT4.vdi（串口日志 $$OUT/serial.log）"
 
 # ---- 虚拟显卡 ----
 GPU ?= bochs

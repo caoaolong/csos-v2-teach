@@ -49,7 +49,7 @@ void cw_row_init(cw_row_t *r, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
 void cw_row_paint(const cw_row_t *r);
 int cw_row_hit(const cw_row_t *r, uint32_t px, uint32_t py);
 
-/* 单独画图标（fm 侧栏/桌面复用）；bg 为图标所在行面色 */
+/* 单独画图标（explorer 侧栏/桌面复用）；bg 为图标所在行面色 */
 void cw_icon_paint(uint32_t x, uint32_t y, uint8_t icon, uint32_t c1,
                    uint32_t c2, uint32_t bg, uint8_t cell_w, uint8_t cell_h);
 

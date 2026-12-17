@@ -1,8 +1,9 @@
-#include "term.h"
+#include "notepad.h"
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
+
 
 int g_cmdfd = -1;
 int g_evtfd = -1;
@@ -48,7 +49,7 @@ static int send_create(uint32_t w, uint32_t h, uint32_t cookie,
     return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, 12 + n + 1);
 }
 
-int term_handshake(void)
+int notepad_handshake(void)
 {
     comp_win_t w;
     int tries;
@@ -89,12 +90,12 @@ int term_handshake(void)
     }
     comp_reader_init(&g_evtr);
     {
-        /* ASSIGN 认领：cookie 对得上才是自己的帧 */
+        /* ASSIGN 认领：cookie 对得上才是自己的窗口 */
         uint32_t cookie = hs_cookie();
         comp_assign_t ua;
         int got = 0;
 
-        if (send_create(0, 0, cookie, "term") != 0)
+        if (send_create(0, 0, cookie, "notepad") != 0)
             return -1;
         for (tries = 0; tries < 32; tries++)
         {
@@ -129,12 +130,10 @@ int term_handshake(void)
     g_rows = w.h / g_ch;
     if (g_cols == 0 || g_rows < 2)
         return -1;
-    if (g_cols > TERM_MAX_COLS)
-        g_cols = TERM_MAX_COLS;
-    if (g_rows > TERM_MAX_ROWS)
-        g_rows = TERM_MAX_ROWS;
-    g_ox = 0;
-    g_oy = 0;
+    if (g_cols > 256)
+        g_cols = 256;
+    if (g_rows > 96)
+        g_rows = 96;
     {
         int fd;
 

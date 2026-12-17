@@ -18,10 +18,12 @@ static void open_desk_icon(int ic)
 {
     int slot = -1;
 
-    if (ic == DESK_ICON_MYPC)
-        slot = SPAWN_SLOT_FM;
-    else if (ic == DESK_ICON_TERM)
-        slot = SPAWN_SLOT_TERM;
+    if (ic == DESK_ICON_EXPLORER)
+        slot = SPAWN_SLOT_EXPLORER;
+    else if (ic == DESK_ICON_TERMINAL)
+        slot = SPAWN_SLOT_TERMINAL;
+    else if (ic == DESK_ICON_NOTEPAD)
+        slot = SPAWN_SLOT_NOTEPAD;
     if (slot < 0)
         return;
     if (spawn_busy(slot, g_now_ms))
@@ -30,15 +32,20 @@ static void open_desk_icon(int ic)
                     ic);
         return;
     }
-    if (slot == SPAWN_SLOT_FM)
+    if (slot == SPAWN_SLOT_EXPLORER)
     {
-        log_success("COMP", "desktop open fm\n");
-        spawn_fm();
+        log_success("COMP", "desktop open explorer\n");
+        spawn_explorer();
+    }
+    else if (slot == SPAWN_SLOT_TERMINAL)
+    {
+        log_success("COMP", "desktop open terminal\n");
+        spawn_terminal();
     }
     else
     {
-        log_success("COMP", "desktop open term\n");
-        spawn_term();
+        log_success("COMP", "desktop open notepad\n");
+        spawn_notepad();
     }
 }
 

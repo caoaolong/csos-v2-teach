@@ -1,4 +1,4 @@
-#include "fm.h"
+#include "explorer.h"
 #include <stdio.h>
 
 
@@ -16,13 +16,13 @@ uint32_t g_btn_back_x0;
 uint32_t g_btn_root_x0;
 uint32_t g_btn_w;
 int g_nsegs = 0;
-uint32_t g_seg_x0[FM_MAX_SEGS];
-uint32_t g_seg_x1[FM_MAX_SEGS];
-unsigned long g_seg_len[FM_MAX_SEGS];
+uint32_t g_seg_x0[EXPLORER_MAX_SEGS];
+uint32_t g_seg_x1[EXPLORER_MAX_SEGS];
+unsigned long g_seg_len[EXPLORER_MAX_SEGS];
 int g_side_rows = 0;
 
-/* UTF-8 单字解码（fm 显示用；失败回 '?'，耗 1 字节） */
-static unsigned long fm_one(const char *s, unsigned long left,
+/* UTF-8 单字解码（explorer 显示用；失败回 '?'，耗 1 字节） */
+static unsigned long explorer_one(const char *s, unsigned long left,
                             uint32_t *cp_out)
 {
     unsigned char b0;
@@ -76,12 +76,12 @@ static unsigned long fm_one(const char *s, unsigned long left,
     return need;
 }
 
-static uint32_t fm_cells(uint32_t cp)
+static uint32_t explorer_cells(uint32_t cp)
 {
     return cp < 0x80 ? 1 : 2;
 }
 
-static uint32_t fm_disp_cells(const char *s, unsigned long n)
+static uint32_t explorer_disp_cells(const char *s, unsigned long n)
 {
     unsigned long i = 0;
     uint32_t c = 0;
@@ -91,9 +91,9 @@ static uint32_t fm_disp_cells(const char *s, unsigned long n)
     while (i < n && s[i] != '\0')
     {
         uint32_t cp;
-        unsigned long nb = fm_one(s + i, n - i, &cp);
+        unsigned long nb = explorer_one(s + i, n - i, &cp);
 
-        c += fm_cells(cp);
+        c += explorer_cells(cp);
         i += nb;
     }
     return c;
@@ -217,10 +217,10 @@ static int draw_toolbar(void)
     uint32_t x;
 
     cw_panel_init(&p, 0, 0, g_ww, g_ch, (uint8_t)g_cw);
-    p.base = FM_TOOL_BG;
+    p.base = EXPLORER_TOOL_BG;
     p.hi = 0x00404048u;
     p.border = 0x00111118u;
-    p.surround = FM_BG;
+    p.surround = EXPLORER_BG;
     p.round = CW_PANEL_SQUARE;
     cw_panel_paint(&p);
 
@@ -228,15 +228,15 @@ static int draw_toolbar(void)
     x = 4;
     g_btn_back_x0 = x;
     cw_fill(x, by, g_btn_w, bh, 0x00353540u);
-    cw_text(x + (g_btn_w - g_cw) / 2, 0, FM_FG, "<", 1);
+    cw_text(x + (g_btn_w - g_cw) / 2, 0, EXPLORER_FG, "<", 1);
     x += g_btn_w + 2;
     g_btn_root_x0 = x;
     cw_fill(x, by, g_btn_w, bh, 0x00353540u);
-    cw_text(x + (g_btn_w - g_cw) / 2, 0, FM_FG, "^", 1);
+    cw_text(x + (g_btn_w - g_cw) / 2, 0, EXPLORER_FG, "^", 1);
     x += g_btn_w + 2 + 4;
 
     g_nsegs = 0;
-    if (g_nsegs < FM_MAX_SEGS)
+    if (g_nsegs < EXPLORER_MAX_SEGS)
     {
         const char *t = "This PC";
         unsigned long n = 0;
@@ -246,7 +246,7 @@ static int draw_toolbar(void)
         g_seg_x0[0] = x;
         g_seg_x1[0] = x + n * g_cw;
         g_seg_len[0] = 0;
-        cw_text(x, 0, g_is_root ? 0x00FFFFFFu : FM_DIM, t, n);
+        cw_text(x, 0, g_is_root ? 0x00FFFFFFu : EXPLORER_DIM, t, n);
         x = g_seg_x1[0];
         g_nsegs = 1;
     }
@@ -254,9 +254,9 @@ static int draw_toolbar(void)
     {
         unsigned long plen = strlen(g_path);
         unsigned long start = 0;
-        char seg[FM_PATH_MAX];
+        char seg[EXPLORER_PATH_MAX];
 
-        while (g_nsegs < FM_MAX_SEGS && start < plen)
+        while (g_nsegs < EXPLORER_MAX_SEGS && start < plen)
         {
             unsigned long end;
             unsigned long n = 0;
@@ -275,11 +275,11 @@ static int draw_toolbar(void)
                 while (k < end && n + 1 < sizeof(seg))
                     seg[n++] = g_path[k++];
             }
-            cw_text(x, 0, FM_DIM, " > ", 3);
+            cw_text(x, 0, EXPLORER_DIM, " > ", 3);
             x += 3 * g_cw;
             g_seg_x0[g_nsegs] = x;
-            cw_text(x, 0, end == plen ? 0x00FFFFFFu : FM_DIM, seg, n);
-            x += fm_disp_cells(seg, n) * g_cw;
+            cw_text(x, 0, end == plen ? 0x00FFFFFFu : EXPLORER_DIM, seg, n);
+            x += explorer_disp_cells(seg, n) * g_cw;
             g_seg_x1[g_nsegs] = x;
             g_seg_len[g_nsegs] = end;
             g_nsegs++;
@@ -292,8 +292,8 @@ static int draw_toolbar(void)
 
 /* 侧栏：复用通用 cw_sidebar 组件。项 = This PC + 已挂载分区（未挂载的
    分区只出现在右侧根视图，不进侧栏；与旧手写版条目顺序一致）。 */
-static const char *s_sb_items[1 + FM_MAX_PARTS];
-static uint8_t s_sb_icons[1 + FM_MAX_PARTS];
+static const char *s_sb_items[1 + EXPLORER_MAX_PARTS];
+static uint8_t s_sb_icons[1 + EXPLORER_MAX_PARTS];
 static long g_side_cols = -1; /* 分隔条拖动后的侧栏列数；<0=自动 */
 
 static void layout_sidebar(cw_sidebar_t *sb, uint32_t y0, uint32_t hgt)
@@ -372,19 +372,19 @@ static void layout_sidebar(cw_sidebar_t *sb, uint32_t y0, uint32_t hgt)
     sb->nitems = n;
     sb->sel = sel;
     sb->hover = -1;
-    sb->side_bg = FM_SIDE_BG;
-    sb->divider = FM_SIDE_BORDER;
-    sb->fg = FM_FG;
+    sb->side_bg = EXPLORER_SIDE_BG;
+    sb->divider = EXPLORER_SIDE_BORDER;
+    sb->fg = EXPLORER_FG;
     sb->fg_sel = 0x00FFFFFFu;
-    sb->base_sel = FM_SEL_BG;
-    sb->base_hover = FM_HOVER_BG;
-    sb->icon_c1 = FM_DISK_ICON;
-    sb->icon_c2 = FM_DISK_ICON2;
+    sb->base_sel = EXPLORER_SEL_BG;
+    sb->base_hover = EXPLORER_HOVER_BG;
+    sb->icon_c1 = EXPLORER_DISK_ICON;
+    sb->icon_c2 = EXPLORER_DISK_ICON2;
     g_side_w = sb->side_w;
     g_side_rows = (int)n;
 }
 
-long fm_sidebar_hit(uint32_t x, uint32_t y)
+long explorer_sidebar_hit(uint32_t x, uint32_t y)
 {
     cw_sidebar_t sb;
     uint32_t mid_h;
@@ -405,7 +405,7 @@ long fm_sidebar_hit(uint32_t x, uint32_t y)
     return idx;
 }
 
-int fm_div_hit(uint32_t x, uint32_t y)
+int explorer_div_hit(uint32_t x, uint32_t y)
 {
     cw_sidebar_t sb;
     uint32_t mid_h;
@@ -418,7 +418,7 @@ int fm_div_hit(uint32_t x, uint32_t y)
 }
 
 /* 拖动分隔条：x 为窗口内横坐标；按列吸附，变化才回 1（需重绘） */
-int fm_drag_to(uint32_t x)
+int explorer_drag_to(uint32_t x)
 {
     long cols = (long)((x + g_cw / 2) / g_cw);
     long lo = 8;
@@ -445,8 +445,8 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
     long k;
 
     cw_panel_init(&p, x0, y0, w, hgt, (uint8_t)g_cw);
-    p.base = FM_BG;
-    p.surround = FM_BG;
+    p.base = EXPLORER_BG;
+    p.surround = EXPLORER_BG;
     cw_panel_paint(&p);
     if (vis <= 0)
         return 0;
@@ -459,13 +459,13 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
         cw_row_init(&r, x0, y0, w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
         r.text = hn;
         r.sub = hs;
-        r.fg = FM_DIM;
-        r.icon_bg = FM_BG;
+        r.fg = EXPLORER_DIM;
+        r.icon_bg = EXPLORER_BG;
         r.muted = 1;
         cw_row_paint(&r);
-        cw_fill(x0, y0 + g_ch - 1, w, 1, FM_SIDE_BORDER);
+        cw_fill(x0, y0 + g_ch - 1, w, 1, EXPLORER_SIDE_BORDER);
     }
-    for (k = 0, d = g_top; k + 1 < vis && d < fm_row_count(); k++, d++)
+    for (k = 0, d = g_top; k + 1 < vis && d < explorer_row_count(); k++, d++)
     {
         cw_row_t r;
         char sz[24];
@@ -473,16 +473,16 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
 
         cw_row_init(&r, x0, y0 + (uint32_t)(k + 1) * g_ch, w, g_ch,
                     (uint8_t)g_cw, (uint8_t)g_ch);
-        r.icon_bg = FM_BG;
+        r.icon_bg = EXPLORER_BG;
         if (g_is_root)
         {
             csos_part_t *pt = &g_parts[d];
 
             r.icon = CW_ICON_DISK;
-            r.icon_c1 = FM_DISK_ICON;
-            r.icon_c2 = FM_DISK_ICON2;
+            r.icon_c1 = EXPLORER_DISK_ICON;
+            r.icon_c2 = EXPLORER_DISK_ICON2;
             r.text = pt->name;
-            r.fg = pt->mountpoint[0] != '\0' ? FM_FG : FM_DIM;
+            r.fg = pt->mountpoint[0] != '\0' ? EXPLORER_FG : EXPLORER_DIM;
             r.muted = pt->mountpoint[0] == '\0';
             sn = fmt_size(pt->sectors * 512ULL, sz);
             sz[sn] = '\0';
@@ -495,18 +495,18 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
             if (e->is_dir)
             {
                 r.icon = CW_ICON_FOLDER;
-                r.icon_c1 = FM_DIR_ICON;
-                r.icon_c2 = FM_DIR_ICON2;
+                r.icon_c1 = EXPLORER_DIR_ICON;
+                r.icon_c2 = EXPLORER_DIR_ICON2;
                 r.text = e->name;
-                r.fg = FM_DIR_FG;
+                r.fg = EXPLORER_DIR_FG;
             }
             else
             {
                 r.icon = CW_ICON_FILE;
-                r.icon_c1 = FM_FILE_ICON;
-                r.icon_c2 = FM_FILE_ICON2;
+                r.icon_c1 = EXPLORER_FILE_ICON;
+                r.icon_c2 = EXPLORER_FILE_ICON2;
                 r.text = e->name;
-                r.fg = FM_FG;
+                r.fg = EXPLORER_FG;
                 sn = fmt_size(e->size, sz);
                 sz[sn] = '\0';
                 r.sub = sz;
@@ -539,8 +539,8 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
                 while (bi < n)
                 {
                     uint32_t cp;
-                    unsigned long nb = fm_one(mid + bi, n - bi, &cp);
-                    uint32_t wone = fm_cells(cp);
+                    unsigned long nb = explorer_one(mid + bi, n - bi, &cp);
+                    uint32_t wone = explorer_cells(cp);
 
                     if (cc + wone > maxc)
                         break;
@@ -549,11 +549,11 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
                 }
                 n = bi;
             }
-            cw_text(mx, y0 + (uint32_t)(k + 1) * g_ch, FM_DIM, mid, n);
+            cw_text(mx, y0 + (uint32_t)(k + 1) * g_ch, EXPLORER_DIM, mid, n);
         }
     }
     for (; k + 1 < vis; k++)
-        cw_fill(x0, y0 + (uint32_t)(k + 1) * g_ch, w, g_ch, FM_BG);
+        cw_fill(x0, y0 + (uint32_t)(k + 1) * g_ch, w, g_ch, EXPLORER_BG);
     return 0;
 }
 
@@ -563,30 +563,30 @@ int draw_status_row(void)
     uint32_t y = (g_rows - 1) * g_ch;
     char buf[128];
     unsigned long n = 0;
-    long total = fm_row_count();
+    long total = explorer_row_count();
 
     cw_panel_init(&p, 0, y, g_ww, g_ch, (uint8_t)g_cw);
-    p.base = FM_TOOL_BG;
+    p.base = EXPLORER_TOOL_BG;
     p.border = 0x00111118u;
-    p.surround = FM_BG;
+    p.surround = EXPLORER_BG;
     cw_panel_paint(&p);
-    if (g_prompt_kind != FM_PROMPT_NONE)
+    if (g_prompt_kind != EXPLORER_PROMPT_NONE)
     {
         /* 模态输入行：前缀 + 编辑缓冲 + 光标；删除项只认 Enter/Esc */
         const char *pre = "mkdir: ";
         const char *suffix = "_";
         unsigned long i;
 
-        if (g_prompt_kind == FM_PROMPT_RENAME)
+        if (g_prompt_kind == EXPLORER_PROMPT_RENAME)
             pre = "rename: ";
-        else if (g_prompt_kind == FM_PROMPT_DELETE)
+        else if (g_prompt_kind == EXPLORER_PROMPT_DELETE)
         {
             pre = "delete ";
             suffix = "? Enter=yes Esc=no";
         }
         for (i = 0; pre[i] != '\0' && n + 1 < sizeof(buf); i++)
             buf[n++] = pre[i];
-        if (g_prompt_kind == FM_PROMPT_DELETE)
+        if (g_prompt_kind == EXPLORER_PROMPT_DELETE)
         {
             if (g_sel >= 0 && g_sel < g_nents)
             {
@@ -603,7 +603,7 @@ int draw_status_row(void)
         }
         for (i = 0; suffix[i] != '\0' && n + 1 < sizeof(buf); i++)
             buf[n++] = suffix[i];
-        cw_text(4, y, FM_FG, buf, n);
+        cw_text(4, y, EXPLORER_FG, buf, n);
         return 0;
     }
     if (g_status[0] != '\0')
@@ -636,12 +636,12 @@ int draw_status_row(void)
                 buf[n++] = *t++;
         }
     }
-    if (g_sel >= 0 && g_sel < fm_row_count() && g_cols > 24)
+    if (g_sel >= 0 && g_sel < explorer_row_count() && g_cols > 24)
     {
         const char *s =
             g_is_root ? g_parts[g_sel].name : g_ents[g_sel].name;
         unsigned long sn = strlen(s);
-        uint32_t maxc = (g_ww - fm_disp_cells(buf, n) * g_cw) / g_cw;
+        uint32_t maxc = (g_ww - explorer_disp_cells(buf, n) * g_cw) / g_cw;
         unsigned long bi = 0;
         uint32_t cc = 0;
 
@@ -649,8 +649,8 @@ int draw_status_row(void)
         while (bi < sn && cc < 40)
         {
             uint32_t cp;
-            unsigned long nb = fm_one(s + bi, sn - bi, &cp);
-            uint32_t wone = fm_cells(cp);
+            unsigned long nb = explorer_one(s + bi, sn - bi, &cp);
+            uint32_t wone = explorer_cells(cp);
 
             if (cc + wone > 40)
                 break;
@@ -659,9 +659,9 @@ int draw_status_row(void)
         }
         sn = bi;
         if ((unsigned long)maxc > cc + 4 && sn > 0)
-            cw_text(g_ww - (cc + 4) * g_cw, y, FM_DIM, s, sn);
+            cw_text(g_ww - (cc + 4) * g_cw, y, EXPLORER_DIM, s, sn);
     }
-    cw_text(4, y, FM_DIM, buf, n);
+    cw_text(4, y, EXPLORER_DIM, buf, n);
     return 0;
 }
 
@@ -674,7 +674,7 @@ int full_redraw(void)
 
     if (comp_begin_frame(g_cmdfd) != 0)
         return -1;
-    if (send_fill(0, 0, g_ww, g_wh, FM_BG) != 0)
+    if (send_fill(0, 0, g_ww, g_wh, EXPLORER_BG) != 0)
     {
         rc = -1;
         goto done;

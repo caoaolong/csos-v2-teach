@@ -84,10 +84,11 @@ struct cs_window
     int (*caption_at)(cs_window_t *self, uint32_t x, uint32_t y);
 };
 
-#define SPAWN_SLOT_FM 0
-#define SPAWN_SLOT_TERM 1
+#define SPAWN_SLOT_EXPLORER 0
+#define SPAWN_SLOT_TERMINAL 1
 #define SPAWN_SLOT_SETTINGS 2
-#define SPAWN_SLOT_N 3
+#define SPAWN_SLOT_NOTEPAD 3
+#define SPAWN_SLOT_N 4
 #define SPAWN_TIMEOUT_MS 4000u
 
 /* 桌面管理器 */
@@ -166,14 +167,15 @@ void cs_desktop_init(void);
 
 /* 该程序是否仍在启动中：已超时的槽位顺手清掉（并记一条失败日志） */
 int spawn_busy(int slot, uint64_t now_ms);
-/* 窗口建好后按标题清掉对应槽位（fm 的窗口标题是 "files"） */
+/* 窗口建好后按标题清掉对应槽位（客户端标题需与槽位定义一致） */
 void spawn_clear_by_title(const char *title);
 
 extern int g_desk_sel; /* 选中的桌面图标序号，-1 表示无选中 */
 #define DESK_DBL_MS 500
 /* 桌面图标：序号即从上到下的排列顺序，input.c 双击时按序号分派启动 */
-#define DESK_ICON_MYPC 0
-#define DESK_ICON_TERM 1
+#define DESK_ICON_EXPLORER 0
+#define DESK_ICON_TERMINAL 1
+#define DESK_ICON_NOTEPAD 2
 int desktop_icon_count(void);
 void desktop_icon_rect(int n, comp_rect_t *r);
 /* 命中测试：返回图标序号，未命中 -1 */
@@ -297,9 +299,10 @@ void ipc_send_focus(cs_window_t *w, uint32_t on);
 /* 把待发的 WIN_GEOM 用非阻塞方式补发（客户端慢时合并到下一轮） */
 void ipc_flush_geoms(void);
 void composite_ack(void);
-void spawn_term(void);
-void spawn_fm(void);
+void spawn_terminal(void);
+void spawn_explorer(void);
 void spawn_settings(void);
+void spawn_notepad(void);
 /* slot 传 -1 表示不受启动闸门约束（调试/一次性启动用） */
 void spawn_prog(const char *path, const char *name, int slot);
 void spawn_poll_resp(void);

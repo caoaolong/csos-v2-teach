@@ -1,5 +1,5 @@
-#ifndef CSOS_TERM_INNER_H
-#define CSOS_TERM_INNER_H
+#ifndef CSOS_TERMINAL_INNER_H
+#define CSOS_TERMINAL_INNER_H
 
 
 #include <stdint.h>
@@ -12,12 +12,12 @@
 #include <input.h>
 #include <dirent.h>
 
-#define TERM_BG 0x000F0F12u
-#define TERM_FG 0x00E8E8E8u
-#define TERM_DIM_FG 0x00888888u
+#define TERMINAL_BG 0x000F0F12u
+#define TERMINAL_FG 0x00E8E8E8u
+#define TERMINAL_DIM_FG 0x00888888u
 
-#define TERM_MAX_COLS 256
-#define TERM_MAX_ROWS 96
+#define TERMINAL_MAX_COLS 256
+#define TERMINAL_MAX_ROWS 96
 
 #define SHELL_MAX_LINE 256
 #define SHELL_MAX_ARGS 16
@@ -38,14 +38,14 @@ extern uint32_t g_ch;
 extern uint32_t g_ox;
 extern uint32_t g_oy;
 
-extern char g_screen[TERM_MAX_ROWS][TERM_MAX_COLS];
+extern char g_screen[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
 
 extern int g_mx;
 extern int g_my;
 extern uint32_t g_mbuttons;
 extern uint32_t g_focused;
 
-extern uint32_t g_attr[TERM_MAX_ROWS][TERM_MAX_COLS];
+extern uint32_t g_attr[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
 extern uint32_t g_ansi_fg;
 extern int g_ansi_st;
 extern int g_ansi_params[8];
@@ -69,11 +69,11 @@ int full_redraw(void);
 /* 清屏快路径：整窗一次 FILL + 状态栏，避免逐行重画塞满 cmd 管道 */
 int screen_clear(void);
 int scroll_up(void);
-int term_putc(char ch);
-int term_puts(const char *s);
-int term_batch_begin(void);
-int term_batch_end(void);
-void term_reset(void);
+int terminal_putc(char ch);
+int terminal_puts(const char *s);
+int terminal_batch_begin(void);
+int terminal_batch_end(void);
+void terminal_reset(void);
 /* 空闲节拍：有输入保持可见并重启周期，否则按节拍闪烁。返回 0 正常，-1 需重连 */
 int screen_tick(int has_input);
 
@@ -121,6 +121,6 @@ extern comp_reader_t g_evtr;
 extern uint8_t g_evt_payload[COMP_MAX_PAYLOAD];
 extern comp_hdr_t g_evth;
 
-int term_handshake(void);
+int terminal_handshake(void);
 
 #endif

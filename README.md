@@ -65,7 +65,7 @@ make install-sysroot    # 只安装标准头文件与 crt0.o/libc.a 到 /usr/{in
 
 `make install` 会把所需文件拷贝到两个位置：
 
-- `qemu/DEXT4.img` 第 1 分区（ext4 根文件系统）：`/sbin/init`、`/sbin/compositor`、`/bin/term`、`/bin/fm`、`/bin/settings`、`/bin/ls` 等命令、`/fonts/*`，以及 sysroot `/usr/include`、`/usr/lib`；
+- `qemu/DEXT4.img` 第 1 分区（ext4 根文件系统）：`/sbin/init`、`/sbin/compositor`、`/bin/terminal`、`/bin/explorer`、`/bin/settings`?`/bin/notepad`、`/bin/ls` 等命令、`/fonts/*`，以及 sysroot `/usr/include`、`/usr/lib`；
 - `qemu/hda-contents`（UEFI 启动的 FAT 盘）：`OVMF.fd`、`EFI/BOOT/BOOTX64.EFI`、`kernel.elf` 以及各用户程序 ELF。
 
 TinyCC 源码位于 `third_party/tinycc`，`make install tinycc` 会交叉构建并安装：
@@ -76,7 +76,7 @@ TinyCC 源码位于 `third_party/tinycc`，`make install tinycc` 会交叉构建
 - `/usr/lib/libtcc.a`
 - `/usr/include/libtcc.h`
 
-单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor term fm settings ls cat rm mkdir mv rmdir touch arp ping tinycc font cjk sysroot`。
+单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc font cjk sysroot`。
 
 #### 4.3 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
 

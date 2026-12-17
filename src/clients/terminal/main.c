@@ -1,4 +1,4 @@
-#include "term.h"
+#include "terminal.h"
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
@@ -25,14 +25,14 @@ static void sync_cursor(void)
 
 int main()
 {
-    if (term_handshake() != 0)
+    if (terminal_handshake() != 0)
     {
         exit(1);
     }
-    term_reset();
+    terminal_reset();
     if (full_redraw() != 0)
         exit(1);
-    if (term_puts("csos term v2 -- minimal shell\n") != 0)
+    if (terminal_puts("csos terminal v2 -- minimal shell\n") != 0)
         exit(1);
     if (shell_prompt() != 0)
         exit(1);
@@ -98,10 +98,10 @@ int main()
                     g_wh = nw->h;
                     g_cols = nw->w / g_cw;
                     g_rows = nw->h / g_ch;
-                    if (g_cols > TERM_MAX_COLS)
-                        g_cols = TERM_MAX_COLS;
-                    if (g_rows > TERM_MAX_ROWS)
-                        g_rows = TERM_MAX_ROWS;
+                    if (g_cols > TERMINAL_MAX_COLS)
+                        g_cols = TERMINAL_MAX_COLS;
+                    if (g_rows > TERMINAL_MAX_ROWS)
+                        g_rows = TERMINAL_MAX_ROWS;
                     if (g_cols == 0 || g_rows < 2)
                         goto reconnect;
                     g_ox = 0;
@@ -187,14 +187,14 @@ int main()
     reconnect:
         g_frame_inflight = 0;
         g_expose_pending = 0;
-        if (term_handshake() != 0)
+        if (terminal_handshake() != 0)
         {
             exit(1);
         }
-        term_reset();
+        terminal_reset();
         if (full_redraw() != 0)
             exit(1);
-        if (term_puts("csos term v2 -- reconnected\n") != 0)
+        if (terminal_puts("csos terminal v2 -- reconnected\n") != 0)
             exit(1);
         if (shell_prompt() != 0)
             exit(1);

@@ -15,5 +15,6 @@ void cw_text(uint32_t x, uint32_t y, uint32_t color,
 #include <widgets/sidebar.h>
 #include <widgets/radio.h>
 #include <widgets/input.h>
+#include <widgets/textarea.h>
 
 #endif

@@ -1,4 +1,4 @@
-#include "term.h"
+#include "terminal.h"
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
@@ -35,15 +35,15 @@ int g_last_exit;
 
 int shell_prompt(void)
 {
-    if (term_puts(g_last_exit == 0 ? "\x1b[32mo\x1b[0m "
+    if (terminal_puts(g_last_exit == 0 ? "\x1b[32mo\x1b[0m "
                                    : "\x1b[31mo\x1b[0m ") != 0)
         return -1;
     if (getcwd(g_cwd_buf, sizeof(g_cwd_buf)) != NULL)
     {
-        if (term_puts(g_cwd_buf) != 0)
+        if (terminal_puts(g_cwd_buf) != 0)
             return -1;
     }
-    if (term_puts("> ") != 0)
+    if (terminal_puts("> ") != 0)
         return -1;
     g_lsx = g_cx;
     g_lsy = g_cy;
@@ -96,7 +96,7 @@ int shell_redraw(void)
         return -1;
     if (!shell_anchor_ok())
     {
-        if (term_putc('\n') != 0)
+        if (terminal_putc('\n') != 0)
             return -1;
         g_lsx = g_cx;
         g_lsy = g_cy;
@@ -107,12 +107,12 @@ int shell_redraw(void)
     old = g_vis_len;
     for (i = 0; i < g_line_len; i++)
     {
-        if (term_putc(g_line[i]) != 0)
+        if (terminal_putc(g_line[i]) != 0)
             return -1;
     }
     while (old > g_line_len)
     {
-        if (term_putc(' ') != 0)
+        if (terminal_putc(' ') != 0)
             return -1;
         old--;
     }
@@ -125,7 +125,7 @@ int shell_reanchor(void)
 {
     if (!shell_anchor_ok())
     {
-        if (term_putc('\n') != 0)
+        if (terminal_putc('\n') != 0)
             return -1;
         return shell_prompt();
     }
@@ -142,7 +142,7 @@ static int shell_retype(void)
         return -1;
     for (i = 0; i < g_line_len; i++)
     {
-        if (term_putc(g_line[i]) != 0)
+        if (terminal_putc(g_line[i]) != 0)
             return -1;
     }
     g_cur = g_line_len;
@@ -339,7 +339,7 @@ int shell_complete(void)
         return shell_insert(g_comp_ents[match0].name + pre_len,
                             com_end - pre_len, trail);
     }
-    if (term_putc('\n') != 0)
+    if (terminal_putc('\n') != 0)
         return -1;
     for (m = 0; m < n; m++)
     {
@@ -350,14 +350,14 @@ int shell_complete(void)
         }
         if (i != pre_len || g_comp_ents[m].name[pre_len] == '\0')
             continue;
-        if (term_puts(g_comp_ents[m].name) != 0)
+        if (terminal_puts(g_comp_ents[m].name) != 0)
             return -1;
-        if (g_comp_ents[m].is_dir && term_putc('/') != 0)
+        if (g_comp_ents[m].is_dir && terminal_putc('/') != 0)
             return -1;
-        if (term_puts("  ") != 0)
+        if (terminal_puts("  ") != 0)
             return -1;
     }
-    if (term_putc('\n') != 0)
+    if (terminal_putc('\n') != 0)
         return -1;
     if (shell_prompt() != 0)
         return -1;
@@ -389,7 +389,7 @@ static int shell_put_int(long v)
     for (i = 0; i < n; i++)
         buf[i] = rev[n - 1 - i];
     buf[n] = '\0';
-    return term_puts(buf);
+    return terminal_puts(buf);
 }
 
 static int shell_parse()
@@ -447,7 +447,7 @@ static int shell_run_external(int argc)
         g_exec_path[5 + i] = '\0';
         if (path[i] != '\0')
         {
-            if (term_puts("command too long\n") != 0)
+            if (terminal_puts("command too long\n") != 0)
                 return -1;
             return shell_prompt();
         }
@@ -455,7 +455,7 @@ static int shell_run_external(int argc)
     }
     if (pipe(fds) != 0)
     {
-        if (term_puts("pipe failed\n") != 0)
+        if (terminal_puts("pipe failed\n") != 0)
             return -1;
         return shell_prompt();
     }
@@ -464,7 +464,7 @@ static int shell_run_external(int argc)
     {
         close(fds[0]);
         close(fds[1]);
-        if (term_puts("fork failed\n") != 0)
+        if (terminal_puts("fork failed\n") != 0)
             return -1;
         return shell_prompt();
     }
@@ -477,8 +477,8 @@ static int shell_run_external(int argc)
         dup2(fds[1], STDERR_FILENO);
         if (fds[1] != STDOUT_FILENO && fds[1] != STDERR_FILENO)
             close(fds[1]);
-        /* 不要把 term 与 compositor 的 socket 连接继承给命令子进程，
-         * 否则命令未退出时 term 关窗，compositor 收不到 EOF。 */
+        /* 不要把 terminal 与 compositor 的 socket 连接继承给命令子进程，
+         * 否则命令未退出时 terminal 关窗，compositor 收不到 EOF。 */
         for (fd = 3; fd < 256; fd++)
             close(fd);
         execve(path, g_argv, (char *const *)0);
@@ -493,7 +493,7 @@ static int shell_run_external(int argc)
             break;
         if (n < 0)
             break;
-        if (term_batch_begin() != 0)
+        if (terminal_batch_begin() != 0)
         {
             close(fds[0]);
             wait(&st);
@@ -501,15 +501,15 @@ static int shell_run_external(int argc)
         }
         for (k = 0; k < (unsigned long)n; k++)
         {
-            if (term_putc((char)g_cap[k]) != 0)
+            if (terminal_putc((char)g_cap[k]) != 0)
             {
-                (void)term_batch_end();
+                (void)terminal_batch_end();
                 close(fds[0]);
                 wait(&st);
                 return -1;
             }
         }
-        if (term_batch_end() != 0)
+        if (terminal_batch_end() != 0)
         {
             close(fds[0]);
             wait(&st);
@@ -519,7 +519,7 @@ static int shell_run_external(int argc)
     close(fds[0]);
     wait(&st);
     g_last_exit = st;
-    if (term_putc('\n') != 0)
+    if (terminal_putc('\n') != 0)
         return -1;
     return shell_prompt();
 }
@@ -528,7 +528,7 @@ static int shell_run_line(void)
 {
     int argc;
 
-    if (term_putc('\n') != 0)
+    if (terminal_putc('\n') != 0)
         return -1;
     if (g_line_len == 0)
         return shell_prompt();
@@ -547,7 +547,7 @@ static int shell_run_line(void)
         return shell_prompt();
     if (strcmp(g_argv[0], "help") == 0)
     {
-        if (term_puts("builtins: help echo clear pid cd pwd exit\nrun: ls cat rm mkdir mv arp ping (/bin/…), abs path\nkeys: up/down hist, left/right, ctrl+a/e/u, tab complete\n") != 0)
+        if (terminal_puts("builtins: help echo clear pid cd pwd exit\nrun: ls cat rm mkdir mv arp ping (/bin/…), abs path\nkeys: up/down hist, left/right, ctrl+a/e/u, tab complete\n") != 0)
             return -1;
         return shell_prompt();
     }
@@ -557,18 +557,18 @@ static int shell_run_line(void)
 
         for (i = 1; i < argc; i++)
         {
-            if (i > 1 && term_putc(' ') != 0)
+            if (i > 1 && terminal_putc(' ') != 0)
                 return -1;
-            if (term_puts(g_argv[i]) != 0)
+            if (terminal_puts(g_argv[i]) != 0)
                 return -1;
         }
-        if (term_putc('\n') != 0)
+        if (terminal_putc('\n') != 0)
             return -1;
         return shell_prompt();
     }
     if (strcmp(g_argv[0], "clear") == 0)
     {
-        term_reset();
+        terminal_reset();
         if (screen_clear() != 0)
             return -1;
         return shell_prompt();
@@ -577,7 +577,7 @@ static int shell_run_line(void)
     {
         if (shell_put_int(getpid()) != 0)
             return -1;
-        if (term_putc('\n') != 0)
+        if (terminal_putc('\n') != 0)
             return -1;
         return shell_prompt();
     }
@@ -585,13 +585,13 @@ static int shell_run_line(void)
     {
         if (getcwd(g_cwd_buf, sizeof(g_cwd_buf)) == NULL)
         {
-            if (term_puts("pwd failed\n") != 0)
+            if (terminal_puts("pwd failed\n") != 0)
                 return -1;
             return shell_prompt();
         }
-        if (term_puts(g_cwd_buf) != 0)
+        if (terminal_puts(g_cwd_buf) != 0)
             return -1;
-        if (term_putc('\n') != 0)
+        if (terminal_putc('\n') != 0)
             return -1;
         return shell_prompt();
     }
@@ -603,17 +603,17 @@ static int shell_run_line(void)
         {
             if (errno == ENOENT)
             {
-                if (term_puts("cd: no such dir\n") != 0)
+                if (terminal_puts("cd: no such dir\n") != 0)
                     return -1;
             }
             else if (errno == ENOTDIR)
             {
-                if (term_puts("cd: not a dir\n") != 0)
+                if (terminal_puts("cd: not a dir\n") != 0)
                     return -1;
             }
             else
             {
-                if (term_puts("cd failed\n") != 0)
+                if (terminal_puts("cd failed\n") != 0)
                     return -1;
             }
             return shell_prompt();

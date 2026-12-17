@@ -55,8 +55,8 @@ typedef struct spawn_req
     uint16_t op;
     uint32_t req_id;
     uint32_t flags;
-    char path[56]; /* 可执行文件路径，如 "/bin/term" */
-    char name[24]; /* argv[0]，如 "term" */
+    char path[56]; /* 可执行文件路径，如 "/bin/terminal" */
+    char name[24]; /* argv[0]，如 "terminal" */
 } spawn_req_t;
 
 typedef struct spawn_resp

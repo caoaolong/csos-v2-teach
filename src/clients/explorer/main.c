@@ -1,4 +1,4 @@
-#include "fm.h"
+#include "explorer.h"
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
@@ -10,7 +10,7 @@ static bool g_expose_pending;
 static bool g_drag_redraw_pending;
 
 int g_prompt_kind;
-char g_prompt_buf[FM_PROMPT_MAX];
+char g_prompt_buf[EXPLORER_PROMPT_MAX];
 unsigned long g_prompt_len;
 bool g_shift;
 
@@ -23,7 +23,7 @@ long g_last_click_row = -1;
 static bool g_drag; /* 分隔条拖动中 */
 static uint64_t g_drag_ms; /* 上次拖动位移的事件时间（看门狗用） */
 
-#define FM_DBL_MS 500
+#define EXPLORER_DBL_MS 500
 
 static int g_cursor_shape = -1;
 
@@ -36,7 +36,7 @@ static void sync_cursor(void)
 
     if (ux >= 0 && uy >= 0 && ux < (int)g_ww && uy < (int)g_wh)
     {
-        if (g_side_w != 0 && fm_div_hit((uint32_t)ux, (uint32_t)uy))
+        if (g_side_w != 0 && explorer_div_hit((uint32_t)ux, (uint32_t)uy))
             shape = COMP_CURSOR_EW;
         else if (uy < (int)g_ch)
         {
@@ -66,7 +66,7 @@ static void sync_cursor(void)
             }
         }
         else if (g_side_w != 0 && ux < (int)g_side_w &&
-                 fm_sidebar_hit((uint32_t)ux, (uint32_t)uy) >= 0)
+                 explorer_sidebar_hit((uint32_t)ux, (uint32_t)uy) >= 0)
             shape = COMP_CURSOR_HAND;
     }
     if (shape == g_cursor_shape)
@@ -81,14 +81,14 @@ static int click_at(int cx, int cy, uint64_t now_ms)
     uint32_t uy = (uint32_t)cy;
     int dirty = 0;
 
-    if (g_prompt_kind != FM_PROMPT_NONE)
+    if (g_prompt_kind != EXPLORER_PROMPT_NONE)
     {
         g_drag = 0;
         return 0;
     }
     if (ux >= g_ww || uy >= g_wh)
         return 0;
-    if (g_side_w != 0 && fm_div_hit(ux, uy) != 0)
+    if (g_side_w != 0 && explorer_div_hit(ux, uy) != 0)
     {
         g_drag = 1;
         g_drag_ms = 0; /* 按下即清零：首次位移免看门狗判定 */
@@ -103,7 +103,7 @@ static int click_at(int cx, int cy, uint64_t now_ms)
             {
                 if (!g_is_root)
                 {
-                    fm_back();
+                    explorer_back();
                     dirty = 1;
                 }
             }
@@ -111,7 +111,7 @@ static int click_at(int cx, int cy, uint64_t now_ms)
             {
                 if (!g_is_root)
                 {
-                    fm_to_root();
+                    explorer_to_root();
                     dirty = 1;
                 }
             }
@@ -123,7 +123,7 @@ static int click_at(int cx, int cy, uint64_t now_ms)
                 {
                     if (ux >= g_seg_x0[i] && ux < g_seg_x1[i])
                     {
-                        if (fm_goto_prefix(g_seg_len[i]) == 0)
+                        if (explorer_goto_prefix(g_seg_len[i]) == 0)
                             dirty = 1;
                         break;
                     }
@@ -142,19 +142,19 @@ static int click_at(int cx, int cy, uint64_t now_ms)
         return 0;
     if (g_side_w != 0 && ux < g_side_w)
     {
-        long sec = fm_sidebar_hit(ux, uy);
+        long sec = explorer_sidebar_hit(ux, uy);
 
         if (sec == 0)
         {
             if (!g_is_root)
             {
-                fm_to_root();
+                explorer_to_root();
                 dirty = 1;
             }
         }
         else if (sec > 0)
         {
-            if (fm_enter_mount(sec - 1) == 0)
+            if (explorer_enter_mount(sec - 1) == 0)
                 dirty = 1;
         }
         if (dirty)
@@ -172,12 +172,12 @@ static int click_at(int cx, int cy, uint64_t now_ms)
         if (row < 0)
             return 0;
         row += g_top;
-        if (row < 0 || row >= fm_row_count())
+        if (row < 0 || row >= explorer_row_count())
             return 0;
         if (row == g_sel && g_last_click_row == row &&
-            now_ms - g_last_click_ms < FM_DBL_MS)
+            now_ms - g_last_click_ms < EXPLORER_DBL_MS)
         {
-            fm_open_sel();
+            explorer_open_sel();
             g_last_click_row = -1;
             if (full_redraw() != 0)
                 return -1;
@@ -185,7 +185,7 @@ static int click_at(int cx, int cy, uint64_t now_ms)
             return 0;
         }
         g_sel = row;
-        fm_clamp_view();
+        explorer_clamp_view();
         g_last_click_ms = now_ms;
         g_last_click_row = row;
         if (full_redraw() != 0)
@@ -222,7 +222,7 @@ static void select_by_name(const char *name)
         if (strcmp(g_ents[i].name, name) == 0)
         {
             g_sel = i;
-            fm_clamp_view();
+            explorer_clamp_view();
             return;
         }
     }
@@ -230,7 +230,7 @@ static void select_by_name(const char *name)
 
 static void report_errno(const char *what, const char *name)
 {
-    char msg[FM_PATH_MAX];
+    char msg[EXPLORER_PATH_MAX];
     unsigned long n = 0;
     const char *p;
     const char *tail;
@@ -262,24 +262,24 @@ static void report_errno(const char *what, const char *name)
     for (p = tail; *p != '\0' && n + 1 < sizeof(msg); p++)
         msg[n++] = *p;
     msg[n] = '\0';
-    fm_status_set(msg);
+    explorer_status_set(msg);
 }
 
 static int prompt_commit(void)
 {
-    char path[FM_PATH_MAX];
-    char target[FM_PATH_MAX];
+    char path[EXPLORER_PATH_MAX];
+    char target[EXPLORER_PATH_MAX];
     int is_dir = 0;
 
     g_prompt_buf[g_prompt_len] = '\0';
     if (g_prompt_len == 0)
         return -1;
 
-    if (g_prompt_kind == FM_PROMPT_MKDIR)
+    if (g_prompt_kind == EXPLORER_PROMPT_MKDIR)
     {
         if (join_path(g_path, g_prompt_buf, path, sizeof(path)) != 0)
         {
-            fm_status_set("mkdir: name too long");
+            explorer_status_set("mkdir: name too long");
             return -1;
         }
         if (mkdir(path, 0755) != 0)
@@ -287,20 +287,20 @@ static int prompt_commit(void)
             report_errno("mkdir", g_prompt_buf);
             return -1;
         }
-        fm_reload();
+        explorer_reload();
         select_by_name(g_prompt_buf);
-        fm_status_set("created");
+        explorer_status_set("created");
         return 0;
     }
 
-    if (fm_sel_path(path, sizeof(path), &is_dir) != 0)
+    if (explorer_sel_path(path, sizeof(path), &is_dir) != 0)
         return -1;
 
-    if (g_prompt_kind == FM_PROMPT_RENAME)
+    if (g_prompt_kind == EXPLORER_PROMPT_RENAME)
     {
         if (join_path(g_path, g_prompt_buf, target, sizeof(target)) != 0)
         {
-            fm_status_set("rename: name too long");
+            explorer_status_set("rename: name too long");
             return -1;
         }
         if (rename(path, target) != 0)
@@ -308,9 +308,9 @@ static int prompt_commit(void)
             report_errno("rename", g_prompt_buf);
             return -1;
         }
-        fm_reload();
+        explorer_reload();
         select_by_name(g_prompt_buf);
-        fm_status_set("renamed");
+        explorer_status_set("renamed");
         return 0;
     }
 
@@ -327,29 +327,29 @@ static int prompt_commit(void)
         report_errno("rm", g_prompt_buf);
         return -1;
     }
-    fm_reload();
-    fm_status_set("deleted");
+    explorer_reload();
+    explorer_status_set("deleted");
     return 0;
 }
 
-int fm_prompt_begin(int kind)
+int explorer_prompt_begin(int kind)
 {
     const char *name;
 
-    g_prompt_kind = FM_PROMPT_NONE;
+    g_prompt_kind = EXPLORER_PROMPT_NONE;
     g_prompt_len = 0;
     g_prompt_buf[0] = '\0';
-    if (kind == FM_PROMPT_NONE)
+    if (kind == EXPLORER_PROMPT_NONE)
         return 0;
     if (g_is_root || g_sel < 0 || g_sel >= g_nents)
     {
-        fm_status_set("select an item first");
+        explorer_status_set("select an item first");
         return -1;
     }
     name = g_ents[g_sel].name;
-    if (kind == FM_PROMPT_RENAME)
+    if (kind == EXPLORER_PROMPT_RENAME)
     {
-        while (name[g_prompt_len] != '\0' && g_prompt_len + 1 < FM_PROMPT_MAX)
+        while (name[g_prompt_len] != '\0' && g_prompt_len + 1 < EXPLORER_PROMPT_MAX)
         {
             g_prompt_buf[g_prompt_len] = name[g_prompt_len];
             g_prompt_len++;
@@ -360,17 +360,17 @@ int fm_prompt_begin(int kind)
 }
 
 /* 返回 1=画面需重绘；0=无变化 */
-int fm_prompt_key(uint16_t code)
+int explorer_prompt_key(uint16_t code)
 {
     char ch;
 
-    if (g_prompt_kind == FM_PROMPT_NONE)
+    if (g_prompt_kind == EXPLORER_PROMPT_NONE)
         return 0;
     switch (code)
     {
     case INPUT_KEY_ESC:
-        g_prompt_kind = FM_PROMPT_NONE;
-        fm_status_set("");
+        g_prompt_kind = EXPLORER_PROMPT_NONE;
+        explorer_status_set("");
         return 1;
     case INPUT_KEY_BACKSPACE:
         if (g_prompt_len > 0)
@@ -381,17 +381,17 @@ int fm_prompt_key(uint16_t code)
         return 1;
     case INPUT_KEY_ENTER:
         prompt_commit();
-        g_prompt_kind = FM_PROMPT_NONE;
+        g_prompt_kind = EXPLORER_PROMPT_NONE;
         return 1;
     default:
         break;
     }
-    if (g_prompt_kind == FM_PROMPT_DELETE)
+    if (g_prompt_kind == EXPLORER_PROMPT_DELETE)
         return 0;
     ch = input_key_to_ascii_shift(code, g_shift);
     if (ch == 0 || ch == '/')
         return 0;
-    if (g_prompt_len + 1 >= FM_PROMPT_MAX)
+    if (g_prompt_len + 1 >= EXPLORER_PROMPT_MAX)
         return 0;
     g_prompt_buf[g_prompt_len++] = ch;
     g_prompt_buf[g_prompt_len] = '\0';
@@ -402,9 +402,9 @@ static int on_key_press(uint16_t code)
 {
     int dirty = 0;
 
-    if (g_prompt_kind != FM_PROMPT_NONE)
+    if (g_prompt_kind != EXPLORER_PROMPT_NONE)
     {
-        if (fm_prompt_key(code) == 0)
+        if (explorer_prompt_key(code) == 0)
             return 0;
         if (full_redraw() != 0)
             return -1;
@@ -415,31 +415,31 @@ static int on_key_press(uint16_t code)
     switch (code)
     {
     case INPUT_KEY_UP:
-        fm_move_sel(-1);
+        explorer_move_sel(-1);
         dirty = 1;
         break;
     case INPUT_KEY_DOWN:
-        fm_move_sel(1);
+        explorer_move_sel(1);
         dirty = 1;
         break;
     case INPUT_KEY_ENTER:
-        fm_open_sel();
+        explorer_open_sel();
         dirty = 1;
         break;
     case INPUT_KEY_BACKSPACE:
-        fm_back();
+        explorer_back();
         dirty = 1;
         break;
     case INPUT_KEY_DELETE:
-        fm_prompt_begin(FM_PROMPT_DELETE);
+        explorer_prompt_begin(EXPLORER_PROMPT_DELETE);
         dirty = 1;
         break;
     case INPUT_KEY_N:
-        fm_prompt_begin(FM_PROMPT_MKDIR);
+        explorer_prompt_begin(EXPLORER_PROMPT_MKDIR);
         dirty = 1;
         break;
     case INPUT_KEY_R:
-        fm_prompt_begin(FM_PROMPT_RENAME);
+        explorer_prompt_begin(EXPLORER_PROMPT_RENAME);
         dirty = 1;
         break;
     default:
@@ -456,11 +456,11 @@ static int on_key_press(uint16_t code)
 
 int main()
 {
-    if (fm_handshake() != 0)
+    if (explorer_handshake() != 0)
     {
         exit(1);
     }
-    fm_to_root();
+    explorer_to_root();
     if (full_redraw() != 0)
         exit(1);
     g_frame_inflight = 1;
@@ -533,7 +533,7 @@ int main()
                     if (g_cols != ocols || g_rows != orows ||
                         g_ww != oww || g_wh != owh)
                     {
-                        fm_clamp_view();
+                        explorer_clamp_view();
                         if (full_redraw() != 0)
                             goto reconnect;
                         g_frame_inflight = 1;
@@ -597,14 +597,14 @@ int main()
                             g_ax += evs[k].value;
                         else if (evs[k].code == INPUT_REL_Y)
                             g_ay += evs[k].value;
-                        if (g_drag && g_prompt_kind == FM_PROMPT_NONE)
+                        if (g_drag && g_prompt_kind == EXPLORER_PROMPT_NONE)
                         {
                             long cx = (long)g_ax - (long)g_wx;
 
                             g_drag_ms = evs[k].time_ms;
                             if (cx < 0)
                                 cx = 0;
-                            if (fm_drag_to((uint32_t)cx) != 0)
+                            if (explorer_drag_to((uint32_t)cx) != 0)
                                 drag_dirty = 1;
                         }
                     }
@@ -665,11 +665,11 @@ int main()
         g_frame_inflight = 0;
         g_expose_pending = 0;
         g_drag_redraw_pending = 0;
-        if (fm_handshake() != 0)
+        if (explorer_handshake() != 0)
         {
             exit(1);
         }
-        fm_to_root();
+        explorer_to_root();
         if (full_redraw() != 0)
             exit(1);
         g_frame_inflight = 1;

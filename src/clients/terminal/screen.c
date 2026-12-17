@@ -1,4 +1,4 @@
-#include "term.h"
+#include "terminal.h"
 #include <stdio.h>
 #include <errno.h>
 
@@ -16,7 +16,7 @@ uint32_t g_ch = COMP_FONT_H;
 uint32_t g_ox;
 uint32_t g_oy;
 
-char g_screen[TERM_MAX_ROWS][TERM_MAX_COLS];
+char g_screen[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
 
 int g_mx;
 int g_my;
@@ -33,7 +33,7 @@ static const uint32_t g_ansi_pal[8] = {
     0x0055CCCCu,
     0x00E8E8E8u,
 };
-uint32_t g_attr[TERM_MAX_ROWS][TERM_MAX_COLS];
+uint32_t g_attr[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
 uint32_t g_ansi_fg;
 int g_ansi_st;
 int g_ansi_params[8];
@@ -46,7 +46,7 @@ unsigned long g_last_toggle;
 /* 输出批次：外部命令输出时只更新本地网格/脏行，整批结束再发 IPC */
 static int g_batch_active;
 static int g_batch_scrolled;
-static uint8_t g_batch_dirty[TERM_MAX_ROWS];
+static uint8_t g_batch_dirty[TERMINAL_MAX_ROWS];
 
 int send_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
@@ -78,11 +78,11 @@ int send_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 int send_text(uint32_t x, uint32_t y, uint32_t color,
               const char *s, unsigned long n)
 {
-    uint8_t p[14 + TERM_MAX_COLS];
+    uint8_t p[14 + TERMINAL_MAX_COLS];
     unsigned long i;
 
-    if (n > TERM_MAX_COLS)
-        n = TERM_MAX_COLS;
+    if (n > TERMINAL_MAX_COLS)
+        n = TERMINAL_MAX_COLS;
     p[0] = (uint8_t)x;
     p[1] = (uint8_t)(x >> 8);
     p[2] = (uint8_t)(x >> 16);
@@ -112,8 +112,8 @@ uint32_t cell_y(uint32_t cy)
     return g_oy + cy * g_ch;
 }
 
-/* UTF-8 单字解码（term 显示用；失败回 '?'，耗 1 字节） */
-static unsigned long term_one(const char *s, unsigned long left,
+/* UTF-8 单字解码（terminal 显示用；失败回 '?'，耗 1 字节） */
+static unsigned long terminal_one(const char *s, unsigned long left,
                               uint32_t *cp_out)
 {
     unsigned char b0;
@@ -174,40 +174,40 @@ static unsigned long term_one(const char *s, unsigned long left,
     return need;
 }
 
-static uint32_t term_cells(uint32_t cp)
+static uint32_t terminal_cells(uint32_t cp)
 {
     return cp < 0x80 ? 1 : 2;
 }
 
 /* 行内前 bcol 个字节的显示列数（CJK 按 2 列） */
-static uint32_t term_row_cells(uint32_t cy, uint32_t bcol)
+static uint32_t terminal_row_cells(uint32_t cy, uint32_t bcol)
 {
     unsigned long i = 0;
     uint32_t c = 0;
 
-    if (cy >= TERM_MAX_ROWS || bcol > g_cols)
+    if (cy >= TERMINAL_MAX_ROWS || bcol > g_cols)
         bcol = g_cols;
     while (i < bcol)
     {
         uint32_t cp;
-        unsigned long nb = term_one(&g_screen[cy][i], bcol - i, &cp);
+        unsigned long nb = terminal_one(&g_screen[cy][i], bcol - i, &cp);
 
-        c += term_cells(cp);
+        c += terminal_cells(cp);
         i += nb;
     }
     return c;
 }
 
-static uint32_t term_row_px(uint32_t cy, uint32_t bcol)
+static uint32_t terminal_row_px(uint32_t cy, uint32_t bcol)
 {
-    return g_ox + term_row_cells(cy, bcol) * g_cw;
+    return g_ox + terminal_row_cells(cy, bcol) * g_cw;
 }
 
-static int term_row_has_cjk(uint32_t cy)
+static int terminal_row_has_cjk(uint32_t cy)
 {
     uint32_t x;
 
-    if (cy >= TERM_MAX_ROWS)
+    if (cy >= TERMINAL_MAX_ROWS)
         return 0;
     for (x = 0; x < g_cols; x++)
     {
@@ -224,9 +224,9 @@ int draw_cell(uint32_t cx, uint32_t cy)
     if (cx >= g_cols || cy + 1 >= g_rows)
         return 0;
     /* CJK 行按整行重画：单字节重发会截断多字节序列 */
-    if (term_row_has_cjk(cy))
+    if (terminal_row_has_cjk(cy))
         return draw_row(cy);
-    if (send_fill(cell_x(cx), cell_y(cy), g_cw, g_ch, TERM_BG) != 0)
+    if (send_fill(cell_x(cx), cell_y(cy), g_cw, g_ch, TERMINAL_BG) != 0)
         return -1;
     return send_text(cell_x(cx), cell_y(cy), g_attr[cy][cx],
                      &g_screen[cy][cx], 1);
@@ -251,7 +251,7 @@ static int draw_row_ex(uint32_t cy, int fill_bg)
     if (fill_bg)
     {
         if (send_fill(cell_x(0), cell_y(cy), g_cols * g_cw, g_ch,
-                      TERM_BG) != 0)
+                      TERMINAL_BG) != 0)
             return -1;
     }
     /* 整窗已铺背景时，全空行无需再发一条空文本 */
@@ -269,12 +269,12 @@ static int draw_row_ex(uint32_t cy, int fill_bg)
         {
             uint32_t cp;
             unsigned long nb =
-                term_one(&g_screen[cy][j], g_cols - j, &cp);
+                terminal_one(&g_screen[cy][j], g_cols - j, &cp);
 
             if (g_attr[cy][j] != c)
                 break;
             /* 序列跨越组边界时整体归入当前组，避免截断 */
-            gcells += term_cells(cp);
+            gcells += terminal_cells(cp);
             j += nb;
             if (j < g_cols && g_attr[cy][j] != c)
             {
@@ -307,7 +307,7 @@ int draw_row(uint32_t cy)
 
 int draw_status(void)
 {
-    char buf[TERM_MAX_COLS];
+    char buf[TERMINAL_MAX_COLS];
     unsigned long n = 0;
     int v;
     char num[12];
@@ -361,16 +361,16 @@ int draw_status(void)
     while (n < g_cols)
         buf[n++] = ' ';
     if (send_fill(cell_x(0), cell_y(g_rows - 1), g_cols * g_cw,
-                  g_ch, TERM_BG) != 0)
+                  g_ch, TERMINAL_BG) != 0)
         return -1;
-    for (i = 0; (unsigned long)i < n; i += TERM_MAX_COLS)
+    for (i = 0; (unsigned long)i < n; i += TERMINAL_MAX_COLS)
     {
         unsigned long m = n - (unsigned long)i;
 
-        if (m > TERM_MAX_COLS)
-            m = TERM_MAX_COLS;
+        if (m > TERMINAL_MAX_COLS)
+            m = TERMINAL_MAX_COLS;
         if (send_text(cell_x(0) + (uint32_t)((unsigned long)i * g_cw),
-                      cell_y(g_rows - 1), TERM_DIM_FG,
+                      cell_y(g_rows - 1), TERMINAL_DIM_FG,
                       buf + i, m) != 0)
             return -1;
     }
@@ -401,7 +401,7 @@ int cursor_show(void)
         h = g_ch;
     y = cell_y(g_cy) + g_ch - h;
     /* 光标 x 按显示列折算（CJK 行近似，文档注明） */
-    if (send_fill(term_row_px(g_cy, g_cx), y, g_cw, h, TERM_FG) != 0)
+    if (send_fill(terminal_row_px(g_cy, g_cx), y, g_cw, h, TERMINAL_FG) != 0)
         return -1;
     g_cursor_on = 1;
     return 0;
@@ -419,7 +419,7 @@ int full_redraw(void)
        消息数从 2×行数 降到 1+有字行数，避免一次性写满 cmd 管道 */
     if (g_ww > 0 && g_wh > 0)
     {
-        if (send_fill(0, 0, g_ww, g_wh, TERM_BG) != 0)
+        if (send_fill(0, 0, g_ww, g_wh, TERMINAL_BG) != 0)
         {
             rc = -1;
             goto out;
@@ -449,12 +449,12 @@ int screen_clear(void)
     uint32_t x;
     int rc = 0;
 
-    for (y = 0; y < TERM_MAX_ROWS; y++)
+    for (y = 0; y < TERMINAL_MAX_ROWS; y++)
     {
-        for (x = 0; x < TERM_MAX_COLS; x++)
+        for (x = 0; x < TERMINAL_MAX_COLS; x++)
         {
             g_screen[y][x] = ' ';
-            g_attr[y][x] = TERM_FG;
+            g_attr[y][x] = TERMINAL_FG;
         }
     }
     g_cx = 0;
@@ -464,7 +464,7 @@ int screen_clear(void)
         return -1;
     if (g_ww > 0 && g_wh > 0)
     {
-        if (send_fill(0, 0, g_ww, g_wh, TERM_BG) != 0)
+        if (send_fill(0, 0, g_ww, g_wh, TERMINAL_BG) != 0)
         {
             rc = -1;
             goto out;
@@ -487,13 +487,13 @@ static void scroll_arrays(void)
     {
         for (x = 0; x < g_cols; x++)
             g_screen[y][x] = g_screen[y + 1][x];
-        for (x = 0; x < TERM_MAX_COLS; x++)
+        for (x = 0; x < TERMINAL_MAX_COLS; x++)
             g_attr[y][x] = g_attr[y + 1][x];
     }
     for (x = 0; x < g_cols; x++)
         g_screen[g_rows - 2][x] = ' ';
-    for (x = 0; x < TERM_MAX_COLS; x++)
-        g_attr[g_rows - 2][x] = TERM_FG;
+    for (x = 0; x < TERMINAL_MAX_COLS; x++)
+        g_attr[g_rows - 2][x] = TERMINAL_FG;
 }
 
 int scroll_up(void)
@@ -508,7 +508,7 @@ int scroll_up(void)
     s.w = g_ww;
     s.h = (g_rows > 1) ? (g_rows - 1) * g_ch : 0;
     s.dy = g_ch;
-    s.color = TERM_BG;
+    s.color = TERMINAL_BG;
     if (s.w == 0 || s.h == 0)
         return 0;
     return (int)comp_scroll_up(g_cmdfd, &s);
@@ -519,13 +519,13 @@ static void ansi_apply(void)
     int i;
 
     if (g_ansi_n == 0)
-        g_ansi_fg = TERM_FG;
+        g_ansi_fg = TERMINAL_FG;
     for (i = 0; i <= g_ansi_n && i < 8; i++)
     {
         int p = g_ansi_params[i];
 
         if (p == 0)
-            g_ansi_fg = TERM_FG;
+            g_ansi_fg = TERMINAL_FG;
         else if (p >= 30 && p <= 37)
             g_ansi_fg = g_ansi_pal[p - 30];
     }
@@ -586,12 +586,12 @@ static int ansi_csi_final(char ch)
 
     if (c == 'J' && g_ansi_n == 0 && g_ansi_params[0] == 2)
     {
-        for (y = 0; y < TERM_MAX_ROWS; y++)
+        for (y = 0; y < TERMINAL_MAX_ROWS; y++)
         {
-            for (x = 0; x < TERM_MAX_COLS; x++)
+            for (x = 0; x < TERMINAL_MAX_COLS; x++)
             {
                 g_screen[y][x] = ' ';
-                g_attr[y][x] = TERM_FG;
+                g_attr[y][x] = TERMINAL_FG;
             }
         }
         g_cx = 0;
@@ -629,18 +629,18 @@ static int ansi_csi_final(char ch)
         for (x = g_cx; x < g_cols; x++)
         {
             g_screen[g_cy][x] = ' ';
-            g_attr[g_cy][x] = TERM_FG;
+            g_attr[g_cy][x] = TERMINAL_FG;
         }
         if (g_batch_active)
         {
-            if (g_cy < TERM_MAX_ROWS)
+            if (g_cy < TERMINAL_MAX_ROWS)
                 g_batch_dirty[g_cy] = 1;
             return 0;
         }
         if (g_cx >= g_cols)
             return 0;
         return send_fill(cell_x(g_cx), cell_y(g_cy),
-                         (g_cols - g_cx) * g_cw, g_ch, TERM_BG);
+                         (g_cols - g_cx) * g_cw, g_ch, TERMINAL_BG);
     }
     if (c == 'A' || c == 'B' || c == 'C' || c == 'D')
     {
@@ -669,7 +669,7 @@ static int ansi_csi_final(char ch)
     return 0;
 }
 
-static int term_putc_batch(char ch)
+static int terminal_putc_batch(char ch)
 {
     if (ch == '\n')
     {
@@ -689,8 +689,8 @@ static int term_putc_batch(char ch)
         {
             g_cx--;
             g_screen[g_cy][g_cx] = ' ';
-            g_attr[g_cy][g_cx] = TERM_FG;
-            if (g_cy < TERM_MAX_ROWS)
+            g_attr[g_cy][g_cx] = TERMINAL_FG;
+            if (g_cy < TERMINAL_MAX_ROWS)
                 g_batch_dirty[g_cy] = 1;
         }
         return 0;
@@ -699,7 +699,7 @@ static int term_putc_batch(char ch)
         return 0;
     g_screen[g_cy][g_cx] = ch;
     g_attr[g_cy][g_cx] = g_ansi_fg;
-    if (g_cy < TERM_MAX_ROWS)
+    if (g_cy < TERMINAL_MAX_ROWS)
         g_batch_dirty[g_cy] = 1;
     g_cx++;
     if (g_cx >= g_cols)
@@ -716,7 +716,7 @@ static int term_putc_batch(char ch)
     return 0;
 }
 
-int term_batch_begin(void)
+int terminal_batch_begin(void)
 {
     if (g_batch_active)
         return 0;
@@ -731,7 +731,7 @@ int term_batch_begin(void)
     return 0;
 }
 
-int term_batch_end(void)
+int terminal_batch_end(void)
 {
     uint32_t cy;
     int any = 0;
@@ -746,7 +746,7 @@ int term_batch_end(void)
         memset(g_batch_dirty, 0, sizeof(g_batch_dirty));
         return full_redraw();
     }
-    for (cy = 0; cy + 1 < g_rows && cy < TERM_MAX_ROWS; cy++)
+    for (cy = 0; cy + 1 < g_rows && cy < TERMINAL_MAX_ROWS; cy++)
     {
         if (g_batch_dirty[cy] != 0)
         {
@@ -762,7 +762,7 @@ int term_batch_end(void)
     g_cursor_on = 0;
     if (comp_begin_frame(g_cmdfd) != 0)
         return -1;
-    for (cy = 0; cy + 1 < g_rows && cy < TERM_MAX_ROWS; cy++)
+    for (cy = 0; cy + 1 < g_rows && cy < TERMINAL_MAX_ROWS; cy++)
     {
         if (g_batch_dirty[cy] == 0)
             continue;
@@ -778,7 +778,7 @@ int term_batch_end(void)
     return rc;
 }
 
-int term_putc(char ch)
+int terminal_putc(char ch)
 {
     /* ANSI 序列只在本地更新状态/网格，不打断当前输出批次 */
     if (g_ansi_st != 0)
@@ -789,7 +789,7 @@ int term_putc(char ch)
         return 0;
     }
     if (g_batch_active)
-        return term_putc_batch(ch);
+        return terminal_putc_batch(ch);
     if (g_cursor_on)
     {
         g_cursor_on = 0;
@@ -813,9 +813,9 @@ int term_putc(char ch)
         {
             g_cx--;
             g_screen[g_cy][g_cx] = ' ';
-            g_attr[g_cy][g_cx] = TERM_FG;
+            g_attr[g_cy][g_cx] = TERMINAL_FG;
             if (send_fill(cell_x(g_cx), cell_y(g_cy),
-                          g_cw, g_ch, TERM_BG) != 0)
+                          g_cw, g_ch, TERMINAL_BG) != 0)
                 return -1;
         }
         return 0;
@@ -840,41 +840,41 @@ int term_putc(char ch)
     return 0;
 }
 
-int term_puts(const char *s)
+int terminal_puts(const char *s)
 {
     int own = 0;
 
     if (!g_batch_active)
     {
-        if (term_batch_begin() != 0)
+        if (terminal_batch_begin() != 0)
             return -1;
         own = 1;
     }
     while (*s != '\0')
     {
-        if (term_putc(*s++) != 0)
+        if (terminal_putc(*s++) != 0)
         {
             if (own)
-                (void)term_batch_end();
+                (void)terminal_batch_end();
             return -1;
         }
     }
-    if (own && term_batch_end() != 0)
+    if (own && terminal_batch_end() != 0)
         return -1;
     return 0;
 }
 
-void term_reset(void)
+void terminal_reset(void)
 {
     uint32_t y;
     uint32_t x;
 
-    for (y = 0; y < TERM_MAX_ROWS; y++)
+    for (y = 0; y < TERMINAL_MAX_ROWS; y++)
     {
-        for (x = 0; x < TERM_MAX_COLS; x++)
+        for (x = 0; x < TERMINAL_MAX_COLS; x++)
         {
             g_screen[y][x] = ' ';
-            g_attr[y][x] = TERM_FG;
+            g_attr[y][x] = TERMINAL_FG;
         }
     }
     g_cx = 0;
@@ -893,7 +893,7 @@ void term_reset(void)
     g_shift = 0;
     g_ctrl = 0;
     g_ansi_st = 0;
-    g_ansi_fg = TERM_FG;
+    g_ansi_fg = TERMINAL_FG;
     g_batch_active = 0;
     g_batch_scrolled = 0;
     memset(g_batch_dirty, 0, sizeof(g_batch_dirty));

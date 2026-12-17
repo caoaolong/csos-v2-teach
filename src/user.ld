@@ -5,7 +5,7 @@ ENTRY(_start)
 INPUT(crt0.o)
 GROUP(libc.a)
 
-/* 全用户程序统一链接脚本（init / compositor / term / cmd）：各任务独占
+/* 全用户程序统一链接脚本（init / compositor / terminal / cmd）：各任务独占
  * pgdir，同一虚址互不干扰，故共享基址；工具链缺省脚本在 freestanding 下
  * 不可用，此文件即本项目的“默认脚本”，改布局只改这里。
  */

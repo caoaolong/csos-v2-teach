@@ -1,36 +1,36 @@
-#include "fm.h"
+#include "explorer.h"
 #include <stdio.h>
 
 
 bool g_is_root = 1;
-csos_part_t g_parts[FM_MAX_PARTS];
+csos_part_t g_parts[EXPLORER_MAX_PARTS];
 long g_nparts = 0;
-csos_dirent_t g_ents[FM_MAX_ENTS];
+csos_dirent_t g_ents[EXPLORER_MAX_ENTS];
 long g_nents = 0;
-char g_path[FM_PATH_MAX];
+char g_path[EXPLORER_PATH_MAX];
 long g_sel = -1;
 long g_top = 0;
-char g_status[FM_PATH_MAX];
+char g_status[EXPLORER_PATH_MAX];
 
-long fm_visible_rows(void)
+long explorer_visible_rows(void)
 {
     if (g_rows < 5)
         return 1;
     return (long)(g_rows - 3);
 }
 
-long fm_row_count(void)
+long explorer_row_count(void)
 {
     return g_is_root ? g_nparts : g_nents;
 }
 
-void fm_to_root(void)
+void explorer_to_root(void)
 {
     long n;
 
     g_is_root = 1;
     g_path[0] = '\0';
-    n = listparts(g_parts, FM_MAX_PARTS);
+    n = listparts(g_parts, EXPLORER_MAX_PARTS);
     if (n < 0)
     {
         g_nparts = 0;
@@ -49,7 +49,7 @@ void fm_to_root(void)
         unsigned long i;
 
         g_nparts = n;
-        for (i = 0; i < FM_PATH_MAX; i++)
+        for (i = 0; i < EXPLORER_PATH_MAX; i++)
             g_status[i] = '\0';
     }
     g_sel = g_nparts > 0 ? 0 : -1;
@@ -62,7 +62,7 @@ static int path_join(const char *name)
     unsigned long nl = strlen(name);
     unsigned long i;
 
-    if (pl + 1 + nl + 1 > FM_PATH_MAX)
+    if (pl + 1 + nl + 1 > EXPLORER_PATH_MAX)
         return -1;
     if (pl == 0 || g_path[pl - 1] != '/')
         g_path[pl++] = '/';
@@ -71,17 +71,17 @@ static int path_join(const char *name)
     return 0;
 }
 
-static csos_dirent_t raw_ents[FM_MAX_ENTS];
+static csos_dirent_t raw_ents[EXPLORER_MAX_ENTS];
 
 static int list_current(void)
 {
-    long n = getdents(g_path, raw_ents, FM_MAX_ENTS);
+    long n = getdents(g_path, raw_ents, EXPLORER_MAX_ENTS);
     long i;
 
     if (n < 0)
         return -1;
     g_nents = 0;
-    for (i = 0; i < n && g_nents < FM_MAX_ENTS; i++)
+    for (i = 0; i < n && g_nents < EXPLORER_MAX_ENTS; i++)
     {
         if (raw_ents[i].name[0] == '.' &&
             (raw_ents[i].name[1] == '\0' ||
@@ -92,11 +92,11 @@ static int list_current(void)
     }
     g_sel = g_nents > 0 ? 0 : -1;
     g_top = 0;
-    fm_clamp_view();
+    explorer_clamp_view();
     return 0;
 }
 
-int fm_open_sel(void)
+int explorer_open_sel(void)
 {
     if (g_sel < 0)
         return 0;
@@ -112,7 +112,7 @@ int fm_open_sel(void)
             const char *m = "not mounted";
             unsigned long i;
 
-            for (i = 0; i + 1 < FM_PATH_MAX && m[i] != '\0'; i++)
+            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
                 g_status[i] = m[i];
             g_status[i] = '\0';
             return 0;
@@ -120,7 +120,7 @@ int fm_open_sel(void)
         {
             unsigned long i;
 
-            for (i = 0; i + 1 < FM_PATH_MAX && p->mountpoint[i] != '\0'; i++)
+            for (i = 0; i + 1 < EXPLORER_PATH_MAX && p->mountpoint[i] != '\0'; i++)
                 g_path[i] = p->mountpoint[i];
             g_path[i] = '\0';
         }
@@ -130,7 +130,7 @@ int fm_open_sel(void)
             const char *m = "cannot list dir";
             unsigned long i;
 
-            for (i = 0; i + 1 < FM_PATH_MAX && m[i] != '\0'; i++)
+            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
                 g_status[i] = m[i];
             g_status[i] = '\0';
             g_nents = 0;
@@ -149,7 +149,7 @@ int fm_open_sel(void)
             const char *m = "not a dir";
             unsigned long i;
 
-            for (i = 0; i + 1 < FM_PATH_MAX && m[i] != '\0'; i++)
+            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
                 g_status[i] = m[i];
             g_status[i] = '\0';
             return 0;
@@ -161,7 +161,7 @@ int fm_open_sel(void)
             const char *m = "cannot list dir";
             unsigned long i;
 
-            for (i = 0; i + 1 < FM_PATH_MAX && m[i] != '\0'; i++)
+            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
                 g_status[i] = m[i];
             g_status[i] = '\0';
             g_nents = 0;
@@ -171,7 +171,7 @@ int fm_open_sel(void)
     }
 }
 
-void fm_back(void)
+void explorer_back(void)
 {
     unsigned long l;
 
@@ -180,7 +180,7 @@ void fm_back(void)
     l = strlen(g_path);
     if (l <= 1)
     {
-        fm_to_root();
+        explorer_to_root();
         return;
     }
     if (g_path[l - 1] == '/')
@@ -189,7 +189,7 @@ void fm_back(void)
         l--;
     if (l == 0)
     {
-        fm_to_root();
+        explorer_to_root();
         return;
     }
     if (l == 1)
@@ -198,14 +198,14 @@ void fm_back(void)
         g_path[l - 1] = '\0';
     if (list_current() != 0)
     {
-        fm_to_root();
+        explorer_to_root();
         return;
     }
 }
 
-void fm_move_sel(long delta)
+void explorer_move_sel(long delta)
 {
-    long n = fm_row_count();
+    long n = explorer_row_count();
 
     if (n <= 0)
     {
@@ -219,12 +219,12 @@ void fm_move_sel(long delta)
         g_sel = 0;
     if (g_sel >= n)
         g_sel = n - 1;
-    fm_clamp_view();
+    explorer_clamp_view();
 }
 
-void fm_clamp_view(void)
+void explorer_clamp_view(void)
 {
-    long vis = fm_visible_rows();
+    long vis = explorer_visible_rows();
 
     if (g_sel < 0)
     {
@@ -239,7 +239,7 @@ void fm_clamp_view(void)
         g_top = 0;
 }
 
-int fm_mount_at(int k)
+int explorer_mount_at(int k)
 {
     long i;
     int n = 0;
@@ -255,16 +255,16 @@ int fm_mount_at(int k)
     return -1;
 }
 
-int fm_enter_mount(int k)
+int explorer_enter_mount(int k)
 {
-    int idx = fm_mount_at(k);
+    int idx = explorer_mount_at(k);
     unsigned long i;
     const char *mp;
 
     if (idx < 0)
         return -1;
     mp = g_parts[idx].mountpoint;
-    for (i = 0; i + 1 < FM_PATH_MAX && mp[i] != '\0'; i++)
+    for (i = 0; i + 1 < EXPLORER_PATH_MAX && mp[i] != '\0'; i++)
         g_path[i] = mp[i];
     g_path[i] = '\0';
     g_is_root = 0;
@@ -273,7 +273,7 @@ int fm_enter_mount(int k)
         const char *m = "cannot list dir";
         unsigned long j;
 
-        for (j = 0; j + 1 < FM_PATH_MAX && m[j] != '\0'; j++)
+        for (j = 0; j + 1 < EXPLORER_PATH_MAX && m[j] != '\0'; j++)
             g_status[j] = m[j];
         g_status[j] = '\0';
         g_nents = 0;
@@ -282,28 +282,28 @@ int fm_enter_mount(int k)
     return 0;
 }
 
-void fm_status_set(const char *msg)
+void explorer_status_set(const char *msg)
 {
     unsigned long i;
 
-    for (i = 0; i + 1 < FM_PATH_MAX && msg[i] != '\0'; i++)
+    for (i = 0; i + 1 < EXPLORER_PATH_MAX && msg[i] != '\0'; i++)
         g_status[i] = msg[i];
     g_status[i] = '\0';
 }
 
 /* 重读当前目录：原地刷新（改名/删除/新建后调用），挂载根盘则重取分区表 */
-int fm_reload(void)
+int explorer_reload(void)
 {
     if (g_is_root)
     {
-        fm_to_root();
+        explorer_to_root();
         return 0;
     }
     return list_current();
 }
 
 /* 取当前选中项的完整路径；根视图（分区列表）没有文件路径，回 -1 */
-int fm_sel_path(char *out, unsigned long cap, int *is_dir)
+int explorer_sel_path(char *out, unsigned long cap, int *is_dir)
 {
     unsigned long pl;
     unsigned long nl;
@@ -328,7 +328,7 @@ int fm_sel_path(char *out, unsigned long cap, int *is_dir)
     return 0;
 }
 
-int fm_goto_prefix(unsigned long len)
+int explorer_goto_prefix(unsigned long len)
 {
     unsigned long l = strlen(g_path);
     unsigned long i;
@@ -342,7 +342,7 @@ int fm_goto_prefix(unsigned long len)
     }
     if (list_current() != 0)
     {
-        fm_to_root();
+        explorer_to_root();
         return -1;
     }
     return 0;

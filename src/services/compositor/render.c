@@ -1209,7 +1209,7 @@ int desktop_icon_at(uint32_t x, uint32_t y)
 }
 
 /* 计算机图标：显示器 + 底座 */
-static void paint_mypc_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
+static void paint_explorer_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
                             const comp_rect_t *scr)
 {
     if (sel)
@@ -1221,7 +1221,7 @@ static void paint_mypc_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
 }
 
 /* 终端图标：深色屏幕 + “>” 提示符 + 光标块 */
-static void paint_term_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
+static void paint_terminal_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
                             const comp_rect_t *scr)
 {
     int i;
@@ -1239,6 +1239,22 @@ static void paint_term_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
                        2 * s, 0x0050D080u, scr);
     }
     comp_fill_clip(ix + 26 * s, iy + 23 * s, 9 * s, 2 * s, 0x0050D080u, scr);
+}
+
+/* Notepad 图标：纸张 + 横线 + 铅笔 */
+static void paint_notepad_icon(uint32_t ix, uint32_t iy, uint32_t s, int sel,
+                               const comp_rect_t *scr)
+{
+    if (sel)
+        comp_fill_clip(ix, iy, 64 * s, 62 * s, 0x002A5A8Au, scr);
+    comp_fill_clip(ix + 12 * s, iy + 4 * s, 38 * s, 48 * s, 0x00E8E8E8u, scr);
+    comp_fill_clip(ix + 40 * s, iy + 4 * s, 10 * s, 10 * s, 0x00B8BCC4u, scr);
+    comp_fill_clip(ix + 18 * s, iy + 17 * s, 24 * s, 2 * s, 0x00555A66u, scr);
+    comp_fill_clip(ix + 18 * s, iy + 25 * s, 24 * s, 2 * s, 0x00555A66u, scr);
+    comp_fill_clip(ix + 18 * s, iy + 33 * s, 18 * s, 2 * s, 0x00555A66u, scr);
+    comp_fill_clip(ix + 18 * s, iy + 41 * s, 14 * s, 2 * s, 0x00555A66u, scr);
+    comp_fill_clip(ix + 42 * s, iy + 26 * s, 5 * s, 15 * s, 0x00DDBB33u, scr);
+    comp_fill_clip(ix + 42 * s, iy + 41 * s, 5 * s, 3 * s, 0x00888888u, scr);
 }
 
 /* 图标下方标签：按图标宽度居中，每字符 8*s 宽 */
@@ -1269,8 +1285,9 @@ static const struct
     const char *label;
     desk_paint_fn paint;
 } g_desk_icons[] = {
-    {"MyPC", paint_mypc_icon},
-    {"Term", paint_term_icon},
+    {"Explorer", paint_explorer_icon},
+    {"Terminal", paint_terminal_icon},
+    {"Notepad", paint_notepad_icon},
 };
 
 int desktop_icon_count(void)

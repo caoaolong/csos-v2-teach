@@ -1,4 +1,4 @@
-#include "fm.h"
+#include "explorer.h"
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
@@ -48,7 +48,7 @@ static int send_create(uint32_t w, uint32_t h, uint32_t cookie,
     return (int)comp_send(g_cmdfd, COMP_MSG_CREATE, p, 12 + n + 1);
 }
 
-int fm_handshake(void)
+int explorer_handshake(void)
 {
     comp_win_t w;
     int tries;
@@ -94,7 +94,7 @@ int fm_handshake(void)
         comp_assign_t ua;
         int got = 0;
 
-        if (send_create(0, 0, cookie, "files") != 0)
+        if (send_create(0, 0, cookie, "explorer") != 0)
             return -1;
         for (tries = 0; tries < 32; tries++)
         {

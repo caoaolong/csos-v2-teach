@@ -328,14 +328,14 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
     return 0;
 }
 
-void spawn_term(void)
+void spawn_terminal(void)
 {
-    spawn_prog("/bin/term", "term", SPAWN_SLOT_TERM);
+    spawn_prog("/bin/terminal", "terminal", SPAWN_SLOT_TERMINAL);
 }
 
-void spawn_fm(void)
+void spawn_explorer(void)
 {
-    spawn_prog("/bin/fm", "fm", SPAWN_SLOT_FM);
+    spawn_prog("/bin/explorer", "explorer", SPAWN_SLOT_EXPLORER);
 }
 
 void spawn_settings(void)
@@ -343,16 +343,22 @@ void spawn_settings(void)
     spawn_prog("/bin/settings", "settings", SPAWN_SLOT_SETTINGS);
 }
 
+void spawn_notepad(void)
+{
+    spawn_prog("/bin/notepad", "notepad", SPAWN_SLOT_NOTEPAD);
+}
+
 /* 槽位 -> 程序名 / 窗口默认标题。客户端建窗时用的名字可能与 argv[0]
- * 不同（fm 的标题是 "files"），故两者都记下来做匹配。 */
+ * 不同，故两者都记下来做匹配。 */
 static const struct
 {
     const char *name;
     const char *title;
 } g_spawn_slot_def[SPAWN_SLOT_N] = {
-    {"fm", "files"},
-    {"term", "term"},
+    {"explorer", "explorer"},
+    {"terminal", "terminal"},
     {"settings", "settings"},
+    {"notepad", "notepad"},
 };
 
 int spawn_busy(int slot, uint64_t now_ms)
