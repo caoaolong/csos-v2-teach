@@ -3,6 +3,12 @@
 #include <kernel/memory/heap.h>
 #include <kernel/serial.h>
 #include <kernel/string.h>
+#include <kernel/timer.h>
+
+static uint64_t ramfs_now_sec(void)
+{
+    return uptime_ms() / 1000ull;
+}
 
 static uint32_t ramfs_next_comp(const char **p, const char *end, const char **comp)
 {
@@ -119,6 +125,16 @@ static int ramfs_create_locked(ramfs_sb_t *sb, const char *rel, uint32_t len,
     kernel_memcpy(n->name, (void *)leaf, llen);
     n->name[llen] = '\0';
     n->is_dir = is_dir;
+    n->mode = is_dir ? (VFS_S_IFDIR | 0755u) : (VFS_S_IFREG | 0644u);
+    n->uid = 0;
+    n->gid = 0;
+    n->ino = sb->next_ino++;
+    n->nlink = is_dir ? 2u : 1u;
+    n->atime = ramfs_now_sec();
+    n->mtime = n->atime;
+    n->ctime = n->atime;
+    if (is_dir && parent->nlink > 0)
+        parent->nlink++;
     ramfs_child_link(parent, n);
     *out = n;
     return VFS_OK;
@@ -177,6 +193,13 @@ static int ramfs_mount(vfs_mount_t *m, const char *dev)
     kernel_memset(sb, 0, (uint32_t)sizeof(*sb));
     kernel_memset(root, 0, (uint32_t)sizeof(*root));
     root->is_dir = 1;
+    root->mode = VFS_S_IFDIR | 0755u;
+    root->ino = 1;
+    root->nlink = 2;
+    root->atime = ramfs_now_sec();
+    root->mtime = root->atime;
+    root->ctime = root->atime;
+    sb->next_ino = 2;
     spin_lock_init(&sb->lock);
     sb->root = root;
     m->priv = sb;
@@ -217,8 +240,14 @@ static int ramfs_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
             rc = VFS_ERR_ISDIR;
         else if (!n->is_dir && want_dir)
             rc = VFS_ERR_NOTDIR;
+        else if (n->is_link)
+            rc = VFS_ERR_NOTSUP;
         else if (!n->is_dir && (flags & VFS_O_TRUNC) && (flags & 0x03) != VFS_O_RDONLY)
+        {
             n->size = 0;
+            n->mtime = ramfs_now_sec();
+            n->ctime = n->mtime;
+        }
     }
     if (rc == VFS_OK)
     {
@@ -254,7 +283,7 @@ static int64_t ramfs_read(vfs_file_t *f, void *buf, uint64_t len)
 
     if (f->is_dir)
         return VFS_ERR_ISDIR;
-    if (!n)
+    if (!n || n->is_link)
         return VFS_ERR_INVAL;
     irq = spin_lock_irqsave(&sb->lock);
     avail = n->size > f->pos ? n->size - f->pos : 0;
@@ -276,7 +305,7 @@ static int64_t ramfs_write(vfs_file_t *f, const void *buf, uint64_t len)
 
     if (f->is_dir)
         return VFS_ERR_ISDIR;
-    if (!n)
+    if (!n || n->is_link)
         return VFS_ERR_INVAL;
     irq = spin_lock_irqsave(&sb->lock);
     rc = ramfs_grow(n, f->pos + len);
@@ -292,6 +321,8 @@ static int64_t ramfs_write(vfs_file_t *f, const void *buf, uint64_t len)
     f->pos += len;
     if (f->pos > n->size)
         n->size = f->pos;
+    n->mtime = ramfs_now_sec();
+    n->ctime = n->mtime;
     f->size = n->size;
     spin_unlock_irqrestore(&sb->lock, irq);
     return (int64_t)len;
@@ -329,6 +360,8 @@ static int ramfs_truncate(vfs_file_t *f, uint64_t len)
         return VFS_ERR_INVAL;
     if (f->is_dir || n->is_dir)
         return VFS_ERR_ISDIR;
+    if (n->is_link)
+        return VFS_ERR_INVAL;
     irq = spin_lock_irqsave(&sb->lock);
     if (len > n->size)
     {
@@ -344,7 +377,11 @@ static int ramfs_truncate(vfs_file_t *f, uint64_t len)
         n->size = len;
     }
     if (rc == VFS_OK)
+    {
+        n->mtime = ramfs_now_sec();
+        n->ctime = n->mtime;
         f->size = n->size;
+    }
     spin_unlock_irqrestore(&sb->lock, irq);
     return rc;
 }
@@ -370,6 +407,233 @@ static int ramfs_stat(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint3
     }
     spin_unlock_irqrestore(&sb->lock, irq);
     return rc;
+}
+
+static void ramfs_fill_stat_info(const ramfs_node_t *n, vfs_stat_info_t *out)
+{
+    kernel_memset(out, 0, (uint32_t)sizeof(*out));
+    out->size = n->is_dir ? 0 : n->size;
+    out->blocks = n->is_dir ? 0 : (n->size + 511u) / 512u;
+    out->mode = n->mode;
+    out->is_dir = n->is_dir;
+    out->ino = n->ino;
+    out->nlink = n->nlink;
+    out->uid = n->uid;
+    out->gid = n->gid;
+    out->atime_sec = n->atime;
+    out->mtime_sec = n->mtime;
+    out->ctime_sec = n->ctime;
+}
+
+static int ramfs_stat_info(vfs_mount_t *m, const char *rel,
+                           vfs_stat_info_t *out)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    ramfs_node_t *n = NULL;
+    uint64_t irq;
+    int rc;
+
+    if (!sb || !rel || !out)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = ramfs_lookup(sb, rel, kernel_strlen(rel), &n);
+    if (rc == VFS_OK)
+        ramfs_fill_stat_info(n, out);
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+static int ramfs_fstat_info(vfs_file_t *f, vfs_stat_info_t *out)
+{
+    ramfs_node_t *n = (ramfs_node_t *)f->priv;
+
+    if (!n || !out)
+        return VFS_ERR_INVAL;
+    ramfs_fill_stat_info(n, out);
+    return VFS_OK;
+}
+
+static int ramfs_chmod(vfs_mount_t *m, const char *rel, uint32_t mode)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    ramfs_node_t *n = NULL;
+    uint64_t irq;
+    int rc;
+
+    if (!sb || !rel)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = ramfs_lookup(sb, rel, kernel_strlen(rel), &n);
+    if (rc == VFS_OK)
+    {
+        n->mode = (n->mode & VFS_S_IFMT) | (mode & 0x0fffu);
+        n->ctime = ramfs_now_sec();
+    }
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+static int ramfs_fchmod(vfs_file_t *f, uint32_t mode)
+{
+    ramfs_node_t *n = (ramfs_node_t *)f->priv;
+
+    if (!n)
+        return VFS_ERR_INVAL;
+    n->mode = (n->mode & VFS_S_IFMT) | (mode & 0x0fffu);
+    n->ctime = ramfs_now_sec();
+    return VFS_OK;
+}
+
+static void ramfs_apply_times(ramfs_node_t *n, uint64_t atime,
+                              uint64_t mtime)
+{
+    if (atime != VFS_TIME_OMIT)
+        n->atime = atime;
+    if (mtime != VFS_TIME_OMIT)
+        n->mtime = mtime;
+    n->ctime = ramfs_now_sec();
+}
+
+static int ramfs_utimens(vfs_mount_t *m, const char *rel, uint64_t atime_sec,
+                         uint64_t mtime_sec)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    ramfs_node_t *n = NULL;
+    uint64_t irq;
+    int rc;
+
+    if (!sb || !rel)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = ramfs_lookup(sb, rel, kernel_strlen(rel), &n);
+    if (rc == VFS_OK)
+        ramfs_apply_times(n, atime_sec, mtime_sec);
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+static int ramfs_futimens(vfs_file_t *f, uint64_t atime_sec,
+                          uint64_t mtime_sec)
+{
+    ramfs_node_t *n = (ramfs_node_t *)f->priv;
+
+    if (!n)
+        return VFS_ERR_INVAL;
+    ramfs_apply_times(n, atime_sec, mtime_sec);
+    return VFS_OK;
+}
+
+static int ramfs_fsync(vfs_file_t *f)
+{
+    (void)f;
+    return VFS_OK;
+}
+
+static int ramfs_sync(vfs_mount_t *m)
+{
+    (void)m;
+    return VFS_OK;
+}
+
+static int ramfs_symlink(vfs_mount_t *m, const char *target, const char *rel)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    uint32_t len;
+    uint32_t plen, llen;
+    const char *leaf;
+    ramfs_node_t *parent;
+    ramfs_node_t *n;
+    uint64_t irq;
+    int rc = VFS_OK;
+
+    if (!sb || !target || !rel || target[0] == '\0')
+        return VFS_ERR_INVAL;
+    len = kernel_strlen(target);
+    if (len >= VFS_PATH_MAX)
+        return VFS_ERR_RANGE;
+    irq = spin_lock_irqsave(&sb->lock);
+    ramfs_split(rel, kernel_strlen(rel), &plen, &leaf, &llen);
+    if (llen == 0 || llen >= VFS_NAME_MAX)
+    {
+        rc = VFS_ERR_INVAL;
+        goto out;
+    }
+    rc = ramfs_lookup(sb, rel, plen, &parent);
+    if (rc != VFS_OK)
+        goto out;
+    if (!parent->is_dir)
+    {
+        rc = VFS_ERR_NOTDIR;
+        goto out;
+    }
+    if (ramfs_child_find(parent, leaf, llen))
+    {
+        rc = VFS_ERR_EXIST;
+        goto out;
+    }
+    n = (ramfs_node_t *)kmalloc(sizeof(ramfs_node_t));
+    if (!n)
+    {
+        rc = VFS_ERR_NOMEM;
+        goto out;
+    }
+    kernel_memset(n, 0, (uint32_t)sizeof(*n));
+    n->data = (uint8_t *)kmalloc(len + 1u);
+    if (!n->data)
+    {
+        kfree(n);
+        rc = VFS_ERR_NOMEM;
+        goto out;
+    }
+    kernel_memcpy(n->name, (void *)leaf, llen);
+    n->name[llen] = '\0';
+    kernel_memcpy(n->data, (void *)target, len);
+    n->data[len] = '\0';
+    n->size = len;
+    n->cap = len + 1u;
+    n->is_link = 1;
+    n->mode = VFS_S_IFLNK | 0777u;
+    n->ino = sb->next_ino++;
+    n->nlink = 1;
+    n->atime = ramfs_now_sec();
+    n->mtime = n->atime;
+    n->ctime = n->atime;
+    ramfs_child_link(parent, n);
+
+out:
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+static int ramfs_readlink(vfs_mount_t *m, const char *rel, char *buf,
+                          uint32_t cap)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    ramfs_node_t *n = NULL;
+    uint64_t irq;
+    uint32_t nbytes;
+    int rc;
+
+    if (!sb || !rel || !buf || cap == 0)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = ramfs_lookup(sb, rel, kernel_strlen(rel), &n);
+    if (rc != VFS_OK)
+    {
+        spin_unlock_irqrestore(&sb->lock, irq);
+        return rc;
+    }
+    if (!n->is_link)
+    {
+        spin_unlock_irqrestore(&sb->lock, irq);
+        return VFS_ERR_INVAL;
+    }
+    nbytes = (uint32_t)n->size;
+    if (nbytes > cap)
+        nbytes = cap;
+    kernel_memcpy(buf, n->data, nbytes);
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return (int)nbytes;
 }
 
 static int ramfs_mkdir(vfs_mount_t *m, const char *rel)
@@ -582,7 +846,17 @@ const fs_driver_t ramfs_driver = {
     .write = ramfs_write,
     .seek = ramfs_seek,
     .truncate = ramfs_truncate,
+    .fsync = ramfs_fsync,
     .stat = ramfs_stat,
+    .stat_info = ramfs_stat_info,
+    .fstat_info = ramfs_fstat_info,
+    .chmod = ramfs_chmod,
+    .fchmod = ramfs_fchmod,
+    .utimens = ramfs_utimens,
+    .futimens = ramfs_futimens,
+    .symlink = ramfs_symlink,
+    .readlink = ramfs_readlink,
+    .sync = ramfs_sync,
     .mkdir = ramfs_mkdir,
     .rmdir = ramfs_rmdir,
     .unlink = ramfs_unlink,

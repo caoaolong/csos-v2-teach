@@ -402,13 +402,32 @@ static void do_sys_ftruncate(exception_frame_t *frame)
     frame->rax = vfs_rc_to_errno(vfs_ftruncate(f, (uint64_t)len));
 }
 
+static void fill_csos_stat(const vfs_stat_info_t *in, csos_stat_t *out)
+{
+    kernel_memset(out, 0, (uint32_t)sizeof(*out));
+    out->size = in->size;
+    out->blocks = in->blocks;
+    out->is_dir = in->is_dir;
+    out->mode = in->mode;
+    out->ino = in->ino;
+    out->nlink = in->nlink;
+    out->uid = in->uid;
+    out->gid = in->gid;
+    out->atime_sec = (int64_t)in->atime_sec;
+    out->mtime_sec = (int64_t)in->mtime_sec;
+    out->ctime_sec = (int64_t)in->ctime_sec;
+    out->atime_ns = 0;
+    out->mtime_ns = 0;
+    out->ctime_ns = 0;
+    out->_pad = 0;
+}
+
 static void do_sys_stat(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
     uint64_t ustat = frame->rsi;
     csos_stat_t out;
-    uint64_t size = 0;
-    uint32_t is_dir = 0;
+    vfs_stat_info_t info;
     int rc;
 
     if (!user_range_ok(ustat, sizeof(csos_stat_t)))
@@ -421,12 +440,10 @@ static void do_sys_stat(exception_frame_t *frame)
         frame->rax = (uint64_t)-EFAULT;
         return;
     }
-    rc = vfs_stat(kpath, &size, &is_dir);
+    rc = vfs_stat_info(kpath, &info);
     if (rc == VFS_OK)
     {
-        out.size = size;
-        out.is_dir = is_dir;
-        out.pad = 0;
+        fill_csos_stat(&info, &out);
         if (copy_to_user(ustat, &out, sizeof(out)) != 0)
         {
             frame->rax = (uint64_t)-EFAULT;
@@ -434,6 +451,232 @@ static void do_sys_stat(exception_frame_t *frame)
         }
     }
     frame->rax = vfs_rc_to_errno(rc);
+}
+
+static void do_sys_fstat(exception_frame_t *frame)
+{
+    vfs_file_t *f;
+    uint64_t ustat = frame->rsi;
+    csos_stat_t out;
+    vfs_stat_info_t info;
+    int rc;
+
+    if (!user_range_ok(ustat, sizeof(csos_stat_t)))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    f = fd_get((int)frame->rdi);
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    rc = vfs_fstat_info(f, &info);
+    if (rc == VFS_OK)
+    {
+        fill_csos_stat(&info, &out);
+        if (copy_to_user(ustat, &out, sizeof(out)) != 0)
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+    }
+    frame->rax = vfs_rc_to_errno(rc);
+}
+
+static void do_sys_fsync(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_fsync(f));
+}
+
+static void do_sys_sync(exception_frame_t *frame)
+{
+    (void)frame;
+    frame->rax = vfs_rc_to_errno(vfs_sync());
+}
+
+static void do_sys_chmod(exception_frame_t *frame)
+{
+    char kpath[VFS_PATH_MAX];
+
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_chmod(kpath, (uint32_t)frame->rsi));
+}
+
+static void do_sys_fchmod(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_fchmod(f, (uint32_t)frame->rsi));
+}
+
+static int load_times_from_user(uint64_t utimes, vfs_timespec_t out[2],
+                                int *has_times)
+{
+    csos_timespec_t raw[2];
+    int i;
+
+    if (utimes == 0)
+    {
+        *has_times = 0;
+        return 0;
+    }
+    if (!user_range_ok(utimes, sizeof(raw)))
+        return -1;
+    if (copy_from_user(raw, utimes, sizeof(raw)) != 0)
+        return -1;
+    for (i = 0; i < 2; i++)
+    {
+        out[i].sec = raw[i].tv_sec;
+        out[i].nsec = raw[i].tv_nsec;
+    }
+    *has_times = 1;
+    return 0;
+}
+
+static void do_sys_utimensat(exception_frame_t *frame)
+{
+    char kpath[VFS_PATH_MAX];
+    int dirfd = (int)frame->rdi;
+    uint64_t upath = frame->rsi;
+    uint64_t utimes = frame->rdx;
+    int flags = (int)frame->rcx;
+    vfs_timespec_t times[2];
+    int has_times = 0;
+
+    if (upath == 0)
+    {
+        vfs_file_t *f = fd_get(dirfd);
+
+        if (f == NULL)
+        {
+            frame->rax = (uint64_t)-EBADF;
+            return;
+        }
+        if (load_times_from_user(utimes, times, &has_times) != 0)
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+        frame->rax = vfs_rc_to_errno(
+            vfs_futimens(f, has_times ? times : NULL));
+        return;
+    }
+    if (copy_str_from_user(upath, kpath, (uint32_t)sizeof(kpath)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    if (kpath[0] != '/' && dirfd != CSOS_AT_FDCWD)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    if (load_times_from_user(utimes, times, &has_times) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(
+        vfs_utimens(kpath, has_times ? times : NULL, flags));
+}
+
+static void do_sys_futimens(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+    vfs_timespec_t times[2];
+    int has_times = 0;
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    if (load_times_from_user(frame->rsi, times, &has_times) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_futimens(f, has_times ? times : NULL));
+}
+
+static void do_sys_readlink(exception_frame_t *frame)
+{
+    char kpath[VFS_PATH_MAX];
+    uint64_t ubuf = frame->rsi;
+    uint64_t cap = frame->rdx;
+    uint32_t kcap;
+    char *kbuf;
+    int rc;
+
+    if (cap == 0 || cap > 0x100000u)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    kcap = cap > 4096u ? 4096u : (uint32_t)cap;
+    if (!user_range_ok(ubuf, kcap))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    kbuf = (char *)kmalloc(kcap);
+    if (kbuf == NULL)
+    {
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    rc = vfs_readlink(kpath, kbuf, kcap);
+    if (rc < 0)
+    {
+        kfree(kbuf);
+        frame->rax = vfs_rc_to_errno(rc);
+        return;
+    }
+    if (copy_to_user(ubuf, kbuf, (uint64_t)rc) != 0)
+    {
+        kfree(kbuf);
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    kfree(kbuf);
+    frame->rax = (uint64_t)rc;
+}
+
+static void do_sys_symlink(exception_frame_t *frame)
+{
+    char ktarget[VFS_PATH_MAX];
+    char klink[VFS_PATH_MAX];
+
+    if (copy_str_from_user(frame->rdi, ktarget, (uint32_t)sizeof(ktarget)) != 0 ||
+        copy_str_from_user(frame->rsi, klink, (uint32_t)sizeof(klink)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_symlink(ktarget, klink));
 }
 
 static void do_sys_getdents(exception_frame_t *frame)
@@ -2073,7 +2316,7 @@ static void do_sys_shutdown(exception_frame_t *frame)
     frame->rax = rc == 0 ? 0 : (uint64_t)(int64_t)rc;
 }
 
-static const sys_fn_t g_sys_table[SYS_FTRUNCATE + 1] = {
+static const sys_fn_t g_sys_table[SYS_FUTIMENS + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2127,6 +2370,15 @@ static const sys_fn_t g_sys_table[SYS_FTRUNCATE + 1] = {
     [SYS_NETSTAT_UDP] = do_sys_netstat_udp,
     [SYS_TRUNCATE] = do_sys_truncate,
     [SYS_FTRUNCATE] = do_sys_ftruncate,
+    [SYS_FSYNC] = do_sys_fsync,
+    [SYS_SYNC] = do_sys_sync,
+    [SYS_CHMOD] = do_sys_chmod,
+    [SYS_FCHMOD] = do_sys_fchmod,
+    [SYS_UTIMENSAT] = do_sys_utimensat,
+    [SYS_READLINK] = do_sys_readlink,
+    [SYS_SYMLINK] = do_sys_symlink,
+    [SYS_FSTAT] = do_sys_fstat,
+    [SYS_FUTIMENS] = do_sys_futimens,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

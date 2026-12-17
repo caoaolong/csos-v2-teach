@@ -13,7 +13,16 @@ typedef struct ramfs_node
     uint64_t size;
     uint64_t cap;
     uint32_t is_dir;
+    uint32_t is_link;
     uint32_t refs; /* 打开句柄 + 目录游标；>0 时禁止 rmdir */
+    uint32_t mode;
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t ino;
+    uint32_t nlink;
+    uint64_t atime;
+    uint64_t mtime;
+    uint64_t ctime;
     struct ramfs_node *parent;
     struct ramfs_node *child;
     struct ramfs_node *sibling;
@@ -22,6 +31,7 @@ typedef struct ramfs_node
 typedef struct ramfs_sb
 {
     spinlock_t lock;
+    uint32_t next_ino;
     ramfs_node_t *root;
 } ramfs_sb_t;
 

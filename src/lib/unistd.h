@@ -70,6 +70,7 @@ int ftruncate(int fd, off_t length);
 int link(const char *oldpath, const char *newpath);
 int symlink(const char *target, const char *linkpath);
 int fsync(int fd);
+void sync(void);
 int chown(const char *path, uid_t owner, gid_t group);
 
 #define F_OK 0

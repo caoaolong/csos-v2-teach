@@ -3,6 +3,7 @@
 #include <kernel/spinlock.h>
 #include <kernel/serial.h>
 #include <kernel/string.h>
+#include <kernel/timer.h>
 
 static const fs_driver_t *g_drivers[VFS_MAX_DRIVERS];
 static int g_driver_count;
@@ -150,6 +151,24 @@ static void vfs_unpin(vfs_mount_t *m)
     spin_unlock_irqrestore(&g_vfs_lock, irq);
 }
 
+static uint64_t vfs_mlock(vfs_mount_t *m)
+{
+    if (m == NULL)
+        return 0;
+    return spin_lock_irqsave(&m->lock);
+}
+
+static void vfs_munlock(vfs_mount_t *m, uint64_t flags)
+{
+    if (m != NULL)
+        spin_unlock_irqrestore(&m->lock, flags);
+}
+
+static uint64_t vfs_now_sec(void)
+{
+    return uptime_ms() / 1000ull;
+}
+
 void init_vfs()
 {
     int i;
@@ -160,6 +179,7 @@ void init_vfs()
     for (i = 0; i < VFS_MAX_MOUNTS; i++)
     {
         g_mounts[i].used = 0;
+        spin_lock_init(&g_mounts[i].lock);
         g_mounts[i].drv = NULL;
         g_mounts[i].priv = NULL;
         g_mounts[i].mountpoint[0] = '\0';
@@ -248,6 +268,7 @@ int vfs_mount(const char *fs_name, const char *mountpoint, const char *dev)
         return VFS_ERR_NOSPC;
     }
     slot->used = 1;
+    spin_lock_init(&slot->lock);
     slot->drv = drv;
     slot->priv = NULL;
     kernel_strncpy(slot->mountpoint, norm, sizeof(slot->mountpoint));
@@ -370,15 +391,20 @@ int vfs_open(const char *path, int flags, vfs_file_t **out)
     f->flags = flags;
     f->pos = 0;
 
-    rc = m->drv->open(m, rel, flags, f);
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->open(m, rel, flags, f);
+        if (rc == VFS_OK && (flags & VFS_O_APPEND) && f->drv->seek)
+            f->drv->seek(f, 0, VFS_SEEK_END);
+        vfs_munlock(m, lk);
+    }
     if (rc != VFS_OK)
     {
         kfree(f);
         vfs_unpin(m);
         return rc;
     }
-    if ((flags & VFS_O_APPEND) && f->drv->seek)
-        f->drv->seek(f, 0, VFS_SEEK_END);
     *out = f;
     return VFS_OK;
 }
@@ -386,9 +412,13 @@ int vfs_open(const char *path, int flags, vfs_file_t **out)
 int vfs_close(vfs_file_t *f)
 {
     int rc;
+    uint64_t lk;
+
     if (!f)
         return VFS_ERR_INVAL;
+    lk = vfs_mlock(f->mnt);
     rc = f->drv->close ? f->drv->close(f) : VFS_OK;
+    vfs_munlock(f->mnt, lk);
     vfs_unpin(f->mnt);
     kfree(f);
     return rc;
@@ -396,6 +426,9 @@ int vfs_close(vfs_file_t *f)
 
 int64_t vfs_read(vfs_file_t *f, void *buf, uint64_t len)
 {
+    uint64_t lk;
+    int64_t rc;
+
     if (!f || (!buf && len))
         return VFS_ERR_INVAL;
     if (f->is_dir)
@@ -404,11 +437,17 @@ int64_t vfs_read(vfs_file_t *f, void *buf, uint64_t len)
         return VFS_ERR_INVAL;
     if (!f->drv->read)
         return VFS_ERR_NOTSUP;
-    return f->drv->read(f, buf, len);
+    lk = vfs_mlock(f->mnt);
+    rc = f->drv->read(f, buf, len);
+    vfs_munlock(f->mnt, lk);
+    return rc;
 }
 
 int64_t vfs_write(vfs_file_t *f, const void *buf, uint64_t len)
 {
+    uint64_t lk;
+    int64_t rc;
+
     if (!f || (!buf && len))
         return VFS_ERR_INVAL;
     if (f->is_dir)
@@ -417,23 +456,66 @@ int64_t vfs_write(vfs_file_t *f, const void *buf, uint64_t len)
         return VFS_ERR_INVAL;
     if (!f->drv->write)
         return VFS_ERR_NOTSUP;
-    return f->drv->write(f, buf, len);
+    lk = vfs_mlock(f->mnt);
+    rc = f->drv->write(f, buf, len);
+    vfs_munlock(f->mnt, lk);
+    return rc;
 }
 
 int64_t vfs_seek(vfs_file_t *f, int64_t off, int whence)
 {
+    uint64_t lk;
+    int64_t rc;
+
     if (!f || (whence != VFS_SEEK_SET && whence != VFS_SEEK_CUR && whence != VFS_SEEK_END))
         return VFS_ERR_INVAL;
     if (f->is_dir)
         return VFS_ERR_ISDIR;
     if (!f->drv->seek)
         return VFS_ERR_NOTSUP;
-    return f->drv->seek(f, off, whence);
+    lk = vfs_mlock(f->mnt);
+    rc = f->drv->seek(f, off, whence);
+    vfs_munlock(f->mnt, lk);
+    return rc;
+}
+
+static int vfs_convert_times(const vfs_timespec_t times[2],
+                             uint64_t *atime_out, uint64_t *mtime_out)
+{
+    uint64_t now = vfs_now_sec();
+    uint64_t sec[2];
+    int i;
+
+    if (!times)
+    {
+        *atime_out = now;
+        *mtime_out = now;
+        return VFS_OK;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        const vfs_timespec_t *t = &times[i];
+
+        if (t->nsec == (int64_t)VFS_UTIME_NOW)
+            sec[i] = now;
+        else if (t->nsec == (int64_t)VFS_UTIME_OMIT)
+            sec[i] = VFS_TIME_OMIT;
+        else
+        {
+            if (t->sec < 0 || t->nsec < 0 || t->nsec >= 1000000000LL)
+                return VFS_ERR_INVAL;
+            sec[i] = (uint64_t)t->sec;
+        }
+    }
+    *atime_out = sec[0];
+    *mtime_out = sec[1];
+    return VFS_OK;
 }
 
 int vfs_ftruncate(vfs_file_t *f, uint64_t len)
 {
     int rc;
+    uint64_t lk;
 
     if (!f)
         return VFS_ERR_INVAL;
@@ -443,9 +525,11 @@ int vfs_ftruncate(vfs_file_t *f, uint64_t len)
         return VFS_ERR_INVAL;
     if (!f->drv->truncate)
         return VFS_ERR_NOTSUP;
+    lk = vfs_mlock(f->mnt);
     rc = f->drv->truncate(f, len);
     if (rc == VFS_OK)
         f->size = len;
+    vfs_munlock(f->mnt, lk);
     return rc;
 }
 
@@ -481,7 +565,270 @@ int vfs_stat(const char *path, uint64_t *size_out, uint32_t *is_dir_out)
         vfs_unpin(m);
         return VFS_ERR_NOTSUP;
     }
-    rc = m->drv->stat(m, rel, size_out, is_dir_out);
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->stat(m, rel, size_out, is_dir_out);
+        vfs_munlock(m, lk);
+    }
+    vfs_unpin(m);
+    return rc;
+}
+
+int vfs_fsync(vfs_file_t *f)
+{
+    uint64_t lk;
+    int rc;
+
+    if (!f)
+        return VFS_ERR_INVAL;
+    lk = vfs_mlock(f->mnt);
+    rc = f->drv->fsync ? f->drv->fsync(f) : VFS_OK;
+    vfs_munlock(f->mnt, lk);
+    return rc;
+}
+
+int vfs_sync(void)
+{
+    int i;
+    int rc = VFS_OK;
+
+    if (!g_vfs_ready)
+        return VFS_ERR_INVAL;
+    for (i = 0; i < VFS_MAX_MOUNTS; i++)
+    {
+        vfs_mount_t *m = &g_mounts[i];
+        uint64_t flags = spin_lock_irqsave(&g_vfs_lock);
+        uint64_t lk;
+        int r;
+
+        if (!m->used || !m->drv || !m->drv->sync)
+        {
+            spin_unlock_irqrestore(&g_vfs_lock, flags);
+            continue;
+        }
+        m->open_count++;
+        spin_unlock_irqrestore(&g_vfs_lock, flags);
+        lk = vfs_mlock(m);
+        r = m->drv->sync(m);
+        vfs_munlock(m, lk);
+        vfs_unpin(m);
+        if (rc == VFS_OK && r != VFS_OK)
+            rc = r;
+    }
+    return rc;
+}
+
+int vfs_stat_info(const char *path, vfs_stat_info_t *out)
+{
+    char norm[VFS_PATH_MAX];
+    vfs_mount_t *m;
+    const char *rel;
+    int rc;
+
+    if (!g_vfs_ready || !path || !out)
+        return VFS_ERR_INVAL;
+    rc = vfs_locate(path, norm, sizeof(norm), &m, &rel);
+    if (rc != VFS_OK)
+        return rc;
+    kernel_memset(out, 0, (uint32_t)sizeof(*out));
+    if (m->drv->stat_info)
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->stat_info(m, rel, out);
+        vfs_munlock(m, lk);
+    }
+    else if (m->drv->stat)
+    {
+        uint64_t size = 0;
+        uint32_t is_dir = 0;
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->stat(m, rel, &size, &is_dir);
+        vfs_munlock(m, lk);
+        if (rc == VFS_OK)
+        {
+            out->size = size;
+            out->is_dir = is_dir;
+            out->mode = is_dir ? (VFS_S_IFDIR | 0755u) : (VFS_S_IFREG | 0644u);
+            out->nlink = is_dir ? 2u : 1u;
+            out->blocks = is_dir ? 0 : (size + 511u) / 512u;
+        }
+    }
+    else
+    {
+        rc = VFS_ERR_NOTSUP;
+    }
+    vfs_unpin(m);
+    return rc;
+}
+
+int vfs_fstat_info(vfs_file_t *f, vfs_stat_info_t *out)
+{
+    uint64_t lk;
+    int rc;
+
+    if (!f || !out)
+        return VFS_ERR_INVAL;
+    if (!f->drv->fstat_info)
+        return VFS_ERR_NOTSUP;
+    kernel_memset(out, 0, (uint32_t)sizeof(*out));
+    lk = vfs_mlock(f->mnt);
+    rc = f->drv->fstat_info(f, out);
+    vfs_munlock(f->mnt, lk);
+    return rc;
+}
+
+int vfs_chmod(const char *path, uint32_t mode)
+{
+    char norm[VFS_PATH_MAX];
+    vfs_mount_t *m;
+    const char *rel;
+    int rc;
+
+    if (!g_vfs_ready || !path)
+        return VFS_ERR_INVAL;
+    rc = vfs_locate(path, norm, sizeof(norm), &m, &rel);
+    if (rc != VFS_OK)
+        return rc;
+    if (!m->drv->chmod)
+    {
+        vfs_unpin(m);
+        return VFS_ERR_NOTSUP;
+    }
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->chmod(m, rel, mode);
+        vfs_munlock(m, lk);
+    }
+    vfs_unpin(m);
+    return rc;
+}
+
+int vfs_fchmod(vfs_file_t *f, uint32_t mode)
+{
+    uint64_t lk;
+    int rc;
+
+    if (!f)
+        return VFS_ERR_INVAL;
+    if (!f->drv->fchmod)
+        return VFS_ERR_NOTSUP;
+    lk = vfs_mlock(f->mnt);
+    rc = f->drv->fchmod(f, mode);
+    vfs_munlock(f->mnt, lk);
+    return rc;
+}
+
+int vfs_utimens(const char *path, const vfs_timespec_t times[2], int flags)
+{
+    char norm[VFS_PATH_MAX];
+    vfs_mount_t *m;
+    const char *rel;
+    uint64_t atime, mtime;
+    int rc;
+
+    if (!g_vfs_ready || !path)
+        return VFS_ERR_INVAL;
+    if ((flags & ~(int)VFS_AT_SYMLINK_NOFOLLOW) != 0)
+        return VFS_ERR_INVAL;
+    rc = vfs_convert_times(times, &atime, &mtime);
+    if (rc != VFS_OK)
+        return rc;
+    rc = vfs_locate(path, norm, sizeof(norm), &m, &rel);
+    if (rc != VFS_OK)
+        return rc;
+    if (!m->drv->utimens)
+    {
+        vfs_unpin(m);
+        return VFS_ERR_NOTSUP;
+    }
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->utimens(m, rel, atime, mtime);
+        vfs_munlock(m, lk);
+    }
+    vfs_unpin(m);
+    return rc;
+}
+
+int vfs_futimens(vfs_file_t *f, const vfs_timespec_t times[2])
+{
+    uint64_t atime, mtime;
+    uint64_t lk;
+    int rc;
+
+    if (!f)
+        return VFS_ERR_INVAL;
+    rc = vfs_convert_times(times, &atime, &mtime);
+    if (rc != VFS_OK)
+        return rc;
+    if (!f->drv->futimens)
+        return VFS_ERR_NOTSUP;
+    lk = vfs_mlock(f->mnt);
+    rc = f->drv->futimens(f, atime, mtime);
+    vfs_munlock(f->mnt, lk);
+    return rc;
+}
+
+int vfs_symlink(const char *target, const char *linkpath)
+{
+    char norm[VFS_PATH_MAX];
+    vfs_mount_t *m;
+    const char *rel;
+    int rc;
+
+    if (!g_vfs_ready || !target || !linkpath || target[0] == '\0')
+        return VFS_ERR_INVAL;
+    rc = vfs_locate(linkpath, norm, sizeof(norm), &m, &rel);
+    if (rc != VFS_OK)
+        return rc;
+    if (rel[0] == '\0')
+    {
+        vfs_unpin(m);
+        return VFS_ERR_EXIST;
+    }
+    if (!m->drv->symlink)
+    {
+        vfs_unpin(m);
+        return VFS_ERR_NOTSUP;
+    }
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->symlink(m, target, rel);
+        vfs_munlock(m, lk);
+    }
+    vfs_unpin(m);
+    return rc;
+}
+
+int vfs_readlink(const char *path, char *buf, uint32_t cap)
+{
+    char norm[VFS_PATH_MAX];
+    vfs_mount_t *m;
+    const char *rel;
+    int rc;
+
+    if (!g_vfs_ready || !path || !buf || cap == 0)
+        return VFS_ERR_INVAL;
+    rc = vfs_locate(path, norm, sizeof(norm), &m, &rel);
+    if (rc != VFS_OK)
+        return rc;
+    if (!m->drv->readlink)
+    {
+        vfs_unpin(m);
+        return VFS_ERR_NOTSUP;
+    }
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->readlink(m, rel, buf, cap);
+        vfs_munlock(m, lk);
+    }
     vfs_unpin(m);
     return rc;
 }
@@ -508,7 +855,12 @@ int vfs_mkdir(const char *path)
         vfs_unpin(m);
         return VFS_ERR_NOTSUP;
     }
-    rc = m->drv->mkdir(m, rel);
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->mkdir(m, rel);
+        vfs_munlock(m, lk);
+    }
     vfs_unpin(m);
     return rc;
 }
@@ -535,7 +887,12 @@ int vfs_rmdir(const char *path)
         vfs_unpin(m);
         return VFS_ERR_NOTSUP;
     }
-    rc = m->drv->rmdir(m, rel);
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->rmdir(m, rel);
+        vfs_munlock(m, lk);
+    }
     vfs_unpin(m);
     return rc;
 }
@@ -562,7 +919,12 @@ int vfs_unlink(const char *path)
         vfs_unpin(m);
         return VFS_ERR_NOTSUP;
     }
-    rc = m->drv->unlink(m, rel);
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->unlink(m, rel);
+        vfs_munlock(m, lk);
+    }
     vfs_unpin(m);
     return rc;
 }
@@ -595,7 +957,12 @@ int vfs_rename(const char *from, const char *to)
     else if (!mf->drv->rename)
         rc = VFS_ERR_NOTSUP;
     else
+    {
+        uint64_t lk = vfs_mlock(mf);
+
         rc = mf->drv->rename(mf, rf, rt);
+        vfs_munlock(mf, lk);
+    }
 
     vfs_unpin(mf);
     vfs_unpin(mt);
@@ -624,7 +991,12 @@ int vfs_mkfifo(const char *path)
         vfs_unpin(m);
         return VFS_ERR_NOTSUP;
     }
-    rc = m->drv->mkfifo(m, rel);
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->mkfifo(m, rel);
+        vfs_munlock(m, lk);
+    }
     vfs_unpin(m);
     return rc;
 }
@@ -660,7 +1032,12 @@ int vfs_opendir(const char *path, vfs_dir_t **out)
     kernel_strncpy(d->base_path, norm, sizeof(d->base_path));
     d->mount_scan = -1;
 
-    rc = m->drv->opendir(m, rel, d);
+    {
+        uint64_t lk = vfs_mlock(m);
+
+        rc = m->drv->opendir(m, rel, d);
+        vfs_munlock(m, lk);
+    }
     if (rc != VFS_OK)
     {
         kfree(d);
@@ -681,7 +1058,10 @@ int vfs_readdir(vfs_dir_t *d, vfs_dirent_t *out)
         return VFS_ERR_INVAL;
     if (d->mount_scan < 0)
     {
+        uint64_t lk = vfs_mlock(d->mnt);
+
         rc = d->drv->readdir(d, out);
+        vfs_munlock(d->mnt, lk);
         if (rc == VFS_OK)
             return VFS_OK;
         d->mount_scan = 0;
@@ -746,9 +1126,13 @@ int vfs_readdir(vfs_dir_t *d, vfs_dirent_t *out)
 int vfs_closedir(vfs_dir_t *d)
 {
     int rc;
+    uint64_t lk;
+
     if (!d)
         return VFS_ERR_INVAL;
+    lk = vfs_mlock(d->mnt);
     rc = d->drv->closedir(d);
+    vfs_munlock(d->mnt, lk);
     vfs_unpin(d->mnt);
     kfree(d);
     return rc;

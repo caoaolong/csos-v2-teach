@@ -37,6 +37,13 @@
 #define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
 #define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
 
+#ifndef UTIME_NOW
+#define UTIME_NOW 0x3fffffffL
+#endif
+#ifndef UTIME_OMIT
+#define UTIME_OMIT 0x3ffffffeL
+#endif
+
 struct stat
 {
     dev_t st_dev;
@@ -66,5 +73,8 @@ int fchmod(int fd, mode_t mode);
 mode_t umask(mode_t mask);
 int mkdir(const char *path, mode_t mode);
 int mkfifo(const char *path, mode_t mode);
+int utimensat(int dirfd, const char *pathname,
+              const struct timespec times[2], int flags);
+int futimens(int fd, const struct timespec times[2]);
 
 #endif

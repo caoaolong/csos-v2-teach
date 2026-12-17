@@ -1777,6 +1777,63 @@ static int fat32_stat(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint3
     return rc;
 }
 
+static void fat32_fill_stat_info(uint32_t size, uint32_t is_dir,
+                                 uint32_t ino, vfs_stat_info_t *out)
+{
+    kernel_memset(out, 0, (uint32_t)sizeof(*out));
+    out->size = is_dir ? 0 : size;
+    out->blocks = is_dir ? 0 : ((uint64_t)size + 511u) / 512u;
+    out->mode = is_dir ? (VFS_S_IFDIR | 0755u) : (VFS_S_IFREG | 0644u);
+    out->is_dir = is_dir;
+    out->ino = ino;
+    out->nlink = is_dir ? 2u : 1u;
+    out->uid = 0;
+    out->gid = 0;
+}
+
+static int fat32_stat_info(vfs_mount_t *m, const char *rel,
+                           vfs_stat_info_t *out)
+{
+    fat32_sb_t *sb = (fat32_sb_t *)m->priv;
+    fat32_loc_t loc;
+    uint64_t irq;
+    int rc;
+
+    if (!sb || !rel || !out)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = fat32_resolve(sb, rel, &loc);
+    if (rc == FAT32_OK)
+        fat32_fill_stat_info(loc.size, (loc.attr & FAT32_ATTR_DIR) ? 1u : 0u,
+                             loc.clus ? loc.clus : (loc.off + 1u), out);
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+static int fat32_fstat_info(vfs_file_t *f, vfs_stat_info_t *out)
+{
+    fat32_file_t *ff = (fat32_file_t *)f->priv;
+
+    if (!ff || !out)
+        return VFS_ERR_INVAL;
+    fat32_fill_stat_info(ff->size, ff->is_dir ? 1u : 0u,
+                         ff->chain.start ? ff->chain.start : (ff->dir_off + 1u),
+                         out);
+    return VFS_OK;
+}
+
+static int fat32_fsync(vfs_file_t *f)
+{
+    (void)f;
+    return VFS_OK;
+}
+
+static int fat32_sync(vfs_mount_t *m)
+{
+    (void)m;
+    return VFS_OK;
+}
+
 static int fat32_mkdir(vfs_mount_t *m, const char *rel)
 {
     fat32_sb_t *sb = (fat32_sb_t *)m->priv;
@@ -2114,7 +2171,11 @@ const fs_driver_t fat32_driver = {
     .write = fat32_write,
     .seek = fat32_seek,
     .truncate = fat32_driver_truncate,
+    .fsync = fat32_fsync,
     .stat = fat32_stat,
+    .stat_info = fat32_stat_info,
+    .fstat_info = fat32_fstat_info,
+    .sync = fat32_sync,
     .mkdir = fat32_mkdir,
     .rmdir = fat32_rmdir,
     .unlink = fat32_unlink,

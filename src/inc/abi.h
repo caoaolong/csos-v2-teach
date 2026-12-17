@@ -57,6 +57,15 @@
 #define SYS_NETSTAT_UDP 52
 #define SYS_TRUNCATE 53
 #define SYS_FTRUNCATE 54
+#define SYS_FSYNC 55
+#define SYS_SYNC 56
+#define SYS_CHMOD 57
+#define SYS_FCHMOD 58
+#define SYS_UTIMENSAT 59
+#define SYS_READLINK 60
+#define SYS_SYMLINK 61
+#define SYS_FSTAT 62
+#define SYS_FUTIMENS 63
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1
@@ -104,6 +113,7 @@
 #define EBUSY 16
 #define ENOSPC 28
 #define ENOTEMPTY 39
+#define ENAMETOOLONG 36
 #define ENOTSUP 95
 #define ETIMEDOUT 110
 #define ENETUNREACH 101

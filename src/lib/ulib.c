@@ -46,6 +46,19 @@ static long syscall3(long num, long a, long b, long c)
     return ret;
 }
 
+static long syscall4(long num, long a, long b, long c, long d)
+{
+    register long rcx asm("rcx") = d;
+    long ret;
+
+    __asm__ volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(num), "D"(a), "S"(b), "d"(c), "r"(rcx)
+        : "memory");
+    return ret;
+}
+
 static long syscall6(long num, long a, long b, long c, long d, long e,
                      long f)
 {
@@ -645,6 +658,25 @@ int rmdir(const char *path)
     return 0;
 }
 
+static void fill_stat_from_raw(const csos_stat_t *raw, struct stat *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->st_ino = (ino_t)raw->ino;
+    out->st_mode = (mode_t)raw->mode;
+    out->st_nlink = (nlink_t)(raw->nlink ? raw->nlink : 1);
+    out->st_uid = (uid_t)raw->uid;
+    out->st_gid = (gid_t)raw->gid;
+    out->st_size = (off_t)raw->size;
+    out->st_blksize = 4096;
+    out->st_blocks = (blkcnt_t)raw->blocks;
+    out->st_atim.tv_sec = (time_t)raw->atime_sec;
+    out->st_atim.tv_nsec = (long)raw->atime_ns;
+    out->st_mtim.tv_sec = (time_t)raw->mtime_sec;
+    out->st_mtim.tv_nsec = (long)raw->mtime_ns;
+    out->st_ctim.tv_sec = (time_t)raw->ctime_sec;
+    out->st_ctim.tv_nsec = (long)raw->ctime_ns;
+}
+
 int stat(const char *path, struct stat *out)
 {
     csos_stat_t raw;
@@ -661,12 +693,7 @@ int stat(const char *path, struct stat *out)
         errno = ret_errno(r);
         return -1;
     }
-    memset(out, 0, sizeof(*out));
-    out->st_mode = raw.is_dir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
-    out->st_size = (off_t)raw.size;
-    out->st_nlink = 1;
-    out->st_blksize = 4096;
-    out->st_blocks = (blkcnt_t)((raw.size + 511) / 512);
+    fill_stat_from_raw(&raw, out);
     return 0;
 }
 
@@ -680,10 +707,22 @@ int fstat(int fd, struct stat *out)
     off_t cur;
     off_t end;
     long r;
+    csos_stat_t raw;
 
     if (out == NULL || fd < 0)
     {
         errno = EBADF;
+        return -1;
+    }
+    r = syscall2(SYS_FSTAT, (long)fd, (long)&raw);
+    if (r == 0)
+    {
+        fill_stat_from_raw(&raw, out);
+        return 0;
+    }
+    if (ret_errno(r) != ENOTSUP)
+    {
+        errno = ret_errno(r);
         return -1;
     }
     memset(out, 0, sizeof(*out));
@@ -711,6 +750,56 @@ int fstat(int fd, struct stat *out)
     return 0;
 }
 
+int chmod(const char *path, mode_t mode)
+{
+    long r = syscall2(SYS_CHMOD, (long)path, (long)mode);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int fchmod(int fd, mode_t mode)
+{
+    long r = syscall2(SYS_FCHMOD, (long)fd, (long)mode);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int utimensat(int dirfd, const char *pathname,
+              const struct timespec times[2], int flags)
+{
+    long r = syscall4(SYS_UTIMENSAT, (long)dirfd, (long)pathname,
+                      (long)times, (long)flags);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int futimens(int fd, const struct timespec times[2])
+{
+    long r = syscall2(SYS_FUTIMENS, (long)fd, (long)times);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
 int access(const char *path, int mode)
 {
     struct stat st;
@@ -728,11 +817,20 @@ int isatty(int fd)
 
 long readlink(const char *path, char *buf, size_t bufsiz)
 {
-    (void)path;
-    (void)buf;
-    (void)bufsiz;
-    errno = EINVAL;
-    return -1;
+    long r;
+
+    if (bufsiz == 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    r = syscall3(SYS_READLINK, (long)path, (long)buf, (long)bufsiz);
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return r;
 }
 
 int truncate(const char *path, off_t length)
@@ -781,16 +879,31 @@ int link(const char *oldpath, const char *newpath)
 
 int symlink(const char *target, const char *linkpath)
 {
-    (void)target;
-    (void)linkpath;
-    errno = ENOTSUP;
-    return -1;
+    long r = syscall2(SYS_SYMLINK, (long)target, (long)linkpath);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int fsync(int fd)
 {
-    (void)fd;
+    long r = syscall1(SYS_FSYNC, (long)fd);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
     return 0;
+}
+
+void sync(void)
+{
+    (void)syscall1(SYS_SYNC, 0);
 }
 
 int chown(const char *path, uid_t owner, gid_t group)

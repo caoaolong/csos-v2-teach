@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <kernel/spinlock.h>
 
 #define VFS_OK 0
 #define VFS_ERR_INVAL -3
@@ -48,6 +49,37 @@ typedef struct vfs_dirent
     uint64_t size;
 } vfs_dirent_t;
 
+typedef struct vfs_timespec
+{
+    int64_t sec;
+    int64_t nsec;
+} vfs_timespec_t;
+
+#define VFS_UTIME_NOW 0x3fffffffu
+#define VFS_UTIME_OMIT 0x3ffffffeu
+#define VFS_AT_SYMLINK_NOFOLLOW 0x100u
+#define VFS_TIME_OMIT (~0ull)
+
+#define VFS_S_IFMT 0xf000u
+#define VFS_S_IFDIR 0x4000u
+#define VFS_S_IFREG 0x8000u
+#define VFS_S_IFLNK 0xa000u
+
+typedef struct vfs_stat_info
+{
+    uint64_t size;
+    uint64_t blocks;
+    uint32_t mode;
+    uint32_t is_dir;
+    uint32_t ino;
+    uint32_t nlink;
+    uint32_t uid;
+    uint32_t gid;
+    uint64_t atime_sec;
+    uint64_t mtime_sec;
+    uint64_t ctime_sec;
+} vfs_stat_info_t;
+
 typedef struct fs_driver
 {
     const char *name;
@@ -59,7 +91,19 @@ typedef struct fs_driver
     int64_t (*write)(vfs_file_t *f, const void *buf, uint64_t len);
     int64_t (*seek)(vfs_file_t *f, int64_t off, int whence);
     int (*truncate)(vfs_file_t *f, uint64_t len);
+    int (*fsync)(vfs_file_t *f);
     int (*stat)(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint32_t *is_dir_out);
+    int (*stat_info)(vfs_mount_t *m, const char *rel, vfs_stat_info_t *out);
+    int (*fstat_info)(vfs_file_t *f, vfs_stat_info_t *out);
+    int (*chmod)(vfs_mount_t *m, const char *rel, uint32_t mode);
+    int (*fchmod)(vfs_file_t *f, uint32_t mode);
+    int (*utimens)(vfs_mount_t *m, const char *rel, uint64_t atime_sec,
+                   uint64_t mtime_sec);
+    int (*futimens)(vfs_file_t *f, uint64_t atime_sec, uint64_t mtime_sec);
+    int (*symlink)(vfs_mount_t *m, const char *target, const char *rel);
+    int (*readlink)(vfs_mount_t *m, const char *rel, char *buf,
+                    uint32_t cap);
+    int (*sync)(vfs_mount_t *m);
     int (*mkdir)(vfs_mount_t *m, const char *rel);
     int (*rmdir)(vfs_mount_t *m, const char *rel);
     /* 删普通文件 / 改名（含跨目录移动）：两者都作用在同一挂载点内。
@@ -98,6 +142,7 @@ struct vfs_dir
 struct vfs_mount
 {
     int used;
+    spinlock_t lock;     /* 驱动级并发保护 */
     uint32_t open_count; /* 未关闭的文件/目录句柄数，>0 时禁止 unmount */
     char mountpoint[VFS_PATH_MAX];
     const fs_driver_t *drv;
@@ -118,7 +163,17 @@ int64_t vfs_write(vfs_file_t *f, const void *buf, uint64_t len);
 int64_t vfs_seek(vfs_file_t *f, int64_t off, int whence);
 int vfs_truncate(const char *path, uint64_t len);
 int vfs_ftruncate(vfs_file_t *f, uint64_t len);
+int vfs_fsync(vfs_file_t *f);
+int vfs_sync(void);
 int vfs_stat(const char *path, uint64_t *size_out, uint32_t *is_dir_out);
+int vfs_stat_info(const char *path, vfs_stat_info_t *out);
+int vfs_fstat_info(vfs_file_t *f, vfs_stat_info_t *out);
+int vfs_chmod(const char *path, uint32_t mode);
+int vfs_fchmod(vfs_file_t *f, uint32_t mode);
+int vfs_utimens(const char *path, const vfs_timespec_t times[2], int flags);
+int vfs_futimens(vfs_file_t *f, const vfs_timespec_t times[2]);
+int vfs_symlink(const char *target, const char *linkpath);
+int vfs_readlink(const char *path, char *buf, uint32_t cap);
 
 int vfs_mkdir(const char *path);
 int vfs_rmdir(const char *path);
