@@ -318,6 +318,37 @@ static int64_t ramfs_seek(vfs_file_t *f, int64_t off, int whence)
     return (int64_t)f->pos;
 }
 
+static int ramfs_truncate(vfs_file_t *f, uint64_t len)
+{
+    ramfs_node_t *n = (ramfs_node_t *)f->priv;
+    ramfs_sb_t *sb = (ramfs_sb_t *)f->mnt->priv;
+    uint64_t irq;
+    int rc = VFS_OK;
+
+    if (!sb || !n)
+        return VFS_ERR_INVAL;
+    if (f->is_dir || n->is_dir)
+        return VFS_ERR_ISDIR;
+    irq = spin_lock_irqsave(&sb->lock);
+    if (len > n->size)
+    {
+        rc = ramfs_grow(n, len);
+        if (rc == VFS_OK)
+        {
+            kernel_memset(n->data + n->size, 0, (uint32_t)(len - n->size));
+            n->size = len;
+        }
+    }
+    else if (len < n->size)
+    {
+        n->size = len;
+    }
+    if (rc == VFS_OK)
+        f->size = n->size;
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
 static int ramfs_stat(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint32_t *is_dir_out)
 {
     ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
@@ -550,6 +581,7 @@ const fs_driver_t ramfs_driver = {
     .read = ramfs_read,
     .write = ramfs_write,
     .seek = ramfs_seek,
+    .truncate = ramfs_truncate,
     .stat = ramfs_stat,
     .mkdir = ramfs_mkdir,
     .rmdir = ramfs_rmdir,

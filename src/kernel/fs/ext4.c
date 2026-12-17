@@ -33,9 +33,17 @@
 
 #define EXT4_MAX_DEPTH 5
 
+typedef struct ext4_open_ref
+{
+    void *owner;
+    uint32_t ino;
+    struct ext4_open_ref *next;
+} ext4_open_ref_t;
+
 typedef struct ext4_sb
 {
     vdev_t *dev;               /* 所属块设备 */
+    ext4_open_ref_t *open_list; /* 当前已打开的文件/目录 inode */
     uint32_t bs;               /* 块大小，超块+24 派生 */
     uint32_t blk_per_fs;       /* 每文件块设备块数 */
     uint64_t total_blocks;     /* 总块数，超块+4，64 位拼+336 */
@@ -47,6 +55,7 @@ typedef struct ext4_sb
     uint32_t inode_size;       /* 节点大小，超块+88 */
     uint32_t desc_size;        /* 描述符大小，超块+254 */
     uint32_t is_64bit;         /* 64 位标志，超块+96 */
+    uint32_t ro_compat;        /* 只读兼容特性，超块+100 */
     uint32_t gdt_start;        /* GDT 起始文件系统块 */
     uint32_t gdt_blocks;       /* GDT 占用块数 */
     uint64_t free_blocks;      /* 空闲块数，超块+12 拼+344 */
@@ -282,6 +291,122 @@ static int ext4_flush_gd(ext4_sb_t *sb)
     if (!sb || !sb->gd || sb->gdt_blocks == 0)
         return VFS_ERR_INVAL;
     return ext4_write_fs_blocks(sb, sb->gdt_start, sb->gdt_blocks, sb->gd);
+}
+
+static int ext4_is_power(uint32_t n, uint32_t base)
+{
+    if (n == 0)
+        return 0;
+    while (n > 1)
+    {
+        if (n % base != 0)
+            return 0;
+        n /= base;
+    }
+    return 1;
+}
+
+static int ext4_group_has_super(ext4_sb_t *sb, uint32_t group)
+{
+    if ((sb->ro_compat & 0x0001u) == 0) /* sparse_super 关闭时每组都有备份 */
+        return 1;
+    if (group <= 1)
+        return 1;
+    return ext4_is_power(group, 3) || ext4_is_power(group, 5) ||
+           ext4_is_power(group, 7);
+}
+
+/* 将主超级块与 GDT 同步到 sparse_super 备份组。 */
+static int ext4_sync_backups(ext4_sb_t *sb)
+{
+    uint32_t g;
+    int rc;
+
+    if (!sb || !sb->sb_raw || !sb->gd)
+        return VFS_ERR_INVAL;
+    if (sb->dev == NULL || sb->dev->bops == NULL ||
+        sb->dev->bops->write_blocks == NULL)
+        return VFS_ERR_NOTSUP;
+    for (g = 1; g < sb->ngroups; g++)
+    {
+        uint64_t sb_blk;
+        uint16_t old_bg;
+
+        if (!ext4_group_has_super(sb, g))
+            continue;
+        sb_blk = (uint64_t)g * sb->blocks_per_group + sb->first_data_block;
+        if (sb_blk >= sb->total_blocks)
+            continue;
+        old_bg = ext4_rd16(sb->sb_raw + 90);
+        ext4_wr16(sb->sb_raw + 90, (uint16_t)g);
+        rc = sb->dev->bops->write_blocks(sb->dev,
+                                         sb_blk * sb->blk_per_fs, 2,
+                                         sb->sb_raw);
+        ext4_wr16(sb->sb_raw + 90, old_bg);
+        if (rc != 0)
+            return rc;
+        rc = ext4_write_fs_blocks(sb, sb_blk + 1, sb->gdt_blocks, sb->gd);
+        if (rc != 0)
+            return rc;
+    }
+    return VFS_OK;
+}
+
+static int ext4_owner_add(ext4_sb_t *sb, void *owner, uint32_t ino)
+{
+    ext4_open_ref_t *r = (ext4_open_ref_t *)kmalloc(sizeof(*r));
+
+    if (!r)
+        return VFS_ERR_NOMEM;
+    r->owner = owner;
+    r->ino = ino;
+    r->next = sb->open_list;
+    sb->open_list = r;
+    return VFS_OK;
+}
+
+static void ext4_owner_del(ext4_sb_t *sb, void *owner)
+{
+    ext4_open_ref_t **pp = &sb->open_list;
+
+    while (*pp != NULL)
+    {
+        if ((*pp)->owner == owner)
+        {
+            ext4_open_ref_t *victim = *pp;
+
+            *pp = victim->next;
+            kfree(victim);
+            return;
+        }
+        pp = &(*pp)->next;
+    }
+}
+
+static int ext4_ino_is_open(ext4_sb_t *sb, uint32_t ino)
+{
+    ext4_open_ref_t *r;
+
+    for (r = sb->open_list; r != NULL; r = r->next)
+    {
+        if (r->ino == ino)
+            return 1;
+    }
+    return 0;
+}
+
+static void ext4_owner_free_all(ext4_sb_t *sb)
+{
+    ext4_open_ref_t *r = sb->open_list;
+
+    while (r != NULL)
+    {
+        ext4_open_ref_t *next = r->next;
+
+        kfree(r);
+        r = next;
+    }
+    sb->open_list = NULL;
 }
 
 static uint8_t *ext4_gd_at(ext4_sb_t *sb, uint32_t group)
@@ -1003,6 +1128,55 @@ static int ext4_materialize_extent(ext4_sb_t *sb, ext4_inode_t *ip,
     return VFS_OK;
 }
 
+static int ext4_ext_remove_lb(ext4_inode_t *ip, uint32_t lb)
+{
+    uint16_t entries, max, depth;
+    uint16_t i;
+    int rc = ext4_ext_root_check(ip, &entries, &max, &depth);
+
+    (void)max;
+    (void)depth;
+    if (rc != VFS_OK)
+        return rc;
+    for (i = 0; i < entries; i++)
+    {
+        uint8_t *e = ip->blk + 12 + (uint32_t)i * 12u;
+        uint32_t b;
+        uint16_t len;
+        uint64_t phys;
+        uint32_t span;
+
+        ext4_ee_get(e, &b, &len, &phys);
+        span = len & EXT4_EE_LEN_MASK;
+        if (span == 0 || lb < b || lb >= b + span)
+            continue;
+        if (span == 1)
+        {
+            uint16_t j;
+
+            for (j = i; j + 1 < entries; j++)
+            {
+                kernel_memcpy(ip->blk + 12 + (uint32_t)j * 12u,
+                              ip->blk + 12 + (uint32_t)(j + 1) * 12u, 12);
+            }
+            ext4_wr16(ip->blk + 2, (uint16_t)(entries - 1));
+            return VFS_OK;
+        }
+        if (lb == b + span - 1)
+        {
+            ext4_ee_set(e, b, (uint16_t)(len - 1), phys);
+            return VFS_OK;
+        }
+        if (lb == b)
+        {
+            ext4_ee_set(e, b + 1, (uint16_t)(len - 1), phys + 1);
+            return VFS_OK;
+        }
+        return VFS_ERR_NOTSUP;
+    }
+    return VFS_ERR_NOENT;
+}
+
 static int ext4_dir_next(ext4_sb_t *sb, const ext4_inode_t *dir, uint64_t *off,
                          uint32_t *ino_out, uint32_t *ftype_out,
                          char *name_out, uint32_t name_size)
@@ -1237,6 +1411,7 @@ static int ext4_mount(vfs_mount_t *m, const char *dev)
         goto fail;
     }
 
+    sb->ro_compat = ext4_rd32(sec + 100);
     incompat = ext4_rd32(sec + 96);
     if ((incompat & ~EXT4_INCOMPAT_SUPP) != 0 || (incompat & EXT4_FT_EXTENTS) == 0)
     {
@@ -1347,6 +1522,7 @@ static int ext4_unmount(vfs_mount_t *m)
 
     if (!sb)
         return VFS_OK;
+    ext4_owner_free_all(sb);
     if (sb->gd)
         kfree(sb->gd);
     if (sb->sb_raw)
@@ -1632,6 +1808,127 @@ out:
     return rc;
 }
 
+/* 把目录块内的有效项紧凑排列，空闲空间并入最后一项的 rec_len。 */
+static void ext4_dir_pack_block(uint8_t *blk, uint32_t bs)
+{
+    uint32_t rd = 0;
+    uint32_t wr = 0;
+    uint32_t last_live = 0xffffffffu;
+
+    while (rd + 8u <= bs)
+    {
+        uint32_t ino = ext4_rd32(blk + rd);
+        uint16_t rec = ext4_rd16(blk + rd + 4);
+        uint8_t nl = blk[rd + 6];
+
+        if (rec < 8u || rd + rec > bs)
+            break;
+        if (ino != 0 && nl != 0)
+        {
+            uint32_t need = 8u + nl;
+            uint32_t actual = (need + 3u) & ~3u;
+
+            if (actual <= bs - wr)
+            {
+                if (wr != rd)
+                {
+                    uint32_t k;
+
+                    for (k = 0; k < need; k++)
+                        blk[wr + k] = blk[rd + k];
+                }
+                ext4_wr16(blk + wr + 4, (uint16_t)actual);
+                last_live = wr;
+                wr += actual;
+            }
+        }
+        rd += rec;
+    }
+    if (wr == 0)
+    {
+        kernel_memset(blk, 0, bs);
+        ext4_wr32(blk + 0, 0);
+        ext4_wr16(blk + 4, (uint16_t)bs);
+    }
+    else
+    {
+        ext4_wr16(blk + last_live + 4, (uint16_t)(bs - last_live));
+        if (wr < bs)
+            kernel_memset(blk + wr, 0, bs - wr);
+    }
+}
+
+static int ext4_dir_block_is_empty(const uint8_t *blk, uint32_t bs)
+{
+    uint32_t pos = 0;
+
+    while (pos + 8u <= bs)
+    {
+        uint32_t ino = ext4_rd32(blk + pos);
+        uint16_t rec = ext4_rd16(blk + pos + 4);
+
+        if (rec < 8u || pos + rec > bs)
+            break;
+        if (ino != 0)
+            return 0;
+        pos += rec;
+    }
+    return 1;
+}
+
+static int ext4_dir_trim_tail(ext4_sb_t *sb, uint32_t dir_ino)
+{
+    ext4_inode_t dir;
+    uint8_t *blk;
+    int changed = 0;
+    int rc;
+
+    rc = ext4_read_inode(sb, dir_ino, &dir);
+    if (rc != VFS_OK)
+        return rc;
+    if (!dir.is_dir || dir.size <= sb->bs)
+        return VFS_OK;
+    blk = (uint8_t *)kmalloc(sb->bs);
+    if (!blk)
+        return VFS_ERR_NOMEM;
+    while (dir.size > sb->bs)
+    {
+        uint32_t lb = (uint32_t)(dir.size / sb->bs - 1u);
+        uint64_t phys = 0;
+        int uninit = 0;
+        uint32_t idx = 0;
+        uint32_t sectors = sb->bs / EXT4_DEV_BLK;
+
+        rc = ext4_map_extent_idx(&dir, lb, &phys, &uninit, &idx);
+        if (rc != VFS_OK)
+            break;
+        if (!uninit)
+        {
+            rc = ext4_read_fs_blocks(sb, phys, 1, blk);
+            if (rc != 0)
+                break;
+            if (!ext4_dir_block_is_empty(blk, sb->bs))
+                break;
+        }
+        rc = ext4_free_blocks(sb, phys, 1);
+        if (rc != VFS_OK)
+            break;
+        rc = ext4_ext_remove_lb(&dir, lb);
+        if (rc != VFS_OK)
+            break;
+        dir.size -= sb->bs;
+        if (dir.blocks_sectors >= sectors)
+            dir.blocks_sectors -= sectors;
+        else
+            dir.blocks_sectors = 0;
+        changed = 1;
+    }
+    kfree(blk);
+    if (changed)
+        rc = ext4_write_inode(sb, &dir);
+    return rc;
+}
+
 static int ext4_dir_remove_entry(ext4_sb_t *sb, uint32_t dir_ino,
                                  const ext4_dirent_loc_t *loc)
 {
@@ -1658,18 +1955,11 @@ static int ext4_dir_remove_entry(ext4_sb_t *sb, uint32_t dir_ino,
     rc = ext4_read_fs_blocks(sb, phys, 1, blk);
     if (rc != 0)
         goto out;
-    if (loc->prev_pos != 0xffffffffu)
-    {
-        uint16_t prev_rec = ext4_rd16(blk + loc->prev_pos + 4);
-
-        ext4_wr16(blk + loc->prev_pos + 4,
-                  (uint16_t)(prev_rec + loc->rec_len));
-    }
-    else
-    {
-        ext4_wr32(blk + loc->pos, 0);
-    }
+    ext4_wr32(blk + loc->pos, 0);
+    ext4_dir_pack_block(blk, sb->bs);
     rc = ext4_write_fs_blocks(sb, phys, 1, blk);
+    if (rc == 0)
+        rc = ext4_dir_trim_tail(sb, dir_ino);
 
 out:
     kfree(blk);
@@ -1912,6 +2202,7 @@ static int ext4_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
     ext4_inode_t *ip;
     int want_dir;
     int write_mode;
+    int dirty = 0;
     int rc;
 
     if (!sb || !rel || !f)
@@ -1927,6 +2218,7 @@ static int ext4_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
         rc = ext4_create_file(sb, rel, &ino);
         if (rc != VFS_OK)
             return rc;
+        dirty = 1;
         rc = ext4_lookup(sb, rel, &ino);
     }
     if (rc != VFS_OK)
@@ -1968,6 +2260,23 @@ static int ext4_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
             kfree(ip);
             return rc;
         }
+        dirty = 1;
+    }
+    rc = ext4_owner_add(sb, f, ip->ino);
+    if (rc != VFS_OK)
+    {
+        kfree(ip);
+        return rc;
+    }
+    if (dirty)
+    {
+        rc = ext4_sync_backups(sb);
+        if (rc != VFS_OK)
+        {
+            ext4_owner_del(sb, f);
+            kfree(ip);
+            return rc;
+        }
     }
     f->priv = ip;
     f->is_dir = ip->is_dir;
@@ -1978,6 +2287,10 @@ static int ext4_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
 
 static int ext4_close(vfs_file_t *f)
 {
+    ext4_sb_t *sb = (ext4_sb_t *)f->mnt->priv;
+
+    if (sb)
+        ext4_owner_del(sb, f);
     if (f->priv)
     {
         kfree(f->priv);
@@ -2198,6 +2511,9 @@ static int64_t ext4_write(vfs_file_t *f, const void *buf, uint64_t len)
     rc = ext4_write_inode(sb, ip);
     if (rc != VFS_OK)
         goto fail;
+    rc = ext4_sync_backups(sb);
+    if (rc != VFS_OK)
+        goto fail;
     f->pos = end_pos;
     f->size = ip->size;
     kfree(blk);
@@ -2251,6 +2567,62 @@ static int ext4_stat(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint32
     if (is_dir_out)
         *is_dir_out = ip.is_dir;
     return VFS_OK;
+}
+
+static int ext4_dir_set_dotdot(ext4_sb_t *sb, uint32_t dir_ino,
+                               uint32_t new_parent)
+{
+    ext4_dirent_loc_t loc;
+    ext4_inode_t dir;
+    uint8_t *blk;
+    uint64_t phys = 0;
+    int uninit = 0;
+    int rc;
+
+    rc = ext4_dir_find(sb, dir_ino, "..", &loc);
+    if (rc != VFS_OK)
+        return rc;
+    rc = ext4_read_inode(sb, dir_ino, &dir);
+    if (rc != VFS_OK)
+        return rc;
+    blk = (uint8_t *)kmalloc(sb->bs);
+    if (!blk)
+        return VFS_ERR_NOMEM;
+    rc = ext4_map(sb, &dir, loc.lb, &phys, &uninit, blk);
+    if (rc == VFS_OK && uninit)
+        rc = VFS_ERR_INVAL;
+    if (rc == VFS_OK)
+        rc = ext4_read_fs_blocks(sb, phys, 1, blk);
+    if (rc == 0)
+    {
+        ext4_wr32(blk + loc.pos, new_parent);
+        rc = ext4_write_fs_blocks(sb, phys, 1, blk);
+    }
+    kfree(blk);
+    return rc;
+}
+
+static int ext4_dir_is_descendant(ext4_sb_t *sb, uint32_t candidate,
+                                  uint32_t ancestor)
+{
+    uint32_t cur = candidate;
+    uint32_t guard = 0;
+
+    while (guard++ < 128u)
+    {
+        ext4_dirent_loc_t loc;
+
+        if (cur == ancestor)
+            return 1;
+        if (cur == EXT4_ROOT_INO)
+            return 0;
+        if (ext4_dir_find(sb, cur, "..", &loc) != VFS_OK)
+            return 0;
+        if (loc.ino == 0 || loc.ino == cur)
+            return 0;
+        cur = loc.ino;
+    }
+    return 0;
 }
 
 static int ext4_mkdir(vfs_mount_t *m, const char *rel)
@@ -2352,7 +2724,10 @@ static int ext4_mkdir(vfs_mount_t *m, const char *rel)
         return rc;
     if (parent_ip.links < 0xffffu)
         parent_ip.links++;
-    return ext4_write_inode(sb, &parent_ip);
+    rc = ext4_write_inode(sb, &parent_ip);
+    if (rc == VFS_OK)
+        rc = ext4_sync_backups(sb);
+    return rc;
 }
 
 static int ext4_rmdir(vfs_mount_t *m, const char *rel)
@@ -2383,6 +2758,8 @@ static int ext4_rmdir(vfs_mount_t *m, const char *rel)
         return rc;
     if (loc.ino == EXT4_ROOT_INO)
         return VFS_ERR_BUSY;
+    if (ext4_ino_is_open(sb, loc.ino))
+        return VFS_ERR_BUSY;
     rc = ext4_read_inode(sb, loc.ino, &target);
     if (rc != VFS_OK)
         return rc;
@@ -2409,7 +2786,10 @@ static int ext4_rmdir(vfs_mount_t *m, const char *rel)
     rc = ext4_truncate_inode(sb, &target, 0);
     if (rc != VFS_OK)
         return rc;
-    return ext4_free_inode(sb, loc.ino, 1);
+    rc = ext4_free_inode(sb, loc.ino, 1);
+    if (rc == VFS_OK)
+        rc = ext4_sync_backups(sb);
+    return rc;
 }
 
 static int ext4_unlink(vfs_mount_t *m, const char *rel)
@@ -2436,6 +2816,8 @@ static int ext4_unlink(vfs_mount_t *m, const char *rel)
         return rc;
     if (loc.ino == EXT4_ROOT_INO)
         return VFS_ERR_BUSY;
+    if (ext4_ino_is_open(sb, loc.ino))
+        return VFS_ERR_BUSY;
     rc = ext4_read_inode(sb, loc.ino, &target);
     if (rc != VFS_OK)
         return rc;
@@ -2449,12 +2831,173 @@ static int ext4_unlink(vfs_mount_t *m, const char *rel)
     if (target.links > 1)
     {
         target.links--;
-        return ext4_write_inode(sb, &target);
+        rc = ext4_write_inode(sb, &target);
     }
-    rc = ext4_truncate_inode(sb, &target, 0);
+    else
+    {
+        rc = ext4_truncate_inode(sb, &target, 0);
+        if (rc == VFS_OK)
+            rc = ext4_free_inode(sb, loc.ino, 0);
+    }
+    if (rc == VFS_OK)
+        rc = ext4_sync_backups(sb);
+    return rc;
+}
+
+static int ext4_rename(vfs_mount_t *m, const char *from, const char *to)
+{
+    ext4_sb_t *sb = (ext4_sb_t *)m->priv;
+    char fparent_path[VFS_PATH_MAX];
+    char tparent_path[VFS_PATH_MAX];
+    char fleaf[VFS_NAME_MAX];
+    char tleaf[VFS_NAME_MAX];
+    uint32_t fparent = 0;
+    uint32_t tparent = 0;
+    ext4_dirent_loc_t floc;
+    ext4_dirent_loc_t tloc;
+    ext4_inode_t src;
+    ext4_inode_t dst;
+    ext4_inode_t pinode;
+    int has_dest = 0;
+    int rc;
+
+    if (!sb)
+        return VFS_ERR_INVAL;
+    rc = ext4_split_path(from, fparent_path, sizeof(fparent_path), fleaf,
+                         sizeof(fleaf));
     if (rc != VFS_OK)
         return rc;
-    return ext4_free_inode(sb, loc.ino, 0);
+    rc = ext4_split_path(to, tparent_path, sizeof(tparent_path), tleaf,
+                         sizeof(tleaf));
+    if (rc != VFS_OK)
+        return rc;
+    if (kernel_strcmp(fleaf, ".") == 0 ||
+        kernel_strcmp(fleaf, "..") == 0 ||
+        kernel_strcmp(tleaf, ".") == 0 ||
+        kernel_strcmp(tleaf, "..") == 0)
+        return VFS_ERR_INVAL;
+    rc = ext4_resolve_parent(sb, fparent_path, &fparent);
+    if (rc != VFS_OK)
+        return rc;
+    rc = ext4_resolve_parent(sb, tparent_path, &tparent);
+    if (rc != VFS_OK)
+        return rc;
+    if (fparent == tparent && kernel_strcmp(fleaf, tleaf) == 0)
+        return VFS_OK;
+    rc = ext4_dir_find(sb, fparent, fleaf, &floc);
+    if (rc != VFS_OK)
+        return rc;
+    if (floc.ino == EXT4_ROOT_INO)
+        return VFS_ERR_BUSY;
+    rc = ext4_read_inode(sb, floc.ino, &src);
+    if (rc != VFS_OK)
+        return rc;
+    if (!src.is_dir && !src.is_reg)
+        return VFS_ERR_NOTSUP;
+
+    rc = ext4_dir_find(sb, tparent, tleaf, &tloc);
+    if (rc == VFS_OK)
+    {
+        if (tloc.ino == src.ino)
+            return VFS_OK;
+        has_dest = 1;
+        if (ext4_ino_is_open(sb, tloc.ino))
+            return VFS_ERR_BUSY;
+        rc = ext4_read_inode(sb, tloc.ino, &dst);
+        if (rc != VFS_OK)
+            return rc;
+        if (src.is_dir && !dst.is_dir)
+            return VFS_ERR_NOTDIR;
+        if (!src.is_dir && dst.is_dir)
+            return VFS_ERR_ISDIR;
+        if (!dst.is_dir && !dst.is_reg)
+            return VFS_ERR_NOTSUP;
+        if (dst.is_dir)
+        {
+            int has = ext4_dir_has_entries(sb, tloc.ino);
+
+            if (has < 0)
+                return has;
+            if (has > 0)
+                return VFS_ERR_NOTEMPTY;
+        }
+    }
+    else if (rc != VFS_ERR_NOENT)
+    {
+        return rc;
+    }
+    if (src.is_dir && ext4_dir_is_descendant(sb, tparent, src.ino))
+        return VFS_ERR_INVAL;
+
+    if (has_dest)
+    {
+        rc = ext4_dir_remove_entry(sb, tparent, &tloc);
+        if (rc != VFS_OK)
+            return rc;
+        if (dst.is_dir)
+        {
+            rc = ext4_read_inode(sb, tparent, &pinode);
+            if (rc != VFS_OK)
+                return rc;
+            if (pinode.links > 2)
+                pinode.links--;
+            rc = ext4_write_inode(sb, &pinode);
+            if (rc != VFS_OK)
+                return rc;
+            rc = ext4_truncate_inode(sb, &dst, 0);
+            if (rc != VFS_OK)
+                return rc;
+            rc = ext4_free_inode(sb, tloc.ino, 1);
+        }
+        else if (dst.links > 1)
+        {
+            dst.links--;
+            rc = ext4_write_inode(sb, &dst);
+        }
+        else
+        {
+            rc = ext4_truncate_inode(sb, &dst, 0);
+            if (rc == VFS_OK)
+                rc = ext4_free_inode(sb, tloc.ino, 0);
+        }
+        if (rc != VFS_OK)
+            return rc;
+    }
+
+    rc = ext4_dir_add_entry(sb, tparent, tleaf, src.ino,
+                            src.is_dir ? EXT4_FT_DIR : EXT4_FT_REG);
+    if (rc != VFS_OK)
+        return rc;
+    rc = ext4_dir_find(sb, fparent, fleaf, &floc);
+    if (rc != VFS_OK)
+        return rc;
+    rc = ext4_dir_remove_entry(sb, fparent, &floc);
+    if (rc != VFS_OK)
+        return rc;
+
+    if (src.is_dir && fparent != tparent)
+    {
+        rc = ext4_read_inode(sb, fparent, &pinode);
+        if (rc != VFS_OK)
+            return rc;
+        if (pinode.links > 2)
+            pinode.links--;
+        rc = ext4_write_inode(sb, &pinode);
+        if (rc != VFS_OK)
+            return rc;
+        rc = ext4_read_inode(sb, tparent, &pinode);
+        if (rc != VFS_OK)
+            return rc;
+        if (pinode.links < 0xffffu)
+            pinode.links++;
+        rc = ext4_write_inode(sb, &pinode);
+        if (rc != VFS_OK)
+            return rc;
+        rc = ext4_dir_set_dotdot(sb, src.ino, tparent);
+        if (rc != VFS_OK)
+            return rc;
+    }
+    return ext4_sync_backups(sb);
 }
 
 static int ext4_truncate(vfs_file_t *f, uint64_t len)
@@ -2469,7 +3012,10 @@ static int ext4_truncate(vfs_file_t *f, uint64_t len)
         return VFS_ERR_ISDIR;
     rc = ext4_truncate_inode(sb, ip, len);
     if (rc == VFS_OK)
+    {
+        rc = ext4_sync_backups(sb);
         f->size = ip->size;
+    }
     return rc;
 }
 
@@ -2499,6 +3045,12 @@ static int ext4_opendir(vfs_mount_t *m, const char *rel, vfs_dir_t *d)
         kfree(ip);
         return VFS_ERR_NOTDIR;
     }
+    rc = ext4_owner_add(sb, d, ino);
+    if (rc != VFS_OK)
+    {
+        kfree(ip);
+        return rc;
+    }
     d->priv = ip;
     d->pos = (void *)0;
     return VFS_OK;
@@ -2527,6 +3079,10 @@ static int ext4_readdir(vfs_dir_t *d, vfs_dirent_t *out)
 
 static int ext4_closedir(vfs_dir_t *d)
 {
+    ext4_sb_t *sb = (ext4_sb_t *)d->mnt->priv;
+
+    if (sb)
+        ext4_owner_del(sb, d);
     if (d->priv)
     {
         kfree(d->priv);
@@ -2550,6 +3106,7 @@ const fs_driver_t ext4_driver = {
     .mkdir = ext4_mkdir,
     .rmdir = ext4_rmdir,
     .unlink = ext4_unlink,
+    .rename = ext4_rename,
     .opendir = ext4_opendir,
     .readdir = ext4_readdir,
     .closedir = ext4_closedir,

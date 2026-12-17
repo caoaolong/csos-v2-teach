@@ -1656,6 +1656,84 @@ static int64_t fat32_write(vfs_file_t *f, const void *buf, uint64_t len)
     return (int64_t)len;
 }
 
+static int fat32_driver_truncate(vfs_file_t *f, uint64_t len)
+{
+    fat32_file_t *ff = (fat32_file_t *)f->priv;
+    fat32_sb_t *sb;
+    uint64_t irq;
+    uint32_t new_size;
+    int rc = FAT32_OK;
+
+    if (!ff)
+        return VFS_ERR_INVAL;
+    if (ff->is_dir)
+        return VFS_ERR_ISDIR;
+    if (len > 0xffffffffu)
+        return VFS_ERR_RANGE;
+    sb = ff->chain.sb;
+    new_size = (uint32_t)len;
+    irq = spin_lock_irqsave(&sb->lock);
+
+    if (new_size > ff->size)
+    {
+        uint8_t zbuf[128];
+        uint32_t pos = ff->size;
+
+        kernel_memset(zbuf, 0, sizeof(zbuf));
+        while (pos < new_size)
+        {
+            uint32_t n = new_size - pos;
+            uint32_t chunk = n > sizeof(zbuf) ? (uint32_t)sizeof(zbuf) : n;
+
+            rc = fat32_chain_write(&ff->chain, pos, zbuf, chunk);
+            if (rc != FAT32_OK)
+                break;
+            pos += chunk;
+        }
+    }
+    else if (new_size < ff->size)
+    {
+        if (new_size == 0)
+        {
+            if (fat32_clus_valid(sb, ff->chain.start))
+                fat32_free_chain(sb, ff->chain.start);
+            ff->chain.start = 0;
+            ff->chain.cache_ok = 0;
+        }
+        else
+        {
+            uint32_t keep = (new_size + sb->clus_bytes - 1u) / sb->clus_bytes;
+            uint32_t last = 0;
+
+            rc = fat32_chain_at2(&ff->chain, keep - 1u, &last);
+            if (rc == FAT32_OK)
+            {
+                uint32_t next = fat32_fat_get(sb, last);
+
+                if (fat32_clus_valid(sb, next))
+                    fat32_free_chain(sb, next);
+                if (fat32_fat_set(sb, last, FAT32_EOC) != FAT32_OK)
+                    rc = FAT32_ERR_IO;
+                ff->chain.cache_ok = 0;
+            }
+            else
+            {
+                rc = FAT32_ERR_IO;
+            }
+        }
+    }
+
+    if (rc == FAT32_OK)
+    {
+        ff->size = new_size;
+        fat32_update_entry(sb, ff->dir_clus, ff->dir_off, ff->chain.start,
+                           ff->size);
+        f->size = ff->size;
+    }
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
 static int64_t fat32_seek(vfs_file_t *f, int64_t off, int whence)
 {
     fat32_file_t *ff = (fat32_file_t *)f->priv;
@@ -2035,6 +2113,7 @@ const fs_driver_t fat32_driver = {
     .read = fat32_read,
     .write = fat32_write,
     .seek = fat32_seek,
+    .truncate = fat32_driver_truncate,
     .stat = fat32_stat,
     .mkdir = fat32_mkdir,
     .rmdir = fat32_rmdir,

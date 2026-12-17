@@ -63,6 +63,8 @@ WGET_DST   = /bin/wget
 IFCONFIG_DST = /bin/ifconfig
 ROUTE_DST  = /bin/route
 NETSTAT_DST = /bin/netstat
+HOSTS_DST  = /bin/hosts
+RESOLVCONF_DST = /bin/resolvconf
 
 EDK2_DIR   = edk2
 OVMF_NEW   = $(EDK2_DIR)/Build/OvmfX64/NOOPT_VS2026/FV/OVMF.fd
@@ -101,9 +103,9 @@ USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(NOTEPAD_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) \
             $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) \
             $(PING_ELF) $(NSLOOKUP_ELF) $(DIG_ELF) $(WGET_ELF) $(IFCONFIG_ELF) \
-            $(ROUTE_ELF) $(NETSTAT_ELF)
+            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF)
 
-APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat tinycc
+APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc
 INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons sysroot
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
@@ -134,7 +136,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-font install-cjk install-icons install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
-        install-route install-netstat \
+        install-route install-netstat install-hosts install-resolvconf \
         tinycc-objects $(APP_NAMES) font cjk icons
 
 all: kernel
@@ -265,7 +267,7 @@ install-all: $(KERNEL) $(USER_ELFS) tinycc \
 	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
-	.WAIT install-route .WAIT install-netstat \
+	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf \
 	.WAIT install-sysroot .WAIT install-tinycc
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f $(OVMF_NEW) OVMF.fd
@@ -395,6 +397,16 @@ install-netstat: $(NETSTAT_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(NETSTAT_ELF) $(NETSTAT_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	cp -f $(NETSTAT_ELF) qemu/hda-contents/netstat.elf
+
+install-hosts: $(HOSTS_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(HOSTS_ELF) $(HOSTS_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(HOSTS_ELF) qemu/hda-contents/hosts.elf
+
+install-resolvconf: $(RESOLVCONF_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(RESOLVCONF_ELF) $(RESOLVCONF_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(RESOLVCONF_ELF) qemu/hda-contents/resolvconf.elf
 
 # ---- 虚拟网卡 ----
 NET              ?= 1

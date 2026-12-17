@@ -4,20 +4,36 @@
 #include <stdint.h>
 #include <errno.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <netdb.h>
 #include "netutil.h"
 
 #define WGET_READER_BUF 1024u
 #define WGET_BODY_BUF 2048u
+#define WGET_MAX_REDIRECTS 5
+#define WGET_DEFAULT_TIMEOUT_MS 10000
+#define WGET_DEFAULT_TRIES 3
 
 typedef struct http_reader
 {
     int fd;
+    int timeout_ms;
     uint8_t buf[WGET_READER_BUF];
     size_t pos;
     size_t len;
 } http_reader_t;
+
+static unsigned long long now_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (unsigned long long)ts.tv_sec * 1000ull +
+           (unsigned long long)ts.tv_nsec / 1000000ull;
+}
 
 static int ci_ncmp(const char *a, const char *b, size_t n)
 {
@@ -55,25 +71,38 @@ static int ci_contains(const char *haystack, const char *needle)
 
 static int hr_fill(http_reader_t *r)
 {
+    unsigned long long deadline =
+        now_ms() + (unsigned long long)r->timeout_ms;
+
     for (;;)
     {
         ssize_t n = recv(r->fd, r->buf, sizeof(r->buf), 0);
 
-        if (n < 0)
+        if (n > 0)
         {
-            if (errno == EINTR)
-                continue;
-            return -1;
+            r->pos = 0;
+            r->len = (size_t)n;
+            return 1;
         }
         if (n == 0)
             return 0;
-        r->pos = 0;
-        r->len = (size_t)n;
-        return 1;
+        if (errno == EINTR)
+            continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+        {
+            if (now_ms() >= deadline)
+            {
+                errno = ETIMEDOUT;
+                return -1;
+            }
+            sleep(10);
+            continue;
+        }
+        return -1;
     }
 }
 
-/* 返回 1=读到字节，0=EOF，-1=错误 */
+/* 返回 1=读到字节，0=EOF，-1=错误/超时 */
 static int hr_getc(http_reader_t *r, uint8_t *c)
 {
     if (r->pos >= r->len)
@@ -87,7 +116,6 @@ static int hr_getc(http_reader_t *r, uint8_t *c)
     return 1;
 }
 
-/* 读取最多 cap 字节；got 返回实际读取数 */
 static int hr_read(http_reader_t *r, void *dst, size_t cap, size_t *got)
 {
     uint8_t *p = (uint8_t *)dst;
@@ -119,7 +147,6 @@ static int hr_read(http_reader_t *r, void *dst, size_t cap, size_t *got)
     return 0;
 }
 
-/* 返回 1=读到一行，0=EOF，-1=错误或行过长 */
 static int hr_getline(http_reader_t *r, char *out, size_t cap)
 {
     size_t n = 0;
@@ -281,7 +308,7 @@ static int parse_url(const char *url, char *host, size_t host_cap,
 
 static int parse_status(const char *line)
 {
-    int code = 0;
+    int code;
 
     if (strncmp(line, "HTTP/", 5) != 0)
         return -1;
@@ -317,7 +344,13 @@ static int parse_size(const char *s, unsigned long *out)
     return 0;
 }
 
-static int read_chunked_body(http_reader_t *r)
+static int is_redirect_status(int status)
+{
+    return status == 301 || status == 302 || status == 303 ||
+           status == 307 || status == 308;
+}
+
+static int read_chunked_body(http_reader_t *r, int out_fd)
 {
     char line[256];
     uint8_t out[WGET_BODY_BUF];
@@ -357,7 +390,6 @@ static int read_chunked_body(http_reader_t *r)
             return -1;
         if (size == 0)
         {
-            /* 消费 trailer 直到空行 */
             for (;;)
             {
                 rc = hr_getline(r, line, sizeof(line));
@@ -374,7 +406,7 @@ static int read_chunked_body(http_reader_t *r)
 
             if (hr_read(r, out, want, &got) != 0 || got == 0)
                 return -1;
-            if (write_all(STDOUT_FILENO, out, got) != 0)
+            if (write_all(out_fd, out, got) != 0)
                 return -1;
             rem -= got;
         }
@@ -388,13 +420,114 @@ static int read_chunked_body(http_reader_t *r)
     }
 }
 
-int main(int argc, char *argv[])
+static int read_body(http_reader_t *r, int chunked, long content_length,
+                     int out_fd)
 {
-    char host[256];
-    char path[512];
+    uint8_t body[WGET_BODY_BUF];
+
+    if (chunked)
+        return read_chunked_body(r, out_fd);
+    if (content_length >= 0)
+    {
+        unsigned long rem = (unsigned long)content_length;
+
+        while (rem > 0)
+        {
+            size_t want = rem > sizeof(body) ? sizeof(body) : (size_t)rem;
+            size_t got = 0;
+
+            if (hr_read(r, body, want, &got) != 0)
+                return -1;
+            if (got == 0)
+                break;
+            if (write_all(out_fd, body, got) != 0)
+                return -1;
+            rem -= got;
+        }
+        return 0;
+    }
+    for (;;)
+    {
+        size_t got = 0;
+
+        if (hr_read(r, body, sizeof(body), &got) != 0)
+            return -1;
+        if (got == 0)
+            break;
+        if (write_all(out_fd, body, got) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int apply_redirect(char *host, size_t host_cap, uint16_t *port,
+                          char *path, size_t path_cap, const char *loc)
+{
+    char new_url[1024];
+    char nh[256];
+    char np[512];
+    uint16_t nport = 80;
+
+    if (strncmp(loc, "http://", 7) == 0)
+    {
+        if (parse_url(loc, nh, sizeof(nh), &nport, np, sizeof(np)) != 0)
+            return -1;
+        if (strlen(nh) >= host_cap || strlen(np) >= path_cap)
+            return -1;
+        strcpy(host, nh);
+        strcpy(path, np);
+        *port = nport;
+        return 0;
+    }
+    if (loc[0] == '/' && loc[1] == '/')
+    {
+        if (snprintf(new_url, sizeof(new_url), "http:%s", loc) >=
+            (int)sizeof(new_url))
+            return -1;
+        return apply_redirect(host, host_cap, port, path, path_cap,
+                              new_url);
+    }
+    if (loc[0] == '/')
+    {
+        if (strlen(loc) + 1 > path_cap)
+            return -1;
+        strcpy(path, loc);
+        return 0;
+    }
+    {
+        const char *slash = NULL;
+        const char *q;
+        size_t base_len;
+        size_t loc_len = strlen(loc);
+
+        for (q = path; *q != '\0'; q++)
+        {
+            if (*q == '/')
+                slash = q;
+        }
+        base_len = slash != NULL ? (size_t)(slash - path + 1) : 1u;
+        if (base_len + loc_len + 1 > path_cap)
+            return -1;
+        if (slash == NULL)
+        {
+            path[0] = '/';
+            memcpy(path + 1, loc, loc_len + 1);
+        }
+        else
+        {
+            memcpy(path + base_len, loc, loc_len + 1);
+        }
+        return 0;
+    }
+}
+
+/* 返回 0=已获取响应并写 body，1=需要跟随重定向，-1=可重试失败，-2=致命失败 */
+static int http_fetch_once(const char *host, uint16_t port, const char *path,
+                           int timeout_ms, const char *out_path,
+                           char *loc, size_t loc_cap, int *status_out)
+{
     char host_hdr[300];
     char req[1536];
-    uint16_t port = 80;
     struct addrinfo hints;
     struct addrinfo *ai = NULL;
     struct addrinfo *p;
@@ -405,18 +538,13 @@ int main(int argc, char *argv[])
     long content_length = -1;
     char line[1024];
     http_reader_t reader;
-    uint8_t body[WGET_BODY_BUF];
     int req_len;
+    int out_fd = STDOUT_FILENO;
+    int out_is_file = 0;
+    int connect_errno = 0;
 
-    if (argc != 2)
-    {
-        fprintf(stderr, "usage: wget http://host[:port][/path]\n");
-        exit(1);
-    }
-    if (parse_url(argv[1], host, sizeof(host), &port, path,
-                  sizeof(path)) != 0)
-        exit(1);
-
+    if (loc != NULL && loc_cap > 0)
+        loc[0] = '\0';
     if (port == 80)
         snprintf(host_hdr, sizeof(host_hdr), "%s", host);
     else
@@ -430,7 +558,9 @@ int main(int argc, char *argv[])
     if (rc != 0)
     {
         fprintf(stderr, "wget: %s: %s\n", host, gai_strerror(rc));
-        exit(1);
+        return (rc == EAI_NONAME || rc == EAI_FAMILY || rc == EAI_SERVICE)
+                   ? -2
+                   : -1;
     }
 
     for (p = ai; p != NULL; p = p->ai_next)
@@ -442,11 +572,13 @@ int main(int argc, char *argv[])
         ip_str(ntohl(sa->sin_addr.s_addr), ipbuf);
         fprintf(stderr, "wget: connecting %s (%s:%u)\n", host, ipbuf,
                 (unsigned)port);
-        fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        fd = socket(p->ai_family, p->ai_socktype | SOCK_NONBLOCK,
+                    p->ai_protocol);
         if (fd < 0)
             continue;
         if (connect(fd, p->ai_addr, p->ai_addrlen) == 0)
             break;
+        connect_errno = errno;
         fprintf(stderr, "wget: connect failed errno=%d\n", errno);
         close(fd);
         fd = -1;
@@ -454,8 +586,9 @@ int main(int argc, char *argv[])
     freeaddrinfo(ai);
     if (fd < 0)
     {
-        fprintf(stderr, "wget: failed to connect %s\n", host);
-        exit(1);
+        if (connect_errno == ENETUNREACH || connect_errno == ENODEV)
+            return -2;
+        return -1;
     }
 
     req_len = snprintf(req, sizeof(req),
@@ -470,30 +603,36 @@ int main(int argc, char *argv[])
     {
         fprintf(stderr, "wget: request too long\n");
         close(fd);
-        exit(1);
+        return -2;
     }
     if (send_all(fd, req, (size_t)req_len) != 0)
     {
-        fprintf(stderr, "wget: send failed errno=%d\n", errno);
+        int e = errno;
+
         close(fd);
-        exit(1);
+        errno = e;
+        return -1;
     }
 
     memset(&reader, 0, sizeof(reader));
     reader.fd = fd;
+    reader.timeout_ms = timeout_ms;
     rc = hr_getline(&reader, line, sizeof(line));
     if (rc <= 0)
     {
+        int e = errno != 0 ? errno : ETIMEDOUT;
+
         fprintf(stderr, "wget: empty response\n");
         close(fd);
-        exit(1);
+        errno = e;
+        return -1;
     }
     status = parse_status(line);
     if (status < 0)
     {
         fprintf(stderr, "wget: bad HTTP response\n");
         close(fd);
-        exit(1);
+        return -1;
     }
     fprintf(stderr, "wget: %s\n", line);
 
@@ -504,7 +643,7 @@ int main(int argc, char *argv[])
         {
             fprintf(stderr, "wget: bad response headers\n");
             close(fd);
-            exit(1);
+            return -1;
         }
         if (rc == 0 || line[0] == '\0')
             break;
@@ -520,67 +659,196 @@ int main(int argc, char *argv[])
             if (ci_contains(line + 18, "chunked"))
                 chunked = 1;
         }
+        else if (ci_ncmp(line, "Location:", 9) == 0)
+        {
+            const char *v = line + 9;
+
+            while (*v == ' ' || *v == '\t')
+                v++;
+            if (loc != NULL && loc_cap > 0)
+            {
+                size_t n = strlen(v);
+
+                if (n >= loc_cap)
+                    n = loc_cap - 1;
+                memcpy(loc, v, n);
+                loc[n] = '\0';
+            }
+        }
     }
 
-    if (chunked)
+    if (is_redirect_status(status) && loc != NULL && loc[0] != '\0')
     {
-        if (read_chunked_body(&reader) != 0)
+        close(fd);
+        return 1;
+    }
+
+    if (out_path != NULL && strcmp(out_path, "-") != 0)
+    {
+        out_fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (out_fd < 0)
         {
-            fprintf(stderr, "wget: chunked body read failed\n");
+            fprintf(stderr, "wget: cannot open %s errno=%d\n", out_path,
+                    errno);
             close(fd);
+            return -2;
+        }
+        out_is_file = 1;
+    }
+
+    if (read_body(&reader, chunked, content_length, out_fd) != 0)
+    {
+        fprintf(stderr, "wget: body read failed errno=%d\n", errno);
+        if (out_is_file)
+            close(out_fd);
+        close(fd);
+        return -1;
+    }
+    if (out_is_file)
+        close(out_fd);
+    close(fd);
+    *status_out = status;
+    return 0;
+}
+
+static void usage(void)
+{
+    fprintf(stderr,
+            "usage: wget [-O file] [-T timeout_sec] [-t tries] "
+            "http://host[:port][/path]\n");
+}
+
+int main(int argc, char *argv[])
+{
+    char host[256];
+    char path[512];
+    char next_host[256];
+    char next_path[512];
+    uint16_t port = 80;
+    uint16_t next_port = 80;
+    const char *url = NULL;
+    const char *out_path = NULL;
+    int timeout_ms = WGET_DEFAULT_TIMEOUT_MS;
+    int tries = WGET_DEFAULT_TRIES;
+    int redirects = 0;
+    int argi;
+
+    for (argi = 1; argi < argc; argi++)
+    {
+        const char *a = argv[argi];
+
+        if (strcmp(a, "-O") == 0)
+        {
+            if (argi + 1 >= argc)
+            {
+                usage();
+                exit(1);
+            }
+            out_path = argv[++argi];
+        }
+        else if (strncmp(a, "-O", 2) == 0 && a[2] != '\0')
+        {
+            out_path = a + 2;
+        }
+        else if (strcmp(a, "-T") == 0)
+        {
+            unsigned long v;
+
+            if (argi + 1 >= argc ||
+                parse_size(argv[++argi], &v) != 0 || v == 0 ||
+                v > 120)
+            {
+                fprintf(stderr, "wget: bad timeout\n");
+                exit(1);
+            }
+            timeout_ms = (int)(v * 1000u);
+        }
+        else if (strcmp(a, "-t") == 0)
+        {
+            unsigned long v;
+
+            if (argi + 1 >= argc ||
+                parse_size(argv[++argi], &v) != 0 || v == 0 || v > 10)
+            {
+                fprintf(stderr, "wget: bad tries\n");
+                exit(1);
+            }
+            tries = (int)v;
+        }
+        else if (a[0] == '-')
+        {
+            usage();
+            exit(1);
+        }
+        else if (url == NULL)
+        {
+            url = a;
+        }
+        else
+        {
+            usage();
             exit(1);
         }
     }
-    else if (content_length >= 0)
+    if (url == NULL)
     {
-        unsigned long rem = (unsigned long)content_length;
-
-        while (rem > 0)
-        {
-            size_t want = rem > sizeof(body) ? sizeof(body) : (size_t)rem;
-            size_t got = 0;
-
-            if (hr_read(&reader, body, want, &got) != 0)
-            {
-                fprintf(stderr, "wget: body read failed errno=%d\n", errno);
-                close(fd);
-                exit(1);
-            }
-            if (got == 0)
-                break;
-            if (write_all(STDOUT_FILENO, body, got) != 0)
-            {
-                fprintf(stderr, "wget: write failed\n");
-                close(fd);
-                exit(1);
-            }
-            rem -= got;
-        }
+        usage();
+        exit(1);
     }
-    else
+    if (parse_url(url, host, sizeof(host), &port, path, sizeof(path)) != 0)
+        exit(1);
+
+    for (;;)
     {
-        for (;;)
+        int attempt;
+        int result = -1;
+        int status = 0;
+        char loc[512];
+
+        for (attempt = 1; attempt <= tries; attempt++)
         {
-            size_t got = 0;
-
-            if (hr_read(&reader, body, sizeof(body), &got) != 0)
-            {
-                fprintf(stderr, "wget: body read failed errno=%d\n", errno);
-                close(fd);
-                exit(1);
-            }
-            if (got == 0)
+            result = http_fetch_once(host, port, path, timeout_ms, out_path,
+                                     loc, sizeof(loc), &status);
+            if (result == 0)
                 break;
-            if (write_all(STDOUT_FILENO, body, got) != 0)
+            if (result == 1 || result == -2)
+                break;
+            fprintf(stderr, "wget: try %d/%d failed\n", attempt, tries);
+            if (attempt < tries)
+                sleep(200);
+        }
+        if (result == -2)
+            exit(1);
+        if (result < 0)
+        {
+            fprintf(stderr, "wget: giving up after %d tries\n", tries);
+            exit(1);
+        }
+        if (result == 1)
+        {
+            if (redirects >= WGET_MAX_REDIRECTS)
             {
-                fprintf(stderr, "wget: write failed\n");
-                close(fd);
+                fprintf(stderr, "wget: too many redirects\n");
                 exit(1);
             }
+            redirects++;
+            strcpy(next_host, host);
+            strcpy(next_path, path);
+            next_port = port;
+            if (apply_redirect(next_host, sizeof(next_host), &next_port,
+                               next_path, sizeof(next_path), loc) != 0)
+            {
+                fprintf(stderr, "wget: bad redirect '%s'\n", loc);
+                exit(1);
+            }
+            strcpy(host, next_host);
+            strcpy(path, next_path);
+            port = next_port;
+            fprintf(stderr, "wget: redirect %d -> http://%s:%u%s\n",
+                    redirects, host, (unsigned)port, path);
+            continue;
         }
+        exit((status >= 200 && status < 300) ? 0 : 1);
     }
-
-    close(fd);
-    exit((status >= 200 && status < 300) ? 0 : 1);
     return 0;
 }

@@ -18,6 +18,8 @@ WGET_ELF = $(BUILD_DIR)/wget.elf
 IFCONFIG_ELF = $(BUILD_DIR)/ifconfig.elf
 ROUTE_ELF = $(BUILD_DIR)/route.elf
 NETSTAT_ELF = $(BUILD_DIR)/netstat.elf
+HOSTS_ELF = $(BUILD_DIR)/hosts.elf
+RESOLVCONF_ELF = $(BUILD_DIR)/resolvconf.elf
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -86,3 +88,11 @@ $(ROUTE_ELF): $(BUILD_DIR)/cmd/route.o $(CRT0) $(LIBC_A) $(USER_LD)
 $(NETSTAT_ELF): $(BUILD_DIR)/cmd/netstat.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/netstat.o -T $(USER_LD)
+
+$(HOSTS_ELF): $(BUILD_DIR)/cmd/hosts.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/hosts.o -T $(USER_LD)
+
+$(RESOLVCONF_ELF): $(BUILD_DIR)/cmd/resolvconf.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/resolvconf.o -T $(USER_LD)
