@@ -50,6 +50,7 @@
 #define SYS_TIME_MS 45
 #define SYS_DUP 46
 #define SYS_YIELD 47
+#define SYS_SHUTDOWN 48
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1
@@ -71,6 +72,7 @@
 
 #define AF_UNIX 1
 #define AF_INET 2
+#define SOCK_STREAM 1
 #define SOCK_SEQPACKET 5
 #define SOCK_DGRAM 2
 #define SOCK_NONBLOCK 0x800
@@ -103,5 +105,7 @@
 #define EMSGSIZE 90
 #define EDESTADDRREQ 89
 #define ENOTCONN 107
+#define ECONNRESET 104
+#define ECONNREFUSED 111
 
 #endif

@@ -2,6 +2,7 @@
 #include <abi.h>
 #include <kernel/fs/sock.h>
 #include <kernel/memory/heap.h>
+#include <kernel/net/tcp.h>
 #include <kernel/net/udp.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
@@ -40,6 +41,7 @@ typedef struct sock_end
     struct sock_end *pending[SOCK_MAX_BACKLOG]; /* listen 队列里的对端 */
     int npending;
     udp_pcb_t *udp; /* AF_INET/SOCK_DGRAM 端点；非 NULL 时走 UDP 路径 */
+    tcp_pcb_t *tcp; /* AF_INET/SOCK_STREAM 端点；非 NULL 时走 TCP 路径 */
 } sock_end_t;
 
 typedef struct sock_listener
@@ -85,10 +87,20 @@ static int64_t sock_read(vfs_file_t *f, void *buf, uint64_t len)
     uint32_t n;
     sock_msg_t *m;
 
-    if (e == NULL || buf == NULL || e->sh == NULL)
+    if (e == NULL || buf == NULL)
         return VFS_ERR_INVAL;
     if (len == 0)
         return 0;
+    if (e->tcp != NULL)
+    {
+        int rc = tcp_recv(e->tcp, buf,
+                          len > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)len,
+                          (f->flags & VFS_O_NONBLOCK) != 0);
+
+        return rc < 0 ? rc : (int64_t)rc;
+    }
+    if (e->sh == NULL)
+        return VFS_ERR_INVAL;
     sh = e->sh;
     peer = (uint32_t)(1 - e->dir);
     flags = spin_lock_irqsave(&sh->lock);
@@ -117,10 +129,19 @@ static int64_t sock_write(vfs_file_t *f, const void *buf, uint64_t len)
     uint32_t d;
     uint32_t peer;
 
-    if (e == NULL || buf == NULL || e->sh == NULL)
+    if (e == NULL || buf == NULL)
         return VFS_ERR_INVAL;
     if (len == 0)
         return 0;
+    if (e->tcp != NULL)
+    {
+        int rc = tcp_send(e->tcp, buf,
+                          len > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)len);
+
+        return rc < 0 ? rc : (int64_t)rc;
+    }
+    if (e->sh == NULL)
+        return VFS_ERR_INVAL;
     if (len > SOCK_MSG_MAX)
         return VFS_ERR_INVAL;
     sh = e->sh;
@@ -161,6 +182,13 @@ static int sock_close(vfs_file_t *f)
     {
         e->udp->close(e->udp);
         e->udp = NULL;
+        kfree(e);
+        return VFS_OK;
+    }
+    if (e->tcp != NULL)
+    {
+        tcp_close(e->tcp);
+        e->tcp = NULL;
         kfree(e);
         return VFS_OK;
     }
@@ -331,7 +359,8 @@ int sock_bind(vfs_file_t *f, const char *name)
     if (f == NULL || f->drv != &sock_driver || name == NULL)
         return VFS_ERR_INVAL;
     e = (sock_end_t *)f->priv;
-    if (e == NULL || e->sh != NULL || e->listening || e->name[0] != '\0')
+    if (e == NULL || e->tcp != NULL || e->sh != NULL || e->listening ||
+        e->name[0] != '\0')
         return VFS_ERR_INVAL;
     while (name[len] != '\0' && len < SOCK_NAME_MAX)
         len++;
@@ -375,7 +404,11 @@ int sock_listen(vfs_file_t *f, int backlog)
     if (f == NULL || f->drv != &sock_driver)
         return VFS_ERR_INVAL;
     e = (sock_end_t *)f->priv;
-    if (e == NULL || e->sh != NULL || e->name[0] == '\0')
+    if (e == NULL)
+        return VFS_ERR_INVAL;
+    if (e->tcp != NULL)
+        return tcp_listen(e->tcp, backlog);
+    if (e->sh != NULL || e->name[0] == '\0')
         return VFS_ERR_INVAL;
     if (backlog < 1)
         backlog = 1;
@@ -398,7 +431,11 @@ int sock_accept(vfs_file_t *f, vfs_file_t **out)
         return VFS_ERR_INVAL;
     *out = NULL;
     e = (sock_end_t *)f->priv;
-    if (e == NULL || !e->listening)
+    if (e == NULL)
+        return VFS_ERR_INVAL;
+    if (e->tcp != NULL)
+        return sock_tcp_accept(f, out);
+    if (!e->listening)
         return VFS_ERR_INVAL;
 
     flags = spin_lock_irqsave(&g_sock_lock);
@@ -436,7 +473,8 @@ int sock_connect(vfs_file_t *f, const char *name)
     if (f == NULL || f->drv != &sock_driver || name == NULL)
         return VFS_ERR_INVAL;
     e = (sock_end_t *)f->priv;
-    if (e == NULL || e->udp != NULL || e->sh != NULL || e->listening)
+    if (e == NULL || e->udp != NULL || e->tcp != NULL || e->sh != NULL ||
+        e->listening)
         return VFS_ERR_INVAL;
 
     flags = spin_lock_irqsave(&g_sock_lock);
@@ -488,21 +526,35 @@ static int64_t sock_unix_xfer_rc(int64_t rc)
     }
 }
 
-/* 已连接 socket 的 send()：UDP 使用 connect 记录的对端，UNIX 使用消息队列。 */
+/* 已连接 socket 的 send()：TCP 使用连接，UDP 使用 connect 记录的对端，
+ * UNIX 使用消息队列。 */
 int64_t sock_send(vfs_file_t *f, const void *data, uint64_t len, int flags)
 {
     sock_end_t *e;
 
     (void)flags; /* 当前不支持 MSG_DONTWAIT/MSG_NOSIGNAL 等标志。 */
 
-    if (f == NULL || f->drv != &sock_driver || data == NULL || len == 0)
+    if (f == NULL || f->drv != &sock_driver || data == NULL)
         return -EINVAL;
-    if (len > SOCK_MSG_MAX)
-        return -EMSGSIZE;
+    if (len == 0)
+        return 0;
 
     e = (sock_end_t *)f->priv;
     if (e == NULL)
         return -EINVAL;
+
+    if (e->tcp != NULL)
+    {
+        int rc;
+
+        if (len > 0xFFFFFFFFu)
+            return -EMSGSIZE;
+        rc = tcp_send(e->tcp, data, (uint32_t)len);
+        return rc < 0 ? rc : (int64_t)rc;
+    }
+
+    if (len > SOCK_MSG_MAX)
+        return -EMSGSIZE;
 
     if (e->udp != NULL)
     {
@@ -521,14 +573,21 @@ int64_t sock_recv(vfs_file_t *f, void *buf, uint64_t cap, int flags)
 {
     sock_end_t *e;
 
-    (void)flags;
-
     if (f == NULL || f->drv != &sock_driver || buf == NULL || cap == 0)
         return -EINVAL;
 
     e = (sock_end_t *)f->priv;
     if (e == NULL)
         return -EINVAL;
+
+    if (e->tcp != NULL)
+    {
+        uint32_t n = cap > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)cap;
+        int nonblock = (f->flags & VFS_O_NONBLOCK) != 0 || (flags & 0x40) != 0;
+        int rc = tcp_recv(e->tcp, buf, n, nonblock);
+
+        return rc < 0 ? rc : (int64_t)rc;
+    }
 
     if (e->udp != NULL)
     {
@@ -621,4 +680,158 @@ int64_t sock_udp_recvfrom(vfs_file_t *f, void *buf, uint32_t cap,
     if (e == NULL || e->udp == NULL)
         return -EINVAL;
     return e->udp->recvfrom(e->udp, buf, cap, src_ip_be, src_port_host);
+}
+
+int sock_is_tcp(vfs_file_t *f)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver || f->priv == NULL)
+        return 0;
+    e = (sock_end_t *)f->priv;
+    return e->tcp != NULL;
+}
+
+int sock_tcp_create(int flags, vfs_file_t **out)
+{
+    sock_end_t *e;
+    vfs_file_t *f;
+
+    if (out == NULL)
+        return VFS_ERR_INVAL;
+    *out = NULL;
+    e = sock_end_new();
+    if (e == NULL)
+        return VFS_ERR_NOMEM;
+    e->tcp = tcp_pcb_alloc();
+    if (e->tcp == NULL)
+    {
+        kfree(e);
+        return VFS_ERR_NOMEM;
+    }
+    f = sock_file_new(e, flags);
+    if (f == NULL)
+    {
+        tcp_pcb_free(e->tcp);
+        kfree(e);
+        return VFS_ERR_NOMEM;
+    }
+    *out = f;
+    return VFS_OK;
+}
+
+int sock_tcp_bind(vfs_file_t *f, uint16_t port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->tcp == NULL)
+        return -EINVAL;
+    return tcp_bind(e->tcp, port_host);
+}
+
+int sock_tcp_listen(vfs_file_t *f, int backlog)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->tcp == NULL)
+        return -EINVAL;
+    return tcp_listen(e->tcp, backlog);
+}
+
+int sock_tcp_accept(vfs_file_t *f, vfs_file_t **out)
+{
+    sock_end_t *e;
+    sock_end_t *ce;
+    tcp_pcb_t *child = NULL;
+    vfs_file_t *nf;
+    int nonblock;
+    int rc;
+
+    if (f == NULL || f->drv != &sock_driver || out == NULL)
+        return -EINVAL;
+    *out = NULL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->tcp == NULL)
+        return -EINVAL;
+    nonblock = (f->flags & VFS_O_NONBLOCK) != 0;
+    rc = tcp_accept(e->tcp, &child, nonblock);
+    if (rc != 0)
+        return rc;
+    ce = sock_end_new();
+    if (ce == NULL)
+    {
+        tcp_close(child);
+        return -ENOMEM;
+    }
+    ce->tcp = child;
+    nf = sock_file_new(ce, f->flags & VFS_O_NONBLOCK);
+    if (nf == NULL)
+    {
+        ce->tcp = NULL;
+        tcp_close(child);
+        kfree(ce);
+        return -ENOMEM;
+    }
+    *out = nf;
+    return 0;
+}
+
+int sock_tcp_connect(vfs_file_t *f, uint32_t ip_be, uint16_t port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->tcp == NULL)
+        return -EINVAL;
+    return tcp_connect(e->tcp, ip_be, port_host);
+}
+
+int sock_tcp_shutdown(vfs_file_t *f, int how)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->tcp == NULL)
+        return -EINVAL;
+    if (how == 0)
+        return tcp_shutdown(e->tcp, TCP_SHUT_RD);
+    if (how == 1)
+        return tcp_shutdown(e->tcp, TCP_SHUT_WR);
+    if (how == 2)
+        return tcp_shutdown(e->tcp, TCP_SHUT_RDWR);
+    return -EINVAL;
+}
+
+int sock_tcp_peer(vfs_file_t *f, uint32_t *ip_be, uint16_t *port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->tcp == NULL)
+        return -EINVAL;
+    return tcp_peer_info(e->tcp, ip_be, port_host);
+}
+
+int sock_tcp_local(vfs_file_t *f, uint32_t *ip_be, uint16_t *port_host)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->tcp == NULL)
+        return -EINVAL;
+    return tcp_local_info(e->tcp, ip_be, port_host);
 }

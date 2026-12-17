@@ -4,6 +4,7 @@
 #include <kernel/net/net_stack.h>
 #include <kernel/net/icmp.h>
 #include <kernel/net/udp.h>
+#include <kernel/net/tcp.h>
 #include <kernel/net/netdev.h>
 
 /* ---- 字节序与校验和 ---- */
@@ -151,6 +152,11 @@ static void ipv4_method_on_frame(cs_ipv4_t *self, netdev_t *dev, uint8_t *f,
     else if (f[23] == IPV4_PROTO_UDP)
     {
         udp_on_frame(dev, f, src, ETH_HDR_LEN + ihl,
+                     (uint16_t)(total - ihl));
+    }
+    else if (f[23] == IPV4_PROTO_TCP)
+    {
+        tcp_on_frame(dev, f, src, (uint16_t)(ETH_HDR_LEN + ihl),
                      (uint16_t)(total - ihl));
     }
 }

@@ -9,6 +9,7 @@ static void net_stack_method_init(cs_net_stack_t *self)
     cs_ipv4_init(&self->ipv4);
     cs_icmp_init(&self->icmp);
     cs_udp_init(&self->udp);
+    cs_tcp_init(&self->tcp);
 }
 
 static void net_stack_method_input(cs_net_stack_t *self, netdev_t *dev,

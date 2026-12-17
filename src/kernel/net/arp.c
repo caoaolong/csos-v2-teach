@@ -7,6 +7,7 @@
 #include <kernel/net/net_input.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
+#include <kernel/tsc.h>
 #include <kernel/serial.h>
 #include <kernel/spinlock.h>
 #include <arp.h>
@@ -202,6 +203,8 @@ static int arp_method_resolve(cs_arp_t *self, struct netdev *dev,
     uint8_t req[ARP_FRAME_LEN];
     uint64_t start;
     uint64_t last_send;
+    uint64_t timeout_us = (uint64_t)ARP_RESOLVE_TIMEOUT_MS * 1000ull;
+    uint64_t retry_us = (uint64_t)ARP_RESOLVE_RETRY_MS * 1000ull;
     uint32_t i;
 
     if (dev == NULL || mac_out == NULL)
@@ -213,22 +216,25 @@ static int arp_method_resolve(cs_arp_t *self, struct netdev *dev,
     if (net_send_frame(dev, req, sizeof(req)) < 0)
         return -1;
 
-    start = uptime_ms();
+    start = monotonic_us();
     last_send = start;
     for (i = 0; i < 3000000u; i++)
     {
+        uint64_t now;
+
         net_input_tick(dev);
         if (self->lookup(self, ip_be, mac_out) == 0)
             return 0;
-        if (uptime_ms() - start >= ARP_RESOLVE_TIMEOUT_MS)
+        now = monotonic_us();
+        if (now - start >= timeout_us)
         {
             log_failure("ARP", "resolve: timeout after %llu ms, %u iters\n",
-                        (unsigned long long)(uptime_ms() - start), i);
+                        (unsigned long long)((now - start) / 1000ull), i);
             break;
         }
-        if (uptime_ms() - last_send >= ARP_RESOLVE_RETRY_MS)
+        if (now - last_send >= retry_us)
         {
-            last_send = uptime_ms();
+            last_send = now;
             if (net_send_frame(dev, req, sizeof(req)) < 0)
                 return -1;
         }

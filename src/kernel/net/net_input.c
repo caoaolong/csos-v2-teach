@@ -5,7 +5,12 @@
 #include <kernel/net/net_stack.h>
 #include <kernel/net/netdev.h>
 #include <kernel/net/ipv4.h>
+#include <kernel/net/tcp.h>
 #include <kernel/tsc.h>
+#include <kernel/spinlock.h>
+
+static spinlock_t g_net_input_lock = SPINLOCK_INIT;
+static uint8_t g_net_input_frame[NET_FRAME_MAX];
 
 static uint16_t eth_method_type(cs_eth_t *self, const uint8_t *frame)
 {
@@ -54,22 +59,28 @@ void net_input_on_frame(netdev_t *dev, uint8_t *f, uint64_t n,
 
 void net_input_tick(netdev_t *dev)
 {
-    uint8_t f[NET_FRAME_MAX];
     uint32_t k;
     uint64_t rx_us;
+    uint64_t lock_flags;
 
     if (dev == NULL)
         return;
+    /* 串行化收帧路径：同一个静态帧缓冲不能被定时器中断/其他 CPU 的
+     * net_input_tick 重入覆盖；回调内部没有再次调用 net_input_tick。 */
+    lock_flags = spin_lock_irqsave(&g_net_input_lock);
     net_poll_rx(dev);
     for (k = 0; k < NET_INPUT_BUDGET; k++)
     {
-        int64_t n = net_recv_frame(dev, f, sizeof(f));
+        int64_t n = net_recv_frame(dev, g_net_input_frame,
+                                   sizeof(g_net_input_frame));
 
         if (n < 0)
             break;
-        if (n > (int64_t)sizeof(f))
+        if (n > (int64_t)sizeof(g_net_input_frame))
             continue; /* 截断帧无法处理，丢掉 */
         rx_us = monotonic_us(); /* 入协议栈前打时间戳 */
-        net_input_on_frame(dev, f, (uint64_t)n, rx_us);
+        net_input_on_frame(dev, g_net_input_frame, (uint64_t)n, rx_us);
     }
+    tcp_tick();
+    spin_unlock_irqrestore(&g_net_input_lock, lock_flags);
 }

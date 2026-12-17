@@ -78,6 +78,12 @@ struct sockaddr_un
 #define MSG_NOSIGNAL 0x4000
 #define MSG_TRUNC 0x20
 
+#ifndef SHUT_RD
+#define SHUT_RD 0
+#define SHUT_WR 1
+#define SHUT_RDWR 2
+#endif
+
 static inline uint16_t htons(uint16_t value)
 {
     return (uint16_t)((value << 8) | (value >> 8));

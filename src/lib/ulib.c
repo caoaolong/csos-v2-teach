@@ -515,10 +515,14 @@ ssize_t recv(int fd, void *buf, size_t len, int flags)
 
 int shutdown(int fd, int how)
 {
-    (void)fd;
-    (void)how;
-    errno = ENOTSUP;
-    return -1;
+    long r = syscall2(SYS_SHUTDOWN, (long)fd, (long)how);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int setsockopt(int fd, int level, int optname, const void *optval,

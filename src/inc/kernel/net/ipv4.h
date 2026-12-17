@@ -9,6 +9,7 @@
 
 #define IPV4_HDR_LEN 20u
 #define IPV4_PROTO_ICMP 1u
+#define IPV4_PROTO_TCP 6u
 #define IPV4_PROTO_UDP 17u
 #define NET_FRAME_MAX 2048u
 

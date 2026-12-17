@@ -112,6 +112,11 @@ static void do_sys_write(exception_frame_t *frame)
             break;
         if (n < 0)
         {
+            if (sock_is_tcp(f))
+            {
+                err = (int)(-n);
+                break;
+            }
             err = EIO;
             break;
         }
@@ -806,6 +811,11 @@ static void do_sys_read(exception_frame_t *frame)
             break;
         if (n < 0)
         {
+            if (sock_is_tcp(f))
+            {
+                err = (int)(-n);
+                break;
+            }
             err = EIO;
             break;
         }
@@ -1459,6 +1469,10 @@ static void do_sys_socket(exception_frame_t *frame)
     {
         rc = sock_udp_create((type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0, &f);
     }
+    else if (domain == AF_INET && (type & 0xFu) == SOCK_STREAM)
+    {
+        rc = sock_tcp_create((type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0, &f);
+    }
     else if (domain == AF_UNIX && (type & 0xFu) == SOCK_SEQPACKET)
     {
         rc = sock_socket((type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0, &f);
@@ -1535,7 +1549,10 @@ static void do_sys_bind(exception_frame_t *frame)
             return;
         }
         port_host = net_rd16((const uint8_t *)&kaddr.in.sin_port);
-        rc = sock_udp_bind(f, port_host);
+        if (sock_is_tcp(f))
+            rc = sock_tcp_bind(f, port_host);
+        else
+            rc = sock_udp_bind(f, port_host);
         frame->rax = (uint64_t)(int64_t)rc;
         return;
     }
@@ -1567,6 +1584,13 @@ static void do_sys_listen(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
+    if (sock_is_tcp(f))
+    {
+        int rc = sock_tcp_listen(f, (int)frame->rsi);
+
+        frame->rax = rc == 0 ? 0 : (uint64_t)(int64_t)rc;
+        return;
+    }
     frame->rax = sock_rc_to_errno(sock_listen(f, (int)frame->rsi));
 }
 
@@ -1582,11 +1606,23 @@ static void do_sys_accept(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    rc = sock_accept(f, &nf);
-    if (rc != VFS_OK)
+    if (sock_is_tcp(f))
     {
-        frame->rax = sock_rc_to_errno(rc);
-        return;
+        rc = sock_tcp_accept(f, &nf);
+        if (rc != 0)
+        {
+            frame->rax = (uint64_t)(int64_t)rc;
+            return;
+        }
+    }
+    else
+    {
+        rc = sock_accept(f, &nf);
+        if (rc != VFS_OK)
+        {
+            frame->rax = sock_rc_to_errno(rc);
+            return;
+        }
     }
     fd = fd_install(nf);
     if (fd < 0)
@@ -1655,6 +1691,7 @@ static void do_sys_connect(exception_frame_t *frame)
     if (family == AF_INET)
     {
         uint16_t port_host;
+        uint32_t dst_ip_be;
         int rc;
 
         if (addrlen < sizeof(struct sockaddr_in))
@@ -1663,7 +1700,11 @@ static void do_sys_connect(exception_frame_t *frame)
             return;
         }
         port_host = net_rd16((const uint8_t *)&kaddr.in.sin_port);
-        rc = sock_udp_connect(f, kaddr.in.sin_addr.s_addr, port_host);
+        dst_ip_be = net_rd32((const uint8_t *)&kaddr.in.sin_addr);
+        if (sock_is_tcp(f))
+            rc = sock_tcp_connect(f, dst_ip_be, port_host);
+        else
+            rc = sock_udp_connect(f, dst_ip_be, port_host);
         frame->rax = (uint64_t)(int64_t)rc;
         return;
     }
@@ -1684,15 +1725,22 @@ static void do_sys_sendto(exception_frame_t *frame)
     uint8_t *kbuf;
     uint16_t port_host = 0;
     int64_t rc;
+    int is_tcp;
 
-    if (len == 0 || len > SOCK_MSG_MAX || !user_range_ok(ubuf, len))
+    f = fd_get((int)frame->rdi);
+    if (f == NULL)
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-
-    f = fd_get((int)frame->rdi);
-    if (f == NULL)
+    if (len == 0)
+    {
+        frame->rax = 0;
+        return;
+    }
+    is_tcp = sock_is_tcp(f);
+    if (len > (is_tcp ? 65536u : (uint64_t)SOCK_MSG_MAX) ||
+        len > 0x7FFFFFFFu || !user_range_ok(ubuf, len))
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -1725,9 +1773,10 @@ static void do_sys_sendto(exception_frame_t *frame)
 
     if (has_dest)
     {
+        uint32_t dst_ip_be = net_rd32((const uint8_t *)&dst.sin_addr);
+
         port_host = net_rd16((const uint8_t *)&dst.sin_port);
-        rc = sock_udp_sendto(f, kbuf, (uint32_t)len, dst.sin_addr.s_addr,
-                             port_host);
+        rc = sock_udp_sendto(f, kbuf, (uint32_t)len, dst_ip_be, port_host);
     }
     else
     {
@@ -1796,7 +1845,17 @@ static void do_sys_recvfrom(exception_frame_t *frame)
 
     if (want_src)
     {
-        rc = sock_udp_recvfrom(f, kbuf, kcap, &src_ip_be, &src_port_host);
+        if (sock_is_tcp(f))
+        {
+            rc = sock_recv(f, kbuf, kcap, (int)frame->rcx);
+            if (rc >= 0)
+                (void)sock_tcp_peer(f, &src_ip_be, &src_port_host);
+        }
+        else
+        {
+            rc = sock_udp_recvfrom(f, kbuf, kcap, &src_ip_be,
+                                   &src_port_host);
+        }
     }
     else
     {
@@ -1813,7 +1872,7 @@ static void do_sys_recvfrom(exception_frame_t *frame)
         {
             kernel_memset(&src, 0, sizeof(src));
             src.sin_family = AF_INET;
-            src.sin_addr.s_addr = src_ip_be;
+            net_wr32((uint8_t *)&src.sin_addr, src_ip_be);
             net_wr16((uint8_t *)&src.sin_port, src_port_host);
 
             out_addrlen = sizeof(src);
@@ -1835,7 +1894,26 @@ static void do_sys_yield(exception_frame_t *frame)
     frame->rax = 0;
 }
 
-static const sys_fn_t g_sys_table[SYS_YIELD + 1] = {
+static void do_sys_shutdown(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+    int rc;
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (!sock_is_tcp(f))
+    {
+        frame->rax = (uint64_t)-ENOTSUP;
+        return;
+    }
+    rc = sock_tcp_shutdown(f, (int)frame->rsi);
+    frame->rax = rc == 0 ? 0 : (uint64_t)(int64_t)rc;
+}
+
+static const sys_fn_t g_sys_table[SYS_SHUTDOWN + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -1882,6 +1960,7 @@ static const sys_fn_t g_sys_table[SYS_YIELD + 1] = {
     [SYS_TIME_MS] = do_sys_time_ms,
     [SYS_DUP] = do_sys_dup,
     [SYS_YIELD] = do_sys_yield,
+    [SYS_SHUTDOWN] = do_sys_shutdown,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

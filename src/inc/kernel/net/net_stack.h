@@ -8,6 +8,7 @@
 #include <kernel/net/icmp.h>
 #include <kernel/net/ipv4.h>
 #include <kernel/net/netdev.h>
+#include <kernel/net/tcp.h>
 #include <kernel/net/udp.h>
 
 typedef struct cs_net_stack cs_net_stack_t;
@@ -20,6 +21,7 @@ struct cs_net_stack
     cs_ipv4_t ipv4;
     cs_icmp_t icmp;
     cs_udp_t udp;
+    cs_tcp_t tcp;
 
     void (*init)(cs_net_stack_t *self);
     void (*input)(cs_net_stack_t *self, netdev_t *dev, uint8_t *frame,
@@ -40,5 +42,6 @@ void net_stack_poll(netdev_t *dev);
 #define g_ipv4 (g_net_stack.ipv4)
 #define g_icmp (g_net_stack.icmp)
 #define g_udp (g_net_stack.udp)
+#define g_tcp (g_net_stack.tcp)
 
 #endif
