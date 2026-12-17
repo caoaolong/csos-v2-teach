@@ -365,6 +365,43 @@ static void do_sys_rename(exception_frame_t *frame)
     frame->rax = vfs_rc_to_errno(vfs_rename(kfrom, kto));
 }
 
+static void do_sys_truncate(exception_frame_t *frame)
+{
+    char kpath[VFS_PATH_MAX];
+    int64_t len = (int64_t)frame->rsi;
+
+    if (len < 0)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_truncate(kpath, (uint64_t)len));
+}
+
+static void do_sys_ftruncate(exception_frame_t *frame)
+{
+    vfs_file_t *f;
+    int64_t len = (int64_t)frame->rsi;
+
+    if (len < 0)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    f = fd_get((int)frame->rdi);
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_ftruncate(f, (uint64_t)len));
+}
+
 static void do_sys_stat(exception_frame_t *frame)
 {
     char kpath[VFS_PATH_MAX];
@@ -2036,7 +2073,7 @@ static void do_sys_shutdown(exception_frame_t *frame)
     frame->rax = rc == 0 ? 0 : (uint64_t)(int64_t)rc;
 }
 
-static const sys_fn_t g_sys_table[SYS_NETSTAT_UDP + 1] = {
+static const sys_fn_t g_sys_table[SYS_FTRUNCATE + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2088,6 +2125,8 @@ static const sys_fn_t g_sys_table[SYS_NETSTAT_UDP + 1] = {
     [SYS_DHCP_INFO] = do_sys_dhcp_info,
     [SYS_NETSTAT_TCP] = do_sys_netstat_tcp,
     [SYS_NETSTAT_UDP] = do_sys_netstat_udp,
+    [SYS_TRUNCATE] = do_sys_truncate,
+    [SYS_FTRUNCATE] = do_sys_ftruncate,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

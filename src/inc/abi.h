@@ -55,6 +55,8 @@
 #define SYS_DHCP_INFO 50
 #define SYS_NETSTAT_TCP 51
 #define SYS_NETSTAT_UDP 52
+#define SYS_TRUNCATE 53
+#define SYS_FTRUNCATE 54
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1

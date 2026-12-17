@@ -737,18 +737,38 @@ long readlink(const char *path, char *buf, size_t bufsiz)
 
 int truncate(const char *path, off_t length)
 {
-    (void)path;
-    (void)length;
-    errno = ENOTSUP;
-    return -1;
+    long r;
+
+    if (length < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    r = syscall2(SYS_TRUNCATE, (long)path, (long)length);
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int ftruncate(int fd, off_t length)
 {
-    (void)fd;
-    (void)length;
-    errno = ENOTSUP;
-    return -1;
+    long r;
+
+    if (length < 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    r = syscall2(SYS_FTRUNCATE, (long)fd, (long)length);
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int link(const char *oldpath, const char *newpath)

@@ -58,6 +58,7 @@ typedef struct fs_driver
     int64_t (*read)(vfs_file_t *f, void *buf, uint64_t len);
     int64_t (*write)(vfs_file_t *f, const void *buf, uint64_t len);
     int64_t (*seek)(vfs_file_t *f, int64_t off, int whence);
+    int (*truncate)(vfs_file_t *f, uint64_t len);
     int (*stat)(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint32_t *is_dir_out);
     int (*mkdir)(vfs_mount_t *m, const char *rel);
     int (*rmdir)(vfs_mount_t *m, const char *rel);
@@ -115,6 +116,8 @@ int vfs_close(vfs_file_t *f);
 int64_t vfs_read(vfs_file_t *f, void *buf, uint64_t len);
 int64_t vfs_write(vfs_file_t *f, const void *buf, uint64_t len);
 int64_t vfs_seek(vfs_file_t *f, int64_t off, int whence);
+int vfs_truncate(const char *path, uint64_t len);
+int vfs_ftruncate(vfs_file_t *f, uint64_t len);
 int vfs_stat(const char *path, uint64_t *size_out, uint32_t *is_dir_out);
 
 int vfs_mkdir(const char *path);

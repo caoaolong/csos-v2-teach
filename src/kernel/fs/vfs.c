@@ -431,6 +431,39 @@ int64_t vfs_seek(vfs_file_t *f, int64_t off, int whence)
     return f->drv->seek(f, off, whence);
 }
 
+int vfs_ftruncate(vfs_file_t *f, uint64_t len)
+{
+    int rc;
+
+    if (!f)
+        return VFS_ERR_INVAL;
+    if (f->is_dir)
+        return VFS_ERR_ISDIR;
+    if ((f->flags & 0x03) == VFS_O_RDONLY)
+        return VFS_ERR_INVAL;
+    if (!f->drv->truncate)
+        return VFS_ERR_NOTSUP;
+    rc = f->drv->truncate(f, len);
+    if (rc == VFS_OK)
+        f->size = len;
+    return rc;
+}
+
+int vfs_truncate(const char *path, uint64_t len)
+{
+    vfs_file_t *f = NULL;
+    int rc;
+
+    if (!g_vfs_ready || !path)
+        return VFS_ERR_INVAL;
+    rc = vfs_open(path, VFS_O_RDWR, &f);
+    if (rc != VFS_OK)
+        return rc;
+    rc = vfs_ftruncate(f, len);
+    vfs_close(f);
+    return rc;
+}
+
 int vfs_stat(const char *path, uint64_t *size_out, uint32_t *is_dir_out)
 {
     char norm[VFS_PATH_MAX];
