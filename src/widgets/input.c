@@ -29,10 +29,10 @@ void cw_input_init(cw_input_t *in, uint32_t x, uint32_t y, uint32_t w,
     in->focused = 0;
     in->muted = 0;
     in->passwd = 0;
-    in->fg = 0x00E8E8E8u;
-    in->fg_dim = 0x00888888u;
-    in->bg = 0x00222228u;
-    in->border = 0x0044444Cu;
+    in->fg = 0x00F3F3F3u;
+    in->fg_dim = 0x00A0A0A0u;
+    in->bg = 0x001E1E1Eu;
+    in->border = 0x003C3C3Cu;
     in->cursor_c = 0x00FFFFFFu;
     in->cell_w = cell_w < 8 ? 8 : cell_w;
     in->cell_h = cell_h < 16 ? 16 : cell_h;

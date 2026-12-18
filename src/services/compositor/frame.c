@@ -1,46 +1,59 @@
 #include "comp.h"
 #include "frame.h"
 
-static uint32_t cap_side(void)
+uint32_t frame_radius(const cs_window_t *w)
 {
-    uint32_t th = title_h();
-    uint32_t side = th > 8 * g_scale ? th - 8 * g_scale : th;
+    uint32_t r;
 
-    if (side > 20 * g_scale)
-        side = 20 * g_scale;
-    return side;
+    if (w == NULL || w->maximized)
+        return 0;
+    r = COMP_WIN_RADIUS * g_scale;
+    if (r == 0)
+        r = COMP_WIN_RADIUS;
+    if (w->frame.w < r * 2u)
+        r = w->frame.w / 2u;
+    if (w->frame.h < r * 2u)
+        r = w->frame.h / 2u;
+    if (r > 16u * g_scale && g_scale >= 1)
+        r = 8u * g_scale;
+    return r;
+}
+
+int frame_contains_point(const cs_window_t *w, uint32_t x, uint32_t y)
+{
+    if (w == NULL || w->frame.w == 0 || w->frame.h == 0)
+        return 0;
+    return comp_round_contains(w->frame.x, w->frame.y, w->frame.w,
+                               w->frame.h, frame_radius(w),
+                               COMP_ROUND_ALL, x, y);
 }
 
 void frame_caption_rect(cs_window_t *w, int id, comp_rect_t *r)
 {
-    uint32_t side = cap_side();
-    uint32_t gap = 2 * g_scale;
-    uint32_t m = 4 * g_scale;
-    uint32_t need;
-    uint32_t x;
-    uint32_t y;
+    uint32_t bw = 44u * g_scale;
+    uint32_t th = title_h();
+    uint32_t right;
 
     r->x = 0;
     r->y = 0;
     r->w = 0;
     r->h = 0;
-    if (w == NULL || side == 0)
+    if (w == NULL || bw == 0 || th == 0)
         return;
-    need = 3 * side + 2 * gap + m + COMP_BORDER;
-    if (w->frame.w < need || w->frame.h < side + 2 * m + 2 * COMP_BORDER)
+    if (id != CAP_MIN && id != CAP_MAX && id != CAP_CLOSE)
         return;
-    x = w->frame.x + w->frame.w - COMP_BORDER - m - side;
-    if (id == CAP_MAX)
-        x -= side + gap;
-    else if (id == CAP_MIN)
-        x -= 2 * (side + gap);
-    else if (id != CAP_CLOSE)
+    if (w->frame.w < 3u * bw + 2u * (uint32_t)COMP_BORDER)
         return;
-    y = w->frame.y + COMP_BORDER + m;
-    r->x = x;
-    r->y = y;
-    r->w = side;
-    r->h = side;
+    right = w->frame.x + w->frame.w - COMP_BORDER;
+    if (id == CAP_CLOSE)
+        r->x = right - bw;
+    else if (id == CAP_MAX)
+        r->x = right - 2u * bw;
+    else
+        r->x = right - 3u * bw;
+    r->y = w->frame.y + COMP_BORDER;
+    r->w = bw;
+    r->h = th;
 }
 
 void frame_caption_button(cs_window_t *w, int id, cs_button_t *b)
@@ -57,7 +70,7 @@ void frame_caption_button(cs_window_t *w, int id, cs_button_t *b)
         icon = BTN_ICON_CLOSE;
     cs_button_init(b, &r, icon, NULL, BTN_STYLE_CAPTION);
     b->base = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
-    b->fg = w->focused ? COMP_FG_RGB : 0x00D0D0D0u;
+    b->fg = w->focused ? COMP_FG_RGB : 0x00A8A8A8u;
     b->danger = (id == CAP_CLOSE) ? 1 : 0;
     b->set_state(b, b->hit(b, g_cx, g_cy),
                  g_btnwin == w && g_btnid == id, 0);
@@ -96,7 +109,7 @@ int frame_hit(cs_window_t *w, uint32_t x, uint32_t y)
     fy = w->frame.y;
     fw = w->frame.w;
     fh = w->frame.h;
-    if (x < fx || x >= fx + fw || y < fy || y >= fy + fh)
+    if (!frame_contains_point(w, x, y))
         return FRAME_HIT_NONE;
     if (frame_caption_at(w, x, y) >= 0)
         return FRAME_HIT_CAPTION;
@@ -133,8 +146,15 @@ int frame_hit(cs_window_t *w, uint32_t x, uint32_t y)
 
 static void paint_caption_body(cs_window_t *w)
 {
-    uint32_t color = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
+    uint32_t bg = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
+    uint32_t border = w->focused ? COMP_WIN_BORDER_ACTIVE
+                                 : COMP_WIN_BORDER_IDLE;
+    uint32_t text_fg = w->focused ? COMP_FG_RGB : 0x00A8A8A8u;
     uint32_t text_right;
+    uint32_t title_total = COMP_BORDER + title_h();
+    uint32_t radius = frame_radius(w);
+    uint32_t ch = COMP_FONT_H * g_scale;
+    uint32_t ty;
     comp_rect_t clip;
     comp_rect_t mb;
     uint32_t i;
@@ -145,23 +165,22 @@ static void paint_caption_body(cs_window_t *w)
     clip.y = 0;
     clip.w = g_width;
     clip.h = g_height;
-    comp_fill_clip(w->frame.x, w->frame.y, w->frame.w, 1, color, &clip);
-
-    clip.x = w->frame.x;
-    clip.y = w->frame.y;
-    clip.w = w->frame.w;
-    clip.h = w->frame.h;
-    if (w->frame.w > 2 && w->frame.h > 2)
-        comp_fill_clip(w->frame.x + 1, w->frame.y + 1, w->frame.w - 2,
-                       title_h(), color, &clip);
+    comp_fill_round_clip(w->frame.x, w->frame.y, w->frame.w, title_total,
+                         radius, COMP_ROUND_TOP, border, &clip);
+    if (w->frame.w > 2 && title_total > 2)
+        comp_fill_round_clip(w->frame.x + 1, w->frame.y + 1,
+                             w->frame.w - 2, title_total - 2,
+                             radius > 1 ? radius - 1 : 0,
+                             COMP_ROUND_TOP, bg, &clip);
 
     frame_caption_rect(w, CAP_MIN, &mb);
-    text_right = mb.w != 0 ? mb.x - 4 * g_scale
-                           : w->frame.x + w->frame.w - 4 * g_scale;
+    text_right = mb.w != 0 ? mb.x - 8 * g_scale
+                           : w->frame.x + w->frame.w - 8 * g_scale;
+    ty = w->frame.y + (title_total > ch ? (title_total - ch) / 2u : 0u);
     {
         unsigned long bi = 0;
         uint32_t dx = 0;
-        uint32_t base = w->frame.x + 2 + 8 * g_scale;
+        uint32_t base = w->frame.x + 12 * g_scale;
 
         while (bi < 31 && w->title[bi] != '\0')
         {
@@ -169,7 +188,7 @@ static void paint_caption_body(cs_window_t *w)
             unsigned long nb = 1;
             uint32_t cw_one;
 
-            /* 单字宽：按首字节判 UTF-8 长度，不截断多字节序列 */
+            /* 单字宽：按首字节 UTF-8 长度，不截断多字节序列 */
             {
                 unsigned char b0 = (unsigned char)w->title[bi];
 
@@ -189,9 +208,7 @@ static void paint_caption_body(cs_window_t *w)
             cw_one = comp_text_width(w->title + bi, nb);
             if (base + dx + cw_one > text_right)
                 break;
-            comp_text_clip(base + dx, w->frame.y + 1 + 6 * g_scale,
-                           w->title + bi, nb,
-                           w->focused ? COMP_FG_RGB : 0x00D0D0D0u,
+            comp_text_clip(base + dx, ty, w->title + bi, nb, text_fg,
                            &clip);
             dx += cw_one;
             bi += nb;
@@ -207,25 +224,47 @@ static void paint_caption_body(cs_window_t *w)
 
 void frame_paint(cs_window_t *w)
 {
-    uint32_t color;
+    uint32_t border;
+    uint32_t radius;
+    uint32_t y_start;
+    uint32_t y_end;
+    uint32_t j;
     comp_rect_t clip;
 
     if (w == NULL || w->minimized)
         return;
-    color = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
+    border = w->focused ? COMP_WIN_BORDER_ACTIVE : COMP_WIN_BORDER_IDLE;
+    radius = frame_radius(w);
     clip.x = 0;
     clip.y = 0;
     clip.w = g_width;
     clip.h = g_height;
-    comp_fill_clip(w->frame.x, w->frame.y + w->frame.h - 1, w->frame.w, 1,
-                   color, &clip);
-    comp_fill_clip(w->frame.x, w->frame.y, 1, w->frame.h, color, &clip);
-    comp_fill_clip(w->frame.x + w->frame.w - 1, w->frame.y, 1, w->frame.h,
-                   color, &clip);
     paint_caption_body(w);
+
+    y_start = w->frame.y + COMP_BORDER + title_h();
+    y_end = w->frame.y + w->frame.h;
+    for (j = y_start; j < y_end; j++)
+    {
+        uint32_t sx0;
+        uint32_t sx1;
+
+        if (!comp_round_span(w->frame.x, w->frame.y, w->frame.w,
+                             w->frame.h, radius, COMP_ROUND_BOTTOM, j,
+                             &sx0, &sx1))
+            continue;
+        if (j + 1u == y_end)
+        {
+            comp_fill_clip(sx0, j, sx1 - sx0, 1, border, &clip);
+        }
+        else
+        {
+            comp_fill_clip(sx0, j, 1, 1, border, &clip);
+            if (sx1 > sx0 + 1u)
+                comp_fill_clip(sx1 - 1u, j, 1, 1, border, &clip);
+        }
+    }
 }
 
-/* 重绘窗口标题栏区域 */
 void frame_paint_caption(cs_window_t *w)
 {
     if (w == NULL || w->minimized)

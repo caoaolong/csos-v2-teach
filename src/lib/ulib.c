@@ -61,6 +61,20 @@ static long syscall4(long num, long a, long b, long c, long d)
     return ret;
 }
 
+static long syscall5(long num, long a, long b, long c, long d, long e)
+{
+    register long rcx asm("rcx") = d;
+    register long r8 asm("r8") = e;
+    long ret;
+
+    __asm__ volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(num), "D"(a), "S"(b), "d"(c), "r"(rcx), "r"(r8)
+        : "memory");
+    return ret;
+}
+
 static long syscall6(long num, long a, long b, long c, long d, long e,
                      long f)
 {
@@ -1199,6 +1213,14 @@ void *fbmap(void)
 long fbctl(int op)
 {
     return syscall1(SYS_FBCTL, (long)op) < 0 ? -1 : 0;
+}
+
+long fbflush(unsigned int x, unsigned int y, unsigned int w, unsigned int h)
+{
+    return syscall5(SYS_FBCTL, FB_FLUSH_RECT, (long)x, (long)y, (long)w,
+                    (long)h) < 0
+               ? -1
+               : 0;
 }
 
 void *mmap(void *addr, size_t length, int prot, int flags, int fd,

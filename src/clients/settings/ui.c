@@ -720,9 +720,9 @@ static int draw_save(uint32_t x0, uint32_t y0, uint32_t w)
     if (bw < 2 || bh < 2)
         return 0;
     cw_panel_init(&p, x0, y0, bw, bh, (uint8_t)g_cw);
-    p.base = 0x00353540u;
-    p.border = 0x00111118u;
-    p.hi = 0x00404048u;
+    p.base = 0x00303030u;
+    p.border = 0x003A3A3Au;
+    p.hi = 0x002F2F2Fu;
     p.surround = SET_BG;
     cw_panel_paint(&p);
     g_save_x0 = x0;
@@ -799,9 +799,9 @@ static int draw_apply(uint32_t x0, uint32_t y0)
     if (bx + bw > g_ww)
         bw = g_ww > bx ? g_ww - bx : 0;
     cw_panel_init(&p, bx, y0, bw, bh, (uint8_t)g_cw);
-    p.base = 0x00353540u;
-    p.border = 0x00111118u;
-    p.hi = 0x00404048u;
+    p.base = 0x00303030u;
+    p.border = 0x003A3A3Au;
+    p.hi = 0x002F2F2Fu;
     p.surround = SET_BG;
     cw_panel_paint(&p);
     g_apply_x0 = bx;
@@ -829,7 +829,7 @@ static int draw_status(uint32_t y0)
     unsigned long n = 0;
 
     cw_panel_init(&p, 0, y0, g_ww, g_ch, (uint8_t)g_cw);
-    p.base = 0x002A2A32u;
+    p.base = 0x002B2B2Bu;
     p.surround = SET_BG;
     cw_panel_paint(&p);
     while (g_status[n] != '\0' && n + 1 < sizeof(g_status))

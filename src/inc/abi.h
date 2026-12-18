@@ -91,6 +91,7 @@ typedef struct csos_pollfd
 #define FB_ACQUIRE 1
 #define FB_WAIT_VBLANK 2
 #define FB_FLUSH 3
+#define FB_FLUSH_RECT 4
 
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1

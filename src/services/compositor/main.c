@@ -18,7 +18,6 @@ void comp_fatal(const char *reason)
         comp_fill(0, 0, g_width, g_height, 0x000F0F12u);
         fbctl(FB_WAIT_VBLANK);
         present_frame();
-        fbctl(FB_FLUSH);
     }
     (void)fbctl(FB_RELEASE);
     printf("COMP: fatal: %s\n", reason);
@@ -157,7 +156,6 @@ int main()
     /* 双缓冲机制中绘制备用帧 */
     fbctl(FB_WAIT_VBLANK);
     present_frame();
-    fbctl(FB_FLUSH);
 
     /* 主事件循环 */
     for (;;)
@@ -185,7 +183,6 @@ int main()
         {
             fbctl(FB_WAIT_VBLANK);
             present_frame();
-            fbctl(FB_FLUSH);
         }
         composite_ack();
         if (!busy)

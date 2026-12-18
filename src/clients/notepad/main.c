@@ -390,7 +390,7 @@ int main()
     g_ta.fg = NP_FG;
     g_ta.fg_dim = NP_DIM;
     g_ta.bg = NP_FIELD_BG;
-    g_ta.border = 0x0033333Cu;
+    g_ta.border = 0x003A3A3Au;
     g_ta.cursor_c = 0x00FFFFFFu;
     notepad_update_layout();
     if (full_redraw() != 0)

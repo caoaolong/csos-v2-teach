@@ -188,7 +188,7 @@ int bochs_modeset(struct boot_info *boot)
     boot->framebuffer_phys_h_mm = 0;
     log_success("BOCHS", "%ux%ux32 lfb=0x%llx\n", w, h,
                 (unsigned long long)lfb);
-    display_set_ops(bochs_wait_vblank, NULL);
+    display_set_ops(bochs_wait_vblank, NULL, NULL);
     g_lfb = lfb;
     g_vram = vram;
     g_bochs_ready = 1;

@@ -13,7 +13,7 @@
 #include <dirent.h>
 #include <cwidget.h>
 
-#define SET_BG 0x00141418u
+#define SET_BG 0x001F1F1Fu
 
 #define SET_NMODES 6
 

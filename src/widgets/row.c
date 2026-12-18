@@ -78,13 +78,13 @@ void cw_row_init(cw_row_t *r, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     r->h = h;
     r->text = NULL;
     r->sub = NULL;
-    r->fg = 0x00E8E8E8u;
+    r->fg = 0x00F3F3F3u;
     r->fg_sel = 0x00FFFFFFu;
-    r->base_sel = 0x000078D7u;
-    r->base_hover = 0x0033333Cu;
+    r->base_sel = 0x002D5A7Bu;
+    r->base_hover = 0x00333333u;
     r->icon_c1 = 0x00CCCCCCu;
     r->icon_c2 = 0x00888888u;
-    r->icon_bg = 0x000F0F12u;
+    r->icon_bg = 0x001F1F1Fu;
     r->icon = CW_ICON_NONE;
     r->state = CW_ROW_IDLE;
     r->muted = 0;
@@ -113,7 +113,7 @@ void cw_row_paint(const cw_row_t *r)
         base = r->icon_bg;
     fg = r->state == CW_ROW_SELECTED ? r->fg_sel : r->fg;
     if (r->muted || r->state == CW_ROW_DISABLED)
-        fg = 0x00888888u;
+        fg = 0x00A0A0A0u;
     cw_fill(r->x, r->y, r->w, r->h, base);
 
     tx = r->x + pad;

@@ -24,12 +24,12 @@ void cw_sidebar_init(cw_sidebar_t *sb, uint32_t x, uint32_t y, uint32_t w,
     sb->nitems = 0;
     sb->sel = 0;
     sb->hover = -1;
-    sb->side_bg = 0x001A1A22u;
-    sb->divider = 0x0033333Cu;
-    sb->fg = 0x00E8E8E8u;
+    sb->side_bg = 0x00202020u;
+    sb->divider = 0x00383838u;
+    sb->fg = 0x00F3F3F3u;
     sb->fg_sel = 0x00FFFFFFu;
-    sb->base_sel = 0x000078D7u;
-    sb->base_hover = 0x0033333Cu;
+    sb->base_sel = 0x002D5A7Bu;
+    sb->base_hover = 0x00333333u;
     sb->icon_c1 = 0x00CCCCCCu;
     sb->icon_c2 = 0x00888888u;
     sb->cell_w = cell_w < 8 ? 8 : cell_w;

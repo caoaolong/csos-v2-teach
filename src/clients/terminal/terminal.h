@@ -12,9 +12,9 @@
 #include <input.h>
 #include <dirent.h>
 
-#define TERMINAL_BG 0x000F0F12u
-#define TERMINAL_FG 0x00E8E8E8u
-#define TERMINAL_DIM_FG 0x00888888u
+#define TERMINAL_BG 0x000C0C0Cu
+#define TERMINAL_FG 0x00CCCCCCu
+#define TERMINAL_DIM_FG 0x00999999u
 
 #define TERMINAL_MAX_COLS 256
 #define TERMINAL_MAX_ROWS 96

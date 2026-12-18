@@ -12,11 +12,12 @@
 #include <fbinfo.h>
 #include <unistd.h>
 
-#define COMP_TITLE_H 28
-#define TASKBAR_H 28
-#define DESK_STRIPE 0x00161B21u
-#define TASKBAR_BG 0x002A2A30u
-#define TASKBTN_FACE 0x00383840u
+#define COMP_TITLE_H 32
+#define TASKBAR_H 36
+#define DESK_STRIPE 0x001A1A1Au
+#define TASKBAR_BG 0x001C1C1Cu
+#define TASKBAR_BORDER 0x00303030u
+#define TASKBTN_FACE 0x00282828u
 
 #define WINBTN_LABEL_W 10
 #define WINBTN_LABEL_MINW 44
@@ -85,8 +86,11 @@ static void rect_union(comp_rect_t *a, const comp_rect_t *b)
     a->h = y1 - y0;
 }
 
-/* 记录场景缓冲区 g_px 的脏矩形，present_frame 只拷贝这些区域 */
-static void render_mark_dirty(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+/* 把矩形裁剪到屏幕范围后并入列表：与已有矩形相交/接触时合并，
+ * 超过 max 时退化为所有矩形的外接矩形，避免列表溢出。
+ * 返回 1 表示矩形有效并已加入，0 表示完全在屏幕外。 */
+static int rect_list_add(comp_rect_t *list, int *count, int max,
+                         uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     uint64_t x1;
     uint64_t y1;
@@ -94,27 +98,27 @@ static void render_mark_dirty(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     int i = 0;
 
     if (w == 0 || h == 0 || g_width == 0 || g_height == 0)
-        return;
+        return 0;
     x1 = (uint64_t)x + w;
     y1 = (uint64_t)y + h;
     if (x >= g_width || y >= g_height)
-        return;
+        return 0;
     if (x1 > g_width)
         x1 = g_width;
     if (y1 > g_height)
         y1 = g_height;
     if (x1 <= x || y1 <= y)
-        return;
+        return 0;
     nr.x = x;
     nr.y = y;
     nr.w = (uint32_t)(x1 - x);
     nr.h = (uint32_t)(y1 - y);
-    while (i < g_render_dirty_count)
+    while (i < *count)
     {
-        if (rect_touch(&nr, &g_render_dirty[i]))
+        if (rect_touch(&nr, &list[i]))
         {
-            rect_union(&nr, &g_render_dirty[i]);
-            g_render_dirty[i] = g_render_dirty[--g_render_dirty_count];
+            rect_union(&nr, &list[i]);
+            list[i] = list[--(*count)];
             i = 0;
         }
         else
@@ -122,19 +126,28 @@ static void render_mark_dirty(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
             i++;
         }
     }
-    if (g_render_dirty_count < RENDER_DIRTY_MAX)
+    if (*count < max)
     {
-        g_render_dirty[g_render_dirty_count++] = nr;
+        list[(*count)++] = nr;
     }
     else
     {
         comp_rect_t u = nr;
 
-        for (i = 0; i < g_render_dirty_count; i++)
-            rect_union(&u, &g_render_dirty[i]);
-        g_render_dirty[0] = u;
-        g_render_dirty_count = 1;
+        for (i = 0; i < *count; i++)
+            rect_union(&u, &list[i]);
+        list[0] = u;
+        *count = 1;
     }
+    return 1;
+}
+
+/* 记录场景缓冲区 g_px 的脏矩形，present_frame 只拷贝这些区域 */
+static void render_mark_dirty(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    if (!rect_list_add(g_render_dirty, &g_render_dirty_count,
+                       RENDER_DIRTY_MAX, x, y, w, h))
+        return;
     g_dirty = 1;
 }
 
@@ -240,6 +253,9 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
 
 void present_frame()
 {
+    /* 需要传输到设备/刷新到屏幕的矩形：场景脏区 + 旧光标区 + 新光标区 */
+    static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 2];
+    int nflush = 0;
     int i;
 
     if (!g_dirty)
@@ -252,19 +268,47 @@ void present_frame()
     }
     /* 先只拷贝场景脏矩形；旧光标区域也从场景恢复，再叠加当前光标 */
     if (g_cursor_drawn)
+    {
         render_copy_rect(g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
                          g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
+        (void)rect_list_add(g_flush_rects, &nflush,
+                            RENDER_DIRTY_MAX + 2,
+                            g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
+                            g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
+    }
     for (i = 0; i < g_render_dirty_count; i++)
     {
         comp_rect_t *r = &g_render_dirty[i];
 
         render_copy_rect(r->x, r->y, r->w, r->h);
+        (void)rect_list_add(g_flush_rects, &nflush, RENDER_DIRTY_MAX + 2,
+                            r->x, r->y, r->w, r->h);
     }
     g_render_dirty_count = 0;
     /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
     cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
     cursor_current_rect(&g_cursor_drawn_rect);
     g_cursor_drawn = 1;
+    (void)rect_list_add(g_flush_rects, &nflush, RENDER_DIRTY_MAX + 2,
+                        g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
+                        g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
+
+    /* 矩形过多时合并成外接矩形，避免过多 virtio-gpu 命令 */
+    if (nflush > 8)
+    {
+        comp_rect_t u = g_flush_rects[0];
+
+        for (i = 1; i < nflush; i++)
+            rect_union(&u, &g_flush_rects[i]);
+        g_flush_rects[0] = u;
+        nflush = 1;
+    }
+    /* 按脏矩形局部传输/刷新，不再每次整屏 flush */
+    for (i = 0; i < nflush; i++)
+    {
+        (void)fbflush(g_flush_rects[i].x, g_flush_rects[i].y,
+                      g_flush_rects[i].w, g_flush_rects[i].h);
+    }
 }
 
 static int fb_info_sane(const fb_info_t *i)
@@ -453,6 +497,249 @@ void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     {
         for (i = x0; i < x1; i++)
             g_px[(unsigned long)j * g_stride + i] = color;
+    }
+}
+
+static uint8_t round_corner_bit(uint32_t px, uint32_t py,
+                                uint32_t x, uint32_t y, uint32_t w,
+                                uint32_t h, uint32_t r)
+{
+    int left = px < x + r;
+    int right = px >= x + w - r;
+    int top = py < y + r;
+    int bottom = py >= y + h - r;
+
+    if (r == 0 || !(left || right) || !(top || bottom))
+        return 0;
+    if (top && left)
+        return COMP_ROUND_TL;
+    if (top && right)
+        return COMP_ROUND_TR;
+    if (bottom && left)
+        return COMP_ROUND_BL;
+    return COMP_ROUND_BR;
+}
+
+static int round_corner_center(uint8_t bit, uint32_t x, uint32_t y,
+                               uint32_t w, uint32_t h, uint32_t r,
+                               int64_t *cx, int64_t *cy)
+{
+    if (bit == COMP_ROUND_TL)
+    {
+        *cx = (int64_t)x + r;
+        *cy = (int64_t)y + r;
+    }
+    else if (bit == COMP_ROUND_TR)
+    {
+        *cx = (int64_t)x + w - r;
+        *cy = (int64_t)y + r;
+    }
+    else if (bit == COMP_ROUND_BL)
+    {
+        *cx = (int64_t)x + r;
+        *cy = (int64_t)y + h - r;
+    }
+    else if (bit == COMP_ROUND_BR)
+    {
+        *cx = (int64_t)x + w - r;
+        *cy = (int64_t)y + h - r;
+    }
+    else
+    {
+        return 0;
+    }
+    return 1;
+}
+
+static int round_pixel_center_inside(uint32_t px, uint32_t py,
+                                     uint32_t x, uint32_t y,
+                                     uint32_t w, uint32_t h,
+                                     uint32_t r, uint8_t corners)
+{
+    uint8_t bit;
+    int64_t cx = 0;
+    int64_t cy = 0;
+    int64_t dx;
+    int64_t dy;
+    int64_t rr;
+
+    if (px < x || py < y || px >= x + w || py >= y + h)
+        return 0;
+    if (r == 0)
+        return 1;
+    if ((uint64_t)r * 2u > w)
+        r = w / 2;
+    if ((uint64_t)r * 2u > h)
+        r = h / 2;
+    if (r == 0)
+        return 1;
+    bit = round_corner_bit(px, py, x, y, w, h, r);
+    if (bit == 0 || (corners & bit) == 0)
+        return 1;
+    if (!round_corner_center(bit, x, y, w, h, r, &cx, &cy))
+        return 1;
+    dx = (int64_t)(2u * px + 1u) - 2 * cx;
+    dy = (int64_t)(2u * py + 1u) - 2 * cy;
+    rr = (int64_t)2 * r;
+    return dx * dx + dy * dy <= rr * rr;
+}
+
+int comp_round_contains(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                        uint32_t radius, uint8_t corners,
+                        uint32_t px, uint32_t py)
+{
+    return round_pixel_center_inside(px, py, x, y, w, h, radius, corners);
+}
+
+int comp_round_span(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                    uint32_t radius, uint8_t corners, uint32_t py,
+                    uint32_t *sx0, uint32_t *sx1)
+{
+    uint32_t lx = x;
+    uint32_t rx = x + w;
+    uint32_t r = radius;
+    int top;
+    int bottom;
+
+    if (py < y || py >= y + h || w == 0 || h == 0)
+        return 0;
+    if ((uint64_t)r * 2u > w)
+        r = w / 2;
+    if ((uint64_t)r * 2u > h)
+        r = h / 2;
+    if (r == 0)
+    {
+        *sx0 = lx;
+        *sx1 = rx;
+        return 1;
+    }
+    top = py < y + r;
+    bottom = py >= y + h - r;
+    if (!top && !bottom)
+    {
+        *sx0 = lx;
+        *sx1 = rx;
+        return 1;
+    }
+    if (top || bottom)
+    {
+        uint32_t left_bit = top ? COMP_ROUND_TL : COMP_ROUND_BL;
+        uint32_t right_bit = top ? COMP_ROUND_TR : COMP_ROUND_BR;
+
+        if ((corners & left_bit) != 0)
+        {
+            while (lx < x + r &&
+                   !round_pixel_center_inside(lx, py, x, y, w, h, r,
+                                              corners))
+                lx++;
+        }
+        if ((corners & right_bit) != 0)
+        {
+            while (rx > x + w - r &&
+                   !round_pixel_center_inside(rx - 1, py, x, y, w, h, r,
+                                              corners))
+                rx--;
+        }
+    }
+    if (rx <= lx)
+        return 0;
+    *sx0 = lx;
+    *sx1 = rx;
+    return 1;
+}
+
+void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                          uint32_t radius, uint8_t corners, uint32_t color,
+                          const comp_rect_t *clip)
+{
+    uint32_t x0 = x < clip->x ? clip->x : x;
+    uint32_t y0 = y < clip->y ? clip->y : y;
+    uint32_t x1 = x + w > clip->x + clip->w ? clip->x + clip->w : x + w;
+    uint32_t y1 = y + h > clip->y + clip->h ? clip->y + clip->h : y + h;
+    uint32_t i;
+    uint32_t j;
+    uint32_t r = radius;
+    uint32_t sr = (color >> 16) & 0xFFu;
+    uint32_t sg = (color >> 8) & 0xFFu;
+    uint32_t sb = color & 0xFFu;
+
+    if (x1 <= x0 || y1 <= y0 || g_px == NULL)
+        return;
+    if (x0 >= g_width || y0 >= g_height)
+        return;
+    if (x1 > g_width)
+        x1 = g_width;
+    if (y1 > g_height)
+        y1 = g_height;
+    if ((uint64_t)r * 2u > w)
+        r = w / 2;
+    if ((uint64_t)r * 2u > h)
+        r = h / 2;
+    render_mark_dirty(x0, y0, x1 - x0, y1 - y0);
+
+    for (j = y0; j < y1; j++)
+    {
+        unsigned long off = (unsigned long)j * g_stride;
+
+        for (i = x0; i < x1; i++)
+        {
+            uint8_t bit;
+            uint32_t cov;
+
+            if (r == 0)
+            {
+                g_px[off + i] = color;
+                continue;
+            }
+            bit = round_corner_bit(i, j, x, y, w, h, r);
+            if (bit == 0 || (corners & bit) == 0)
+            {
+                g_px[off + i] = color;
+                continue;
+            }
+            {
+                int64_t cx = 0;
+                int64_t cy = 0;
+                int64_t rr = (int64_t)8 * r;
+                int sx;
+                int sy;
+
+                round_corner_center(bit, x, y, w, h, r, &cx, &cy);
+                cov = 0;
+                for (sy = 0; sy < 4; sy++)
+                {
+                    for (sx = 0; sx < 4; sx++)
+                    {
+                        int64_t fx = (int64_t)i * 8 + 2 * sx + 1;
+                        int64_t fy = (int64_t)j * 8 + 2 * sy + 1;
+                        int64_t dx = fx - cx * 8;
+                        int64_t dy = fy - cy * 8;
+
+                        if (dx * dx + dy * dy <= rr * rr)
+                            cov++;
+                    }
+                }
+            }
+            if (cov == 0)
+                continue;
+            if (cov >= 16)
+            {
+                g_px[off + i] = color;
+                continue;
+            }
+            {
+                uint32_t dst = g_px[off + i];
+                uint32_t dr = (dst >> 16) & 0xFFu;
+                uint32_t dg = (dst >> 8) & 0xFFu;
+                uint32_t db = dst & 0xFFu;
+                uint32_t inv = 16u - cov;
+                uint32_t mr = (sr * cov + dr * inv + 8u) / 16u;
+                uint32_t mg = (sg * cov + dg * inv + 8u) / 16u;
+                uint32_t mb = (sb * cov + db * inv + 8u) / 16u;
+
+                g_px[off + i] = (mr << 16) | (mg << 8) | mb;
+            }
+        }
     }
 }
 
@@ -1185,22 +1472,35 @@ void paint_taskbar(void)
         cs_button_init(&b, &r, BTN_ICON_TEXT, w->title, BTN_STYLE_TASKBAR);
         if (w->focused)
         {
-            b.base = COMP_TITLE_ACTIVE;
-            b.fg = COMP_FG_RGB;
+            b.base = 0x00383838u;
+            b.fg = 0x00FFFFFFu;
         }
         else if (w->minimized)
         {
-            b.base = TASKBAR_BG;
-            b.fg = 0x00777777u;
+            b.base = 0x00202020u;
+            b.fg = 0x00888888u;
             b.muted = 1;
         }
         else
         {
-            b.base = TASKBAR_BG;
-            b.fg = COMP_DIM_FG;
+            b.base = 0x002B2B2Bu;
+            b.fg = 0x00D8D8D8u;
         }
         b.set_state(&b, b.hit(&b, g_cx, g_cy), 0, 0);
         b.paint(&b);
+        if (w->focused && r.w > 24u * g_scale)
+        {
+            comp_rect_t clip;
+
+            clip.x = 0;
+            clip.y = 0;
+            clip.w = g_width;
+            clip.h = g_height;
+            comp_fill_round_clip(r.x + 10u * g_scale,
+                                 r.y + r.h - 4u * g_scale,
+                                 r.w - 20u * g_scale, 2u * g_scale,
+                                 g_scale, COMP_ROUND_ALL, COMP_ACCENT, &clip);
+        }
     }
     g_settings_btn.set_state(&g_settings_btn,
                              g_settings_btn.hit(&g_settings_btn, g_cx, g_cy),
@@ -1230,7 +1530,7 @@ static const cs_desk_icon_style_t g_desk_icon_style = {
     .origin_y = 16,
     .gap_x = 8,
     .gap_y = 8,
-    .sel_bg = 0x002A5A8Au,
+    .sel_bg = 0x00305A7Cu,
     .label_fg = 0x00FFFFFFu,
     .label_sel_fg = 0x00FFFFFFu};
 
@@ -1410,8 +1710,8 @@ static void paint_icon_at(int n)
     scr.h = g_height;
     sel = (g_desk_sel == n);
     if (sel)
-        comp_fill_clip(r.x, r.y, r.w, r.h,
-                       g_desk_icon_style.sel_bg, &scr);
+        comp_fill_round_clip(r.x, r.y, r.w, r.h, 5u * s, COMP_ROUND_ALL,
+                             g_desk_icon_style.sel_bg, &scr);
     gw = g_desk_icon_style.glyph_w * s;
     gh = g_desk_icon_style.glyph_h * s;
     gx = r.x + (r.w > gw ? (r.w - gw) / 2 : 0);
@@ -1526,6 +1826,8 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     clip.w = w;
     clip.h = ry1 - ry0;
     comp_fill_clip(x, ry0, w, ry1 - ry0, TASKBAR_BG, &clip);
+    if (by >= ry0 && by < ry1)
+        comp_fill_clip(x, by, w, 1, TASKBAR_BORDER, &clip);
 }
 
 uint32_t title_h(void)
@@ -1845,6 +2147,7 @@ static void composite_win(cs_window_t *w)
         uint32_t y1 = r->y + r->h < dy1 ? r->y + r->h : dy1;
         uint32_t i;
         uint32_t j;
+        uint32_t wr = frame_radius(w);
 
         if (x1 <= x0 || y1 <= y0 || x0 >= g_width || y0 >= g_height)
             continue;
@@ -1863,6 +2166,13 @@ static void composite_win(cs_window_t *w)
                 uint32_t bx = i - w->win.x;
 
                 if (bx >= w->bw)
+                    continue;
+                if (wr != 0 &&
+                    (j < w->frame.y + wr ||
+                     j >= w->frame.y + w->frame.h - wr) &&
+                    !comp_round_contains(w->frame.x, w->frame.y,
+                                         w->frame.w, w->frame.h, wr,
+                                         COMP_ROUND_ALL, i, j))
                     continue;
                 g_px[(unsigned long)j * g_stride + i] =
                     w->buf[(unsigned long)by * w->bw + bx];

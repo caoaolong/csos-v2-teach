@@ -892,6 +892,21 @@ static void do_sys_fbctl(exception_frame_t *frame)
         display_wait_vblank();
     else if (op == FB_FLUSH)
         display_flush();
+    else if (op == FB_FLUSH_RECT)
+    {
+        uint64_t x = frame->rsi;
+        uint64_t y = frame->rdx;
+        uint64_t w = frame->rcx;
+        uint64_t h = frame->r8;
+
+        if (x > 0xFFFFFFFFull || y > 0xFFFFFFFFull ||
+            w > 0xFFFFFFFFull || h > 0xFFFFFFFFull)
+        {
+            frame->rax = (uint64_t)-EINVAL;
+            return;
+        }
+        display_flush_rect((uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h);
+    }
     else
     {
         frame->rax = (uint64_t)-EINVAL;

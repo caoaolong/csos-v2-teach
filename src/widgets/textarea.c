@@ -272,13 +272,13 @@ void cw_textarea_init(cw_textarea_t *t, uint32_t x, uint32_t y, uint32_t w,
     }
     t->focused = 1;
     t->muted = 0;
-    t->fg = 0x00E8E8E8u;
-    t->fg_dim = 0x00888888u;
-    t->bg = 0x00141418u;
-    t->border = 0x0033333Cu;
+    t->fg = 0x00F3F3F3u;
+    t->fg_dim = 0x00A0A0A0u;
+    t->bg = 0x00191919u;
+    t->border = 0x003A3A3Au;
     t->cursor_c = 0x00FFFFFFu;
-    t->sb_bg = 0x00222228u;
-    t->sb_fg = 0x00555560u;
+    t->sb_bg = 0x00282828u;
+    t->sb_fg = 0x00606060u;
     t->cell_w = cell_w < 8 ? 8 : cell_w;
     t->cell_h = cell_h < 16 ? 16 : cell_h;
     ta_clamp(t);

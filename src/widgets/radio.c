@@ -86,11 +86,11 @@ void cw_radio_init(cw_radio_t *r, uint32_t x, uint32_t y, uint32_t w,
     r->text = NULL;
     r->checked = 0;
     r->focused = 0;
-    r->fg = 0x00E8E8E8u;
-    r->ring = 0x00CCCCCCu;
+    r->fg = 0x00F3F3F3u;
+    r->ring = 0x00C8C8C8u;
     r->dot = 0x00FFFFFFu;
     r->bg = 0x00000000u;
-    r->focus = 0x000078D7u;
+    r->focus = 0x0060CDFFu;
     r->cell_w = cell_w < 8 ? 8 : cell_w;
     r->cell_h = cell_h < 16 ? 16 : cell_h;
 }

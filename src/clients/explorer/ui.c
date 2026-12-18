@@ -218,8 +218,8 @@ static int draw_toolbar(void)
 
     cw_panel_init(&p, 0, 0, g_ww, g_ch, (uint8_t)g_cw);
     p.base = EXPLORER_TOOL_BG;
-    p.hi = 0x00404048u;
-    p.border = 0x00111118u;
+    p.hi = 0x002F2F2Fu;
+    p.border = 0x003A3A3Au;
     p.surround = EXPLORER_BG;
     p.round = CW_PANEL_SQUARE;
     cw_panel_paint(&p);
@@ -227,11 +227,11 @@ static int draw_toolbar(void)
     g_btn_w = 2 * g_cw;
     x = 4;
     g_btn_back_x0 = x;
-    cw_fill(x, by, g_btn_w, bh, 0x00353540u);
+    cw_fill(x, by, g_btn_w, bh, 0x00303030u);
     cw_text(x + (g_btn_w - g_cw) / 2, 0, EXPLORER_FG, "<", 1);
     x += g_btn_w + 2;
     g_btn_root_x0 = x;
-    cw_fill(x, by, g_btn_w, bh, 0x00353540u);
+    cw_fill(x, by, g_btn_w, bh, 0x00303030u);
     cw_text(x + (g_btn_w - g_cw) / 2, 0, EXPLORER_FG, "^", 1);
     x += g_btn_w + 2 + 4;
 
@@ -567,7 +567,7 @@ int draw_status_row(void)
 
     cw_panel_init(&p, 0, y, g_ww, g_ch, (uint8_t)g_cw);
     p.base = EXPLORER_TOOL_BG;
-    p.border = 0x00111118u;
+    p.border = 0x003A3A3Au;
     p.surround = EXPLORER_BG;
     cw_panel_paint(&p);
     if (g_prompt_kind != EXPLORER_PROMPT_NONE)

@@ -99,6 +99,7 @@ long fpathconf(int fd, int name);
 
 void *fbmap(void);
 long fbctl(int op);
+long fbflush(unsigned int x, unsigned int y, unsigned int w, unsigned int h);
 
 long listparts(void *buf, unsigned long cap);
 

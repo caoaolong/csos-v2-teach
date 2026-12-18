@@ -234,8 +234,8 @@ static int draw_toolbar(void)
         s = 1;
     cw_panel_init(&p, 0, 0, g_ww, g_ch, (uint8_t)g_cw);
     p.base = NP_TOOL_BG;
-    p.hi = 0x00404048u;
-    p.border = 0x00111118u;
+    p.hi = 0x002F2F2Fu;
+    p.border = 0x003A3A3Au;
     p.surround = NP_BG;
     cw_panel_paint(&p);
     for (i = 0; i < NP_BTN_COUNT; i++)
@@ -250,9 +250,9 @@ static int draw_toolbar(void)
 
         notepad_button_rect(i, &bx, &by, &bw, &bh);
         cw_panel_init(&p, bx, by, bw, bh, (uint8_t)g_cw);
-        p.base = 0x00353540u;
-        p.hi = 0x00404048u;
-        p.border = 0x00111118u;
+        p.base = 0x00303030u;
+        p.hi = 0x002F2F2Fu;
+        p.border = 0x003A3A3Au;
         p.surround = NP_TOOL_BG;
         cw_panel_paint(&p);
         while (t[n] != '\0')
@@ -307,7 +307,7 @@ static int draw_status(void)
     margin = 4 * s;
     cw_panel_init(&p, 0, y, g_ww, g_ch, (uint8_t)g_cw);
     p.base = NP_TOOL_BG;
-    p.border = 0x00111118u;
+    p.border = 0x003A3A3Au;
     p.surround = NP_BG;
     cw_panel_paint(&p);
     if (g_prompt_kind != NP_PROMPT_NONE)

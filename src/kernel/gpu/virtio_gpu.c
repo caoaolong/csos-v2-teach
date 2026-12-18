@@ -589,7 +589,8 @@ static void vg_transfer(uint32_t id, uint32_t x, uint32_t y, uint32_t w,
     t->r.y = y;
     t->r.width = w;
     t->r.height = h;
-    t->offset = 0;
+    /* 子矩形在 backing 中的起始字节偏移（资源 stride = g_width * 4） */
+    t->offset = ((uint64_t)y * (uint64_t)g_width + (uint64_t)x) * 4ULL;
     t->resource_id = id;
     t->padding = 0;
     (void)vg_exec(sizeof(vg_transfer_2d_t), VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D);
@@ -809,19 +810,30 @@ int virtio_gpu_start(void)
         return -1;
     }
 
-    display_set_ops(NULL, virtio_gpu_flush);
+    display_set_ops(NULL, virtio_gpu_flush, virtio_gpu_flush_rect);
     virtio_gpu_flush();
     log_success("VIRTIO", "scanout 0 <- resource %u, %ux%u ready\n",
                 g_resource_id, g_width, g_height);
     return 0;
 }
 
+void virtio_gpu_flush_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    if (!g_ready || g_busy || g_dead || g_width == 0 || g_height == 0)
+        return;
+    if (w == 0 || h == 0 || x >= g_width || y >= g_height)
+        return;
+    if (w > g_width - x)
+        w = g_width - x;
+    if (h > g_height - y)
+        h = g_height - y;
+    vg_transfer(g_resource_id, x, y, w, h);
+    vg_flush_res(g_resource_id, x, y, w, h);
+}
+
 void virtio_gpu_flush(void)
 {
-    if (!g_ready || g_busy || g_dead)
-        return;
-    vg_transfer(g_resource_id, 0, 0, g_width, g_height);
-    vg_flush_res(g_resource_id, 0, 0, g_width, g_height);
+    virtio_gpu_flush_rect(0, 0, g_width, g_height);
 }
 
 int virtio_gpu_set_mode(uint32_t w, uint32_t h)

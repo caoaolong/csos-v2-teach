@@ -10,13 +10,28 @@
 #include <comp_ipc.h>
 #include "widget.h"
 
-#define COMP_BG_RGB 0x000F0F12u
-#define COMP_FG_RGB 0x00E8E8E8u
-#define COMP_DIM_FG 0x00888888u
-#define COMP_TITLE_ACTIVE 0x000078D7u
-#define COMP_TITLE_IDLE 0x00606060u
+/* Windows 11 深色风格调色板 */
+#define COMP_BG_RGB 0x001A1A1Au
+#define COMP_FG_RGB 0x00F3F3F3u
+#define COMP_DIM_FG 0x00A0A0A0u
+#define COMP_TITLE_ACTIVE 0x00202020u
+#define COMP_TITLE_IDLE 0x00262626u
+#define COMP_WIN_BORDER_ACTIVE 0x00454545u
+#define COMP_WIN_BORDER_IDLE 0x00343434u
+#define COMP_ACCENT 0x0060CDFFu
+#define COMP_ACCENT_DIM 0x002D5A7Bu
 
 #define COMP_BORDER 1
+
+/* 圆角窗口：四个角用 bit 掩码选择（用于标题栏只圆上角、正文只圆下角） */
+#define COMP_ROUND_TL 0x01u
+#define COMP_ROUND_TR 0x02u
+#define COMP_ROUND_BR 0x04u
+#define COMP_ROUND_BL 0x08u
+#define COMP_ROUND_TOP (COMP_ROUND_TL | COMP_ROUND_TR)
+#define COMP_ROUND_BOTTOM (COMP_ROUND_BL | COMP_ROUND_BR)
+#define COMP_ROUND_ALL 0x0Fu
+#define COMP_WIN_RADIUS 8u
 
 typedef struct cs_window cs_window_t;
 typedef struct cs_desktop cs_desktop_t;
@@ -272,6 +287,18 @@ uint32_t clamp_u32(int v, uint32_t max);
 /* 裁剪绘制原语：按钮/窗框组件共用（坐标为屏坐标） */
 void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     uint32_t color, const comp_rect_t *clip);
+/* 圆角矩形：支持指定角、亚像素抗锯齿边角；clip 为裁剪矩形 */
+void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                          uint32_t radius, uint8_t corners, uint32_t color,
+                          const comp_rect_t *clip);
+/* 判断像素中心是否在圆角矩形内（用于窗口命中测试） */
+int comp_round_contains(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                        uint32_t radius, uint8_t corners,
+                        uint32_t px, uint32_t py);
+/* 计算某一行的水平可见区间 [*sx0, *sx1)（用于圆角裁剪与边框绘制） */
+int comp_round_span(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                    uint32_t radius, uint8_t corners, uint32_t py,
+                    uint32_t *sx0, uint32_t *sx1);
 void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                      const comp_rect_t *clip);
 /* UTF-8 文本按码点绘制（ASCII 1 格、CJK 2 格），返回像素宽 */

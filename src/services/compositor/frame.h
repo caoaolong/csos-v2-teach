@@ -29,6 +29,11 @@ enum
 };
 
 /* 第 id 个标题栏按钮的矩形（屏坐标）；窗太窄放不下时 w=h=0 */
+/* 当前窗口圆角半径（最大化时为 0） */
+uint32_t frame_radius(const cs_window_t *w);
+/* 点是否在圆角窗口形状内部（用于命中测试/裁剪） */
+int frame_contains_point(const cs_window_t *w, uint32_t x, uint32_t y);
+
 void frame_caption_rect(cs_window_t *w, int id, comp_rect_t *r);
 
 /* 组好一个按钮（几何 + 图标 + 状态），供绘制/命中复用 */

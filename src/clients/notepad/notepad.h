@@ -13,12 +13,12 @@
 #include <input.h>
 #include <cwidget.h>
 
-#define NP_BG 0x00141418u
-#define NP_FG 0x00E8E8E8u
-#define NP_DIM 0x00888888u
-#define NP_TOOL_BG 0x002A2A32u
-#define NP_FIELD_BG 0x00111118u
-#define NP_SEL_BG 0x000078D7u
+#define NP_BG 0x001F1F1Fu
+#define NP_FG 0x00F3F3F3u
+#define NP_DIM 0x00A0A0A0u
+#define NP_TOOL_BG 0x002B2B2Bu
+#define NP_FIELD_BG 0x00181818u
+#define NP_SEL_BG 0x002D5A7Bu
 #define NP_TEXT_CAP 32768
 #define NP_PATH_MAX 256
 

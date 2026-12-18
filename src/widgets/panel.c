@@ -61,7 +61,4 @@ void cw_panel_paint(const cw_panel_t *p)
         cw_fill(p->x, p->y + b, b, p->h - 2 * b, p->border);
         cw_fill(p->x + p->w - b, p->y + b, b, p->h - 2 * b, p->border);
     }
-    if (p->hi != 0)
-        cw_fill(p->x + rad, p->y + (p->border != 0 ? s : 0),
-                p->w - 2 * rad, s, p->hi);
 }

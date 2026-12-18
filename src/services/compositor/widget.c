@@ -26,68 +26,16 @@ static uint32_t shade(uint32_t c, int pct)
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
-static void bevel_fill(const comp_rect_t *r, uint32_t rad, uint32_t color,
-                       const comp_rect_t *clip)
+static void paint_flat_face(const comp_rect_t *r, uint32_t radius,
+                            uint32_t face, const comp_rect_t *clip)
 {
-    uint32_t j;
-
-    for (j = 0; j < r->h; j++)
-    {
-        uint32_t ins = 0;
-
-        if (rad > 0)
-        {
-            if (j < rad)
-                ins = rad - j;
-            else if (j >= r->h - rad)
-                ins = rad - (r->h - 1 - j);
-        }
-        if (r->w <= 2 * ins)
-            continue;
-        comp_fill_clip(r->x + ins, r->y + j, r->w - 2 * ins, 1, color, clip);
-    }
-}
-
-static void paint_face(const comp_rect_t *r, uint32_t face, int pressed,
-                       const comp_rect_t *clip)
-{
-    uint32_t rad = 3 * g_scale;
-    uint32_t border;
-    comp_rect_t inner;
-    uint32_t x0;
-    uint32_t x1;
-    uint32_t y0;
-    uint32_t y1;
-
-    if (r->w < 4 || r->h < 4)
-    {
+    if (face == 0 || r->w == 0 || r->h == 0)
+        return;
+    if (radius == 0)
         comp_fill_clip(r->x, r->y, r->w, r->h, face, clip);
-        return;
-    }
-    if (rad * 2 >= r->w || rad * 2 >= r->h)
-        rad = (r->w < r->h ? r->w : r->h) / 4;
-    border = pressed ? shade(face, -32) : shade(face, 24);
-    bevel_fill(r, rad, border, clip);
-    inner.x = r->x + 1;
-    inner.y = r->y + 1;
-    inner.w = r->w - 2;
-    inner.h = r->h - 2;
-    bevel_fill(&inner, rad > 1 ? rad - 1 : 0, face, clip);
-
-    if (inner.w <= 2 * rad + 2 || inner.h <= 2 * rad + 2)
-        return;
-    x0 = inner.x + rad;
-    x1 = inner.x + inner.w - rad;
-    y0 = inner.y + rad;
-    y1 = inner.y + inner.h - rad;
-    comp_fill_clip(x0, inner.y, x1 - x0, 1,
-                   pressed ? shade(face, -22) : shade(face, 24), clip);
-    comp_fill_clip(inner.x, y0, 1, y1 - y0,
-                   pressed ? shade(face, -22) : shade(face, 24), clip);
-    comp_fill_clip(x0, inner.y + inner.h - 1, x1 - x0, 1,
-                   pressed ? shade(face, 24) : shade(face, -22), clip);
-    comp_fill_clip(inner.x + inner.w - 1, y0, 1, y1 - y0,
-                   pressed ? shade(face, 24) : shade(face, -22), clip);
+    else
+        comp_fill_round_clip(r->x, r->y, r->w, r->h, radius,
+                             COMP_ROUND_ALL, face, clip);
 }
 
 static void icon_close(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
@@ -199,7 +147,7 @@ static void button_init_impl(cs_button_t *b, const comp_rect_t *r,
 {
     b->r = *r;
     b->label = label;
-    b->base = 0x00383840u;
+    b->base = 0x002C2C2Cu;
     b->fg = COMP_FG_RGB;
     b->icon = icon;
     b->style = style;
@@ -225,6 +173,8 @@ static void button_paint_impl(const cs_button_t *b)
 {
     comp_rect_t clip;
     uint32_t face;
+    uint32_t radius;
+    uint32_t icon_fg;
     uint32_t n;
     uint32_t t;
     uint32_t ix;
@@ -240,55 +190,54 @@ static void button_paint_impl(const cs_button_t *b)
 
     pressed = (b->state == BTN_STATE_PRESSED);
     face = b->base;
+    radius = 4u * g_scale;
     if (b->muted)
         face = shade(face, -10);
     if (b->style == BTN_STYLE_CAPTION)
     {
+        radius = 0;
         if (b->state == BTN_STATE_IDLE)
             face = 0;
         else if (b->danger)
-            face = pressed ? 0x00B00E1Bu : 0x00E81123u;
+            face = pressed ? 0x00A0121Au : 0x00C42B1Cu;
         else
-            face = shade(b->base, pressed ? -22 : 20);
+            face = pressed ? 0x00242424u : 0x002F2F2Fu;
     }
     else if (b->style == BTN_STYLE_SETTINGS)
     {
-        if (b->state == BTN_STATE_HOVER)
-            face = 0x00484850u;
+        radius = 5u * g_scale;
+        if (b->state == BTN_STATE_IDLE)
+            face = 0;
+        else if (b->state == BTN_STATE_HOVER)
+            face = 0x00353535u;
         else if (pressed)
-            face = 0x00282830u;
+            face = 0x00212121u;
         else if (b->state == BTN_STATE_DISABLED)
-            face = shade(face, -8);
+            face = 0;
     }
     else
     {
+        if (b->style != BTN_STYLE_CAPTION)
+            radius = 5u * g_scale;
         if (b->state == BTN_STATE_HOVER)
-            face = shade(face, 18);
+            face = shade(face, 12);
         else if (pressed)
-            face = shade(face, -18);
+            face = shade(face, -16);
         else if (b->state == BTN_STATE_DISABLED)
-            face = shade(face, -8);
+            face = shade(face, -10);
     }
-    if (face != 0)
-    {
-        if (b->style == BTN_STYLE_SETTINGS)
-            comp_fill_clip(b->r.x, b->r.y, b->r.w, b->r.h, face, &clip);
-        else
-            paint_face(&b->r, face, pressed, &clip);
-    }
+    paint_flat_face(&b->r, radius, face, &clip);
 
+    icon_fg = b->fg;
+    if (b->danger && (b->state == BTN_STATE_HOVER || pressed))
+        icon_fg = 0x00FFFFFFu;
     if (b->icon == BTN_ICON_GEAR)
     {
         uint32_t s = g_scale < 1 ? 1 : g_scale;
         uint32_t gx = b->r.x + (b->r.w > 12 * s ? (b->r.w - 12 * s) / 2 : 0);
         uint32_t gy = b->r.y + (b->r.h > 12 * s ? (b->r.h - 12 * s) / 2 : 0);
 
-        if (pressed)
-        {
-            gx += s;
-            gy += s;
-        }
-        icon_gear(gx, gy, b->fg, &clip);
+        icon_gear(gx, gy, icon_fg, &clip);
         return;
     }
 
@@ -302,9 +251,6 @@ static void button_paint_impl(const cs_button_t *b)
         t = n / 4 > 0 ? n / 4 : 1;
     ix = b->r.x + (b->r.w > n ? (b->r.w - n) / 2 : 0);
     iy = b->r.y + (b->r.h > n ? (b->r.h - n) / 2 : 0);
-    if (pressed)
-        iy += g_scale;
-
     if (b->icon == BTN_ICON_TEXT)
     {
         paint_label(b, &clip);
@@ -315,16 +261,16 @@ static void button_paint_impl(const cs_button_t *b)
     switch (b->icon)
     {
     case BTN_ICON_CLOSE:
-        icon_close(ix, iy, n, t, b->fg, &clip);
+        icon_close(ix, iy, n, t, icon_fg, &clip);
         break;
     case BTN_ICON_MIN:
-        icon_min(ix, iy, n, t, b->fg, &clip);
+        icon_min(ix, iy, n, t, icon_fg, &clip);
         break;
     case BTN_ICON_MAX:
-        icon_max(ix, iy, n, t, b->fg, &clip);
+        icon_max(ix, iy, n, t, icon_fg, &clip);
         break;
     case BTN_ICON_RESTORE:
-        icon_restore(ix, iy, n, t, b->fg, face != 0 ? face : b->base, &clip);
+        icon_restore(ix, iy, n, t, icon_fg, face != 0 ? face : b->base, &clip);
         break;
     default:
         break;
