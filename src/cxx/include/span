@@ -1,0 +1,5 @@
+#ifndef __CSOS_SPAN_HPP
+#define __CSOS_SPAN_HPP
+#include <__csos_cxx.hpp>
+#endif
+

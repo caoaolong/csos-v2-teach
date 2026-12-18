@@ -1,6 +1,10 @@
 #ifndef CSOS_FLOAT_H
 #define CSOS_FLOAT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define FLT_RADIX 2
 #define FLT_ROUNDS 1
 #define FLT_EVAL_METHOD 0
@@ -45,5 +49,9 @@
 #define FLT_HAS_SUBNORM 1
 #define DBL_HAS_SUBNORM 1
 #define LDBL_HAS_SUBNORM 1
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

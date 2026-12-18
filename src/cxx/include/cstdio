@@ -1,0 +1,4 @@
+#ifndef __CSOS_CSTDIO_HPP
+#define __CSOS_CSTDIO_HPP
+#include <__csos_cxx.hpp>
+#endif

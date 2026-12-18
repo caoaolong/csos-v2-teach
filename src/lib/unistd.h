@@ -1,6 +1,10 @@
 #ifndef CSOS_LIBC_UNISTD_H
 #define CSOS_LIBC_UNISTD_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
@@ -50,7 +54,7 @@ gid_t getgid(void);
 gid_t getegid(void);
 
 int brk(void *addr);
-void *sbrk(long incr);
+void *sbrk(int incr);
 
 int pipe(int fds[2]);
 int socketpair(int domain, int type, int protocol, int sv[2]);
@@ -78,6 +82,21 @@ int chown(const char *path, uid_t owner, gid_t group);
 #define W_OK 2
 #define R_OK 4
 
+char *mktemp(char *tmpl);
+
+#define _PC_LINK_MAX 0
+#define _PC_MAX_CANON 1
+#define _PC_MAX_INPUT 2
+#define _PC_NAME_MAX 3
+#define _PC_PATH_MAX 4
+#define _PC_PIPE_BUF 5
+#define _PC_CHOWN_RESTRICTED 6
+#define _PC_NO_TRUNC 7
+#define _PC_VDISABLE 8
+
+long pathconf(const char *path, int name);
+long fpathconf(int fd, int name);
+
 void *fbmap(void);
 long fbctl(int op);
 
@@ -93,5 +112,9 @@ long dhcp_info(csos_dhcp_info_t *out);
 long netstat_tcp(void *buf, unsigned long cap);
 long netstat_udp(void *buf, unsigned long cap);
 long modeset(unsigned long w, unsigned long h);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

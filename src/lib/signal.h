@@ -1,6 +1,10 @@
 #ifndef CSOS_SIGNAL_H
 #define CSOS_SIGNAL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef int sig_atomic_t;
 typedef void (*__sighandler_t)(int);
 
@@ -62,5 +66,9 @@ int sigfillset(sigset_t *set);
 int sigaddset(sigset_t *set, int signum);
 int sigdelset(sigset_t *set, int signum);
 int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

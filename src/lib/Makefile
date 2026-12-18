@@ -16,6 +16,34 @@ LIBC_OBJS  = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(LIB_SRCS_C)) \
              $(patsubst $(SRC_DIR)/%.S,$(BUILD_DIR)/%.o,$(LIB_SRCS_S))
 LIB_DEPS   = $(LIBC_OBJS:.o=.d) $(CRT0:.o=.d) $(CRTI:.o=.d) $(CRTN:.o=.d)
 
+# Minimal C++ runtime/headers for CSOS user programs
+CXX_DIR      = $(SRC_DIR)/cxx
+CXX_INC_DIR  = $(CXX_DIR)/include
+CXX_HEADER_SRCS = $(filter-out $(CXX_INC_DIR)/bits,$(wildcard $(CXX_INC_DIR)/*))
+CXX_BITS_HEADER_SRCS = $(wildcard $(CXX_INC_DIR)/bits/*)
+CXX_RUNTIME_OBJ = $(BUILD_DIR)/cxx/runtime.o
+LIBM_OBJ        = $(BUILD_DIR)/cxx/libm.o
+LIBSTDCXX_A     = $(BUILD_DIR)/lib/libstdc++.a
+LIBM_A          = $(BUILD_DIR)/lib/libm.a
+CXX_LIB_FLAGS   = $(UFLAGS) -I$(CXX_INC_DIR) -fno-exceptions -fno-rtti -std=gnu++17
+LIB_DEPS       += $(CXX_RUNTIME_OBJ:.o=.d) $(LIBM_OBJ:.o=.d)
+
+$(CXX_RUNTIME_OBJ): $(CXX_DIR)/runtime.cpp
+	mkdir -p $(dir $@)
+	$(CXX) $(CXX_LIB_FLAGS) -c -o $@ $<
+
+$(LIBM_OBJ): $(CXX_DIR)/libm.c
+	mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -c -o $@ $<
+
+$(LIBSTDCXX_A): $(CXX_RUNTIME_OBJ)
+	mkdir -p $(dir $@)
+	$(AR) rcs $@ $^
+
+$(LIBM_A): $(LIBM_OBJ)
+	mkdir -p $(dir $@)
+	$(AR) rcs $@ $^
+
 $(BUILD_DIR)/lib/%.o: $(SRC_DIR)/lib/%.S
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -c -o $@ $<

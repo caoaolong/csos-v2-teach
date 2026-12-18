@@ -1,6 +1,10 @@
 #ifndef CSOS_NETINFO_H
 #define CSOS_NETINFO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define CSOS_NETDEV_NAME_MAX 16
@@ -56,5 +60,9 @@ typedef struct csos_netstat_entry
     uint8_t _pad[1];
     uint16_t rx_pending;
 } csos_netstat_entry_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

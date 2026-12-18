@@ -1,0 +1,5 @@
+#ifndef __CSOS_REGEX_HPP
+#define __CSOS_REGEX_HPP
+#include <__csos_cxx.hpp>
+#endif
+

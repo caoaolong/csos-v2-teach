@@ -1,6 +1,10 @@
 #ifndef CSOS_LIBC_STDLIB_H
 #define CSOS_LIBC_STDLIB_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 
 #define EXIT_SUCCESS 0
@@ -55,6 +59,7 @@ unsigned long strtoul(const char *nptr, char **endptr, int base);
 long long strtoll(const char *nptr, char **endptr, int base);
 unsigned long long strtoull(const char *nptr, char **endptr, int base);
 char *realpath(const char *path, char *resolved_path);
+char *mktemp(char *tmpl);
 
 int abs(int j);
 long labs(long j);
@@ -70,5 +75,9 @@ void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
 
 int rand(void);
 void srand(unsigned int seed);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

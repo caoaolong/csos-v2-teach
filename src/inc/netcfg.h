@@ -1,6 +1,10 @@
 #ifndef CSOS_NETCFG_H
 #define CSOS_NETCFG_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 /* 运行时网络配置。IP 一律为大端序，与 ping/ARP 接口一致。
@@ -15,5 +19,9 @@ typedef struct csos_netcfg
     uint8_t dhcp;
     uint8_t _pad[3];
 } csos_netcfg_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

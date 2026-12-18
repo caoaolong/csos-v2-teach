@@ -1,6 +1,10 @@
 #ifndef CSOS_FCNTL_H
 #define CSOS_FCNTL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define O_RDONLY 0x00
@@ -44,5 +48,9 @@
 int open(const char *path, int flags, ...);
 int creat(const char *path, mode_t mode);
 int fcntl(int fd, int cmd, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -1,0 +1,5 @@
+#ifndef __CSOS_FUNCTIONAL_HPP
+#define __CSOS_FUNCTIONAL_HPP
+#include <__csos_cxx.hpp>
+#endif
+

@@ -19,6 +19,18 @@ SECTIONS
     .text : { *(.text.entry) *(.text*) }
     .rodata : { *(.rodata*) }
     .data : { *(.data*) }
+    .ctors : {
+        __csos_ctors_start = .;
+        KEEP(*(.ctors))
+        KEEP(*(SORT(.ctors.*)))
+        __csos_ctors_end = .;
+    }
+    .init_array : {
+        __csos_init_array_start = .;
+        KEEP(*(.init_array))
+        KEEP(*(SORT(.init_array.*)))
+        __csos_init_array_end = .;
+    }
     .bss : { *(COMMON) *(.bss*) }
 
     /DISCARD/ : { *(.note*) *(.comment*) *(.eh_frame*) }

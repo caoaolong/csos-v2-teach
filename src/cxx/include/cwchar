@@ -1,0 +1,7 @@
+#ifndef __CSOS_CWCHAR_HPP
+#define __CSOS_CWCHAR_HPP
+#include <__csos_cxx.hpp>
+extern "C" {
+#include <wchar.h>
+}
+#endif

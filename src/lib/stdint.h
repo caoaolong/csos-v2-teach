@@ -1,6 +1,10 @@
 #ifndef CSOS_STDINT_H
 #define CSOS_STDINT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef signed char int8_t;
 typedef unsigned char uint8_t;
 typedef short int16_t;
@@ -99,5 +103,9 @@ typedef unsigned long uintmax_t;
 #define UINT64_C(v) (v##UL)
 #define INTMAX_C(v) (v##L)
 #define UINTMAX_C(v) (v##UL)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

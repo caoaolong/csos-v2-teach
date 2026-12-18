@@ -1,0 +1,5 @@
+#ifndef __CSOS_VECTOR_HPP
+#define __CSOS_VECTOR_HPP
+#include <__csos_cxx.hpp>
+#endif
+

@@ -1,6 +1,10 @@
 #ifndef CSOS_ERRNO_H
 #define CSOS_ERRNO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 extern int errno;
 
 #define EPERM 1
@@ -137,5 +141,9 @@ extern int errno;
 #define ENOTRECOVERABLE 131
 #define ERFKILL 132
 #define EHWPOISON 133
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

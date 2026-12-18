@@ -1,0 +1,5 @@
+#ifndef __CSOS_EXCEPTION_HPP
+#define __CSOS_EXCEPTION_HPP
+#include <__csos_cxx.hpp>
+#endif
+

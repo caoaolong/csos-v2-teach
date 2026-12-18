@@ -65,6 +65,67 @@ int strncmp(const char *a, const char *b, unsigned long n)
     return 0;
 }
 
+static int str_lower(int c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return c + ('a' - 'A');
+    return c;
+}
+
+int strcasecmp(const char *a, const char *b)
+{
+    for (;;)
+    {
+        int ca = str_lower((unsigned char)*a);
+        int cb = str_lower((unsigned char)*b);
+
+        if (ca != cb)
+            return ca - cb;
+        if (ca == '\0')
+            return 0;
+        a++;
+        b++;
+    }
+}
+
+int strcoll(const char *a, const char *b)
+{
+    return strcmp(a, b);
+}
+
+unsigned long strxfrm(char *dst, const char *src, unsigned long n)
+{
+    unsigned long len = strlen(src);
+
+    if (n > 0)
+    {
+        unsigned long i;
+
+        for (i = 0; i < len && i + 1 < n; i++)
+            dst[i] = src[i];
+        dst[i < n ? i : n - 1] = '\0';
+    }
+    return len;
+}
+
+int strncasecmp(const char *a, const char *b, unsigned long n)
+{
+    while (n > 0)
+    {
+        int ca = str_lower((unsigned char)*a);
+        int cb = str_lower((unsigned char)*b);
+
+        if (ca != cb)
+            return ca - cb;
+        if (ca == '\0')
+            return 0;
+        a++;
+        b++;
+        n--;
+    }
+    return 0;
+}
+
 char *strchr(const char *s, int c)
 {
     char ch = (char)c;

@@ -1,6 +1,10 @@
 #ifndef CSOS_INPUT_H
 #define CSOS_INPUT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 
@@ -346,5 +350,9 @@ static inline char input_key_to_ascii(uint16_t code)
         return 0;
     }
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -1,6 +1,10 @@
 #ifndef CSOS_COMP_IPC_H
 #define CSOS_COMP_IPC_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 #include <errno.h>
 #include <unistd.h>
@@ -362,5 +366,9 @@ static inline long comp_set_cursor(int fd, int shape)
 
     return comp_send(fd, COMP_MSG_WIN_CURSOR, &s, 1);
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -1,0 +1,8 @@
+#ifndef __CSOS_CSIGNAL_HPP
+#define __CSOS_CSIGNAL_HPP
+#include <__csos_cxx.hpp>
+extern "C" {
+#include <signal.h>
+}
+namespace std { using ::sig_atomic_t; using ::signal; using ::raise; }
+#endif

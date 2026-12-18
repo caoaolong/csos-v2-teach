@@ -1,0 +1,5 @@
+#ifndef __CSOS_ALGORITHM_HPP
+#define __CSOS_ALGORITHM_HPP
+#include <__csos_cxx.hpp>
+#endif
+

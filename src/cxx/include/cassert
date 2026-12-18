@@ -1,0 +1,7 @@
+#ifndef __CSOS_CASSERT_HPP
+#define __CSOS_CASSERT_HPP
+#ifndef __CSOS_CXX_HPP
+#include <__csos_cxx.hpp>
+#endif
+#include <assert.h>
+#endif

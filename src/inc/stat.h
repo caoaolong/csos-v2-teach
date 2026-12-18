@@ -1,6 +1,10 @@
 #ifndef CSOS_STAT_H
 #define CSOS_STAT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 /* csos_stat 为内核/用户共享 ABI，布局固定，内核按此直拷。 */
@@ -33,5 +37,9 @@ typedef struct csos_timespec
 #define CSOS_UTIME_OMIT 0x3ffffffeu
 #define CSOS_AT_FDCWD (-100)
 #define CSOS_AT_SYMLINK_NOFOLLOW 0x100
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

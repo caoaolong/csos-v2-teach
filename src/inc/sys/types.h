@@ -1,6 +1,10 @@
 #ifndef CSOS_SYS_TYPES_H
 #define CSOS_SYS_TYPES_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 
 typedef long ssize_t;
@@ -23,5 +27,9 @@ typedef int id_t;
 typedef unsigned long fsblkcnt_t;
 typedef unsigned long fsfilcnt_t;
 typedef unsigned long pthread_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

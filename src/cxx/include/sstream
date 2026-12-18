@@ -1,0 +1,5 @@
+#ifndef __CSOS_SSTREAM_HPP
+#define __CSOS_SSTREAM_HPP
+#include <__csos_cxx.hpp>
+#endif
+

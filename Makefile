@@ -9,6 +9,7 @@
 .DEFAULT_GOAL := all
 
 CC      = x86_64-elf-gcc
+CXX     = x86_64-elf-g++
 LD      = x86_64-elf-ld
 OBJCOPY = x86_64-elf-objcopy
 AR      = x86_64-elf-ar
@@ -243,16 +244,18 @@ install-tinycc: tinycc
 # ---- sysroot ----
 sysroot: $(SYSROOT_STAMP)
 
-$(SYSROOT_STAMP): $(SYSROOT_HEADER_SRCS) $(CRT0) $(CRTI) $(CRTN) $(LIBC_A)
-	rm -rf $(SYSROOT)
-	mkdir -p $(SYSROOT_INC)/sys $(SYSROOT_LIB)
+$(SYSROOT_STAMP): $(SYSROOT_HEADER_SRCS) $(CXX_HEADER_SRCS) $(CXX_BITS_HEADER_SRCS) $(CRT0) $(CRTI) $(CRTN) $(LIBC_A) $(LIBSTDCXX_A) $(LIBM_A)
+	mkdir -p $(SYSROOT_INC)/sys $(SYSROOT_INC)/bits $(SYSROOT_LIB)
 	cp -f $(LIB_HEADER_SRCS) $(SYSROOT_INC)/
 	cp -f $(INC_HEADER_SRCS) $(SYSROOT_INC)/
 	cp -f $(SYS_HEADER_SRCS) $(SYSROOT_INC)/sys/
-	cp -f $(CRT0) $(LIBC_A) $(SYSROOT_LIB)/
+	cp -f $(CXX_HEADER_SRCS) $(SYSROOT_INC)/
+	cp -f $(CXX_BITS_HEADER_SRCS) $(SYSROOT_INC)/bits/
+	cp -f $(CRT0) $(LIBC_A) $(LIBSTDCXX_A) $(LIBM_A) $(SYSROOT_LIB)/
 	cp -f $(CRT0) $(SYSROOT_LIB)/crt1.o
 	cp -f $(CRTI) $(SYSROOT_LIB)/crti.o
 	cp -f $(CRTN) $(SYSROOT_LIB)/crtn.o
+	cp -f $(SRC_DIR)/user-csos.ld $(SYSROOT_LIB)/csos-user.ld
 	touch $@
 
 install-sysroot: sysroot

@@ -1,0 +1,10 @@
+#ifndef __CSOS_CINTTYPES_HPP
+#define __CSOS_CINTTYPES_HPP
+#include <__csos_cxx.hpp>
+#include <inttypes.h>
+namespace std {
+using ::imaxabs;
+using ::strtoimax;
+using ::strtoumax;
+}
+#endif

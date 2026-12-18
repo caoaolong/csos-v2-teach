@@ -1,6 +1,13 @@
 #ifndef CSOS_LIBC_STDIO_H
 #define CSOS_LIBC_STDIO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+#ifndef _STDIO_H
+#define _STDIO_H 1
+#endif
+
 #include <stdarg.h>
 #include <stddef.h>
 
@@ -81,5 +88,9 @@ int rename(const char *oldpath, const char *newpath);
 
 int log_success(const char *mod, const char *fmt, ...);
 int log_failure(const char *mod, const char *fmt, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

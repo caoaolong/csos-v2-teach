@@ -1,0 +1,9 @@
+#ifndef __CSOS_CTIME_HPP
+#define __CSOS_CTIME_HPP
+#include <__csos_cxx.hpp>
+namespace std {
+using ::timespec;
+using ::tm;
+inline timespec *get_timespec() { return nullptr; }
+}
+#endif

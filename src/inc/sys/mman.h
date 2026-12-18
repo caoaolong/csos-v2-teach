@@ -1,6 +1,10 @@
 #ifndef CSOS_SYS_MMAN_H
 #define CSOS_SYS_MMAN_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -25,5 +29,9 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
 int munmap(void *addr, size_t length);
 int mprotect(void *addr, size_t len, int prot);
 int madvise(void *addr, size_t len, int advice);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -1,6 +1,10 @@
 #ifndef CSOS_MATH_H
 #define CSOS_MATH_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define HUGE_VAL (__builtin_huge_val())
 #define HUGE_VALF (__builtin_huge_valf())
 #define HUGE_VALL (__builtin_huge_vall())
@@ -42,5 +46,9 @@ double sqrt(double x);
 float sqrtf(float x);
 double pow(double x, double y);
 double fmod(double x, double y);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

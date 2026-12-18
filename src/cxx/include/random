@@ -1,0 +1,5 @@
+#ifndef __CSOS_RANDOM_HPP
+#define __CSOS_RANDOM_HPP
+#include <__csos_cxx.hpp>
+#endif
+

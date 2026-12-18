@@ -1,0 +1,5 @@
+#ifndef __CSOS_CSTDARG_HPP
+#define __CSOS_CSTDARG_HPP
+#include <stdarg.h>
+namespace std { using ::va_list; }
+#endif

@@ -1,6 +1,10 @@
 #ifndef CSOS_ICMP_H
 #define CSOS_ICMP_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 typedef struct csos_pingres
@@ -12,5 +16,9 @@ typedef struct csos_pingres
     uint8_t ttl;
     uint8_t _pad[3];
 } csos_pingres_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

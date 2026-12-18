@@ -1,6 +1,10 @@
 #ifndef CSOS_SYS_STAT_H
 #define CSOS_SYS_STAT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 #include <time.h>
 
@@ -76,5 +80,9 @@ int mkfifo(const char *path, mode_t mode);
 int utimensat(int dirfd, const char *pathname,
               const struct timespec times[2], int flags);
 int futimens(int fd, const struct timespec times[2]);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

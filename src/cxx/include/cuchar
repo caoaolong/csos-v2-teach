@@ -1,0 +1,5 @@
+#ifndef __CSOS_CUCHAR_HPP
+#define __CSOS_CUCHAR_HPP
+#include <__csos_cxx.hpp>
+#include <uchar.h>
+#endif

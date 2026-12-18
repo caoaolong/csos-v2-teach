@@ -1,0 +1,10 @@
+#ifndef __CSOS_CSTDLIB_HPP
+#define __CSOS_CSTDLIB_HPP
+#include <__csos_cxx.hpp>
+namespace std {
+inline long abs(long v) { return v < 0 ? -v : v; }
+inline long long abs(long long v) { return v < 0 ? -v : v; }
+inline long labs(long v) { return v < 0 ? -v : v; }
+inline long long llabs(long long v) { return v < 0 ? -v : v; }
+}
+#endif

@@ -1,0 +1,12 @@
+#ifndef __CSOS_CSTDDEF_HPP
+#define __CSOS_CSTDDEF_HPP
+#include <__csos_cxx.hpp>
+namespace std {
+enum class byte : unsigned char {};
+inline constexpr byte operator|(byte a, byte b) noexcept { return static_cast<byte>(static_cast<unsigned char>(a) | static_cast<unsigned char>(b)); }
+inline constexpr byte operator&(byte a, byte b) noexcept { return static_cast<byte>(static_cast<unsigned char>(a) & static_cast<unsigned char>(b)); }
+inline constexpr byte operator<<(byte a, int b) noexcept { return static_cast<byte>(static_cast<unsigned char>(a) << b); }
+inline constexpr byte operator>>(byte a, int b) noexcept { return static_cast<byte>(static_cast<unsigned char>(a) >> b); }
+template <class T> constexpr T to_integer(byte b) noexcept { return static_cast<T>(static_cast<unsigned char>(b)); }
+}
+#endif

@@ -1,6 +1,10 @@
 #ifndef CSOS_FBINFO_H
 #define CSOS_FBINFO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 typedef struct fb_info
@@ -13,5 +17,9 @@ typedef struct fb_info
     uint32_t phys_w_mm; /* 显示器物理宽（EDID，毫米；0=未知） */
     uint32_t phys_h_mm; /* 显示器物理高（EDID，毫米；0=未知） */
 } fb_info_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -1,6 +1,10 @@
 #ifndef CSOS_SYS_WAIT_H
 #define CSOS_SYS_WAIT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define WNOHANG 1
@@ -15,5 +19,9 @@
 #define WSTOPSIG(s) (((s) >> 8) & 0xff)
 
 pid_t waitpid(pid_t pid, int *status, int options);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

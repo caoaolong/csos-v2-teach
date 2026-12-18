@@ -1,6 +1,10 @@
 #ifndef CSOS_LOCALE_H
 #define CSOS_LOCALE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define LC_CTYPE 0
 #define LC_NUMERIC 1
 #define LC_TIME 2
@@ -39,5 +43,9 @@ struct lconv
 
 char *setlocale(int category, const char *locale);
 struct lconv *localeconv(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

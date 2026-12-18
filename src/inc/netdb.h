@@ -1,6 +1,10 @@
 #ifndef CSOS_NETDB_H
 #define CSOS_NETDB_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/socket.h>
@@ -69,5 +73,9 @@ int getaddrinfo(const char *node, const char *service,
                 const struct addrinfo *hints, struct addrinfo **res);
 void freeaddrinfo(struct addrinfo *res);
 const char *gai_strerror(int errcode);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

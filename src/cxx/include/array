@@ -1,0 +1,5 @@
+#ifndef __CSOS_ARRAY_HPP
+#define __CSOS_ARRAY_HPP
+#include <__csos_cxx.hpp>
+#endif
+

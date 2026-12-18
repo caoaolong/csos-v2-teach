@@ -1,0 +1,5 @@
+#ifndef __CSOS_TYPE_TRAITS_HPP
+#define __CSOS_TYPE_TRAITS_HPP
+#include <__csos_cxx.hpp>
+#endif
+

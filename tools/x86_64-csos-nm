@@ -1,0 +1,14 @@
+#!/bin/bash
+# Cygwin wrapper for x86_64-elf-nm.
+set -e
+export PATH="/usr/bin:/bin:$PATH"
+REAL="${CSOS_BINUTILS_BIN:-/cygdrive/d/x86_64-elf-tools-windows/bin}"
+REAL="$REAL/x86_64-elf-nm.exe"
+out=()
+for arg in "$@"; do
+    case "$arg" in
+        /*) out+=("$(cygpath -m "$arg")") ;;
+        *) out+=("$arg") ;;
+    esac
+done
+exec "$REAL" "${out[@]}"

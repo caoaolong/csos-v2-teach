@@ -1,6 +1,10 @@
 #ifndef CSOS_DNS_H
 #define CSOS_DNS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -66,5 +70,9 @@ int dns_resolve(const char *name, uint32_t *ip_be);
 
 /* 清空 DNS 缓存。 */
 void dns_cache_clear(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

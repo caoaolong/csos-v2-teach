@@ -1,0 +1,5 @@
+#ifndef __CSOS_IOMANIP_HPP
+#define __CSOS_IOMANIP_HPP
+#include <__csos_cxx.hpp>
+#endif
+

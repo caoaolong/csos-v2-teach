@@ -1,0 +1,5 @@
+#ifndef __CSOS_QUEUE_HPP
+#define __CSOS_QUEUE_HPP
+#include <__csos_cxx.hpp>
+#endif
+

@@ -1,6 +1,7 @@
 #include <abi.h>
 #include <stat.h>
 #include "unistd.h"
+#include "limits.h"
 #include "errno.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -633,6 +634,16 @@ int rename(const char *from, const char *to)
     return 0;
 }
 
+static mode_t g_umask_value = 0022;
+
+mode_t umask(mode_t mask)
+{
+    mode_t old = g_umask_value;
+
+    g_umask_value = mask & 0777;
+    return old;
+}
+
 int mkdir(const char *path, mode_t mode)
 {
     long r = syscall1(SYS_MKDIR, (long)path);
@@ -813,6 +824,77 @@ int isatty(int fd)
     (void)fd;
     errno = ENOTTY;
     return 0;
+}
+
+char *mktemp(char *tmpl)
+{
+    static unsigned long seq;
+    static const char chars[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    unsigned long len;
+    unsigned long v;
+    int i;
+
+    if (tmpl == NULL)
+    {
+        errno = EINVAL;
+        return NULL;
+    }
+    len = strlen(tmpl);
+    if (len < 6 || strcmp(tmpl + len - 6, "XXXXXX") != 0)
+    {
+        if (len > 0)
+            tmpl[0] = '\0';
+        errno = EINVAL;
+        return NULL;
+    }
+    v = (unsigned long)getpid() * 1103515245UL + (seq++);
+    if (v == 0)
+        v = 0x9e3779b9UL;
+    for (i = 0; i < 6; i++)
+    {
+        tmpl[len - 6 + (unsigned long)i] =
+            chars[(v >> (i * 5)) % (sizeof(chars) - 1)];
+        v = v * 1103515245UL + 12345UL;
+    }
+    return tmpl;
+}
+
+long pathconf(const char *path, int name)
+{
+    if (path == NULL || path[0] == '\0')
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    switch (name)
+    {
+    case _PC_LINK_MAX:
+        return 1;
+    case _PC_NAME_MAX:
+        return NAME_MAX;
+    case _PC_PATH_MAX:
+        return PATH_MAX;
+    case _PC_PIPE_BUF:
+        return 4096;
+    case _PC_CHOWN_RESTRICTED:
+        return 1;
+    case _PC_NO_TRUNC:
+        return 1;
+    default:
+        errno = EINVAL;
+        return -1;
+    }
+}
+
+long fpathconf(int fd, int name)
+{
+    if (fd < 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    return pathconf("/", name);
 }
 
 long readlink(const char *path, char *buf, size_t bufsiz)
@@ -1132,7 +1214,7 @@ int munmap(void *addr, size_t length)
     return 0;
 }
 
-void *sbrk(long incr)
+void *sbrk(int incr)
 {
     long cur = syscall1(SYS_BRK, 0);
     long req;

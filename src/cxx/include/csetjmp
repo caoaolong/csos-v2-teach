@@ -1,0 +1,7 @@
+#ifndef __CSOS_CSETJMP_HPP
+#define __CSOS_CSETJMP_HPP
+extern "C" {
+#include <setjmp.h>
+}
+namespace std { using ::jmp_buf; using ::setjmp; using ::longjmp; }
+#endif

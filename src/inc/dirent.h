@@ -1,6 +1,10 @@
 #ifndef CSOS_DIRENT_H
 #define CSOS_DIRENT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 #include <sys/types.h>
 
@@ -40,5 +44,9 @@ int closedir(DIR *dirp);
 void rewinddir(DIR *dirp);
 long telldir(DIR *dirp);
 void seekdir(DIR *dirp, long loc);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

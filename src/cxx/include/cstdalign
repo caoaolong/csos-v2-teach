@@ -1,0 +1,4 @@
+#ifndef __CSOS_CSTDALIGN_HPP
+#define __CSOS_CSTDALIGN_HPP
+#include <__csos_cxx.hpp>
+#endif

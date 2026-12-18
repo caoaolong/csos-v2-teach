@@ -84,7 +84,7 @@ extern char *g_argv[SHELL_MAX_ARGS + 1];
 extern uint8_t g_cap[1024];
 
 extern char g_cwd_buf[256];
-extern char g_exec_path[256 + 6];
+extern char g_exec_path[512];
 
 extern bool g_shift;
 extern bool g_ctrl;

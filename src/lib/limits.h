@@ -1,6 +1,10 @@
 #ifndef CSOS_LIMITS_H
 #define CSOS_LIMITS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define CHAR_BIT 8
 #define SCHAR_MIN (-128)
 #define SCHAR_MAX 127
@@ -30,5 +34,9 @@
 #define PIPE_BUF 4096
 #define ARG_MAX 262144
 #define IOV_MAX 16
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

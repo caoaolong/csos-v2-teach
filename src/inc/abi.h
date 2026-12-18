@@ -1,6 +1,10 @@
 #ifndef CSOS_ABI_H
 #define CSOS_ABI_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 
 #define SYSCALL_TRAP_VECTOR 0x80
 #define SYS_WRITE 1
@@ -123,5 +127,9 @@
 #define ENOTCONN 107
 #define ECONNRESET 104
 #define ECONNREFUSED 111
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

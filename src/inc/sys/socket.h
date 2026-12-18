@@ -1,6 +1,10 @@
 #ifndef CSOS_SYS_SOCKET_H
 #define CSOS_SYS_SOCKET_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -126,5 +130,9 @@ int getsockopt(int fd, int level, int optname, void *optval,
                socklen_t *optlen);
 int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen);
 int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

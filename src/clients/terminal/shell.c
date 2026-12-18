@@ -1,5 +1,6 @@
 #include "terminal.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
@@ -12,7 +13,7 @@ char *g_argv[SHELL_MAX_ARGS + 1];
 uint8_t g_cap[1024];
 
 char g_cwd_buf[256];
-char g_exec_path[256 + 6];
+char g_exec_path[512];
 
 bool g_shift;
 bool g_ctrl;
@@ -420,6 +421,59 @@ static int shell_parse()
     return argc;
 }
 
+#define SHELL_DEFAULT_PATH \
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+/* Search PATH like execvp()/a POSIX shell and execve() the first match.
+   Must be called in the child process: it only returns if nothing matched. */
+static void shell_exec_external_cmd(const char *cmd)
+{
+    const char *path;
+    const char *p;
+    unsigned long clen = strlen(cmd);
+
+    if (strchr(cmd, '/') != NULL)
+    {
+        execve(cmd, g_argv, environ);
+        return;
+    }
+
+    path = getenv("PATH");
+    if (path == NULL || path[0] == '\0')
+        path = SHELL_DEFAULT_PATH;
+
+    p = path;
+    for (;;)
+    {
+        const char *end = strchr(p, ':');
+        unsigned long dlen = end != NULL ? (unsigned long)(end - p)
+                                         : strlen(p);
+
+        if (dlen == 0)
+        {
+            /* An empty PATH component means the current directory. */
+            if (clen + 1 <= sizeof(g_exec_path))
+            {
+                memcpy(g_exec_path, cmd, clen + 1);
+                g_argv[0] = g_exec_path;
+                execve(g_exec_path, g_argv, environ);
+            }
+        }
+        else if (dlen + 1 + clen + 1 <= sizeof(g_exec_path))
+        {
+            memcpy(g_exec_path, p, dlen);
+            g_exec_path[dlen] = '/';
+            memcpy(g_exec_path + dlen + 1, cmd, clen + 1);
+            g_argv[0] = g_exec_path;
+            execve(g_exec_path, g_argv, environ);
+        }
+
+        if (end == NULL)
+            break;
+        p = end + 1;
+    }
+}
+
 static int shell_run_external(int argc)
 {
     int fds[2];
@@ -427,32 +481,8 @@ static int shell_run_external(int argc)
     long n;
     unsigned long k;
     int st = 0;
-    const char *path = g_argv[0];
 
     (void)argc;
-    if (path[0] != '/')
-    {
-        unsigned long i = 0;
-
-        g_exec_path[0] = '/';
-        g_exec_path[1] = 'b';
-        g_exec_path[2] = 'i';
-        g_exec_path[3] = 'n';
-        g_exec_path[4] = '/';
-        while (path[i] != '\0' && i + 5 < sizeof(g_exec_path) - 1)
-        {
-            g_exec_path[5 + i] = path[i];
-            i++;
-        }
-        g_exec_path[5 + i] = '\0';
-        if (path[i] != '\0')
-        {
-            if (terminal_puts("command too long\n") != 0)
-                return -1;
-            return shell_prompt();
-        }
-        path = g_exec_path;
-    }
     if (pipe(fds) != 0)
     {
         if (terminal_puts("pipe failed\n") != 0)
@@ -481,8 +511,8 @@ static int shell_run_external(int argc)
          * 否则命令未退出时 terminal 关窗，compositor 收不到 EOF。 */
         for (fd = 3; fd < 256; fd++)
             close(fd);
-        execve(path, g_argv, (char *const *)0);
-        write(STDOUT_FILENO, "exec failed\n", 13);
+        shell_exec_external_cmd(g_argv[0]);
+        write(STDOUT_FILENO, "exec failed\n", 12);
         exit(1);
     }
     close(fds[1]);

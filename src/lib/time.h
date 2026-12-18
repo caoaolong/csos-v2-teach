@@ -1,6 +1,10 @@
 #ifndef CSOS_TIME_H
 #define CSOS_TIME_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #ifndef CSOS_TIMESPEC_DEFINED
@@ -48,5 +52,9 @@ size_t strftime(char *s, size_t max, const char *format,
 int clock_gettime(clockid_t clk_id, struct timespec *tp);
 int clock_getres(clockid_t clk_id, struct timespec *res);
 int nanosleep(const struct timespec *req, struct timespec *rem);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
