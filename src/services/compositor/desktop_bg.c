@@ -4,7 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <system_defs.h>
+
+#define DESKTOP_CACHE_PATH_MAX 512u
 
 static uint32_t *g_bg_pixels;
 static uint32_t g_bg_w;
@@ -168,11 +173,114 @@ static int scale_cover(const jpeg_image_t *src, uint32_t dst_w, uint32_t dst_h,
     return 0;
 }
 
+static int read_cache_file(const char *path, unsigned long bytes,
+                           uint32_t **out_pixels)
+{
+    int fd;
+    off_t size;
+    uint8_t *buf;
+    unsigned long got = 0;
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    size = lseek(fd, 0, SEEK_END);
+    if (size != (off_t)bytes)
+    {
+        close(fd);
+        return -1;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0)
+    {
+        close(fd);
+        return -1;
+    }
+    buf = (uint8_t *)malloc(bytes);
+    if (buf == NULL)
+    {
+        close(fd);
+        return -1;
+    }
+    while (got < bytes)
+    {
+        ssize_t n = read(fd, buf + got, bytes - got);
+
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            free(buf);
+            close(fd);
+            return -1;
+        }
+        if (n == 0)
+            break;
+        got += (unsigned long)n;
+    }
+    close(fd);
+    if (got != bytes)
+    {
+        free(buf);
+        return -1;
+    }
+    *out_pixels = (uint32_t *)buf;
+    return 0;
+}
+
+static int write_cache_file(const char *path, const uint32_t *pixels,
+                            unsigned long bytes)
+{
+    int fd;
+    const uint8_t *src = (const uint8_t *)pixels;
+    unsigned long done = 0;
+
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+    {
+        log_failure("DESKTOP", "cache open %s failed errno=%d\n",
+                    path, errno);
+        return -1;
+    }
+    while (done < bytes)
+    {
+        ssize_t n = write(fd, src + done, bytes - done);
+
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            log_failure("DESKTOP", "cache write %s failed at %lu errno=%d\n",
+                        path, done, errno);
+            close(fd);
+            return -1;
+        }
+        if (n == 0)
+        {
+            log_failure("DESKTOP", "cache write %s short at %lu\n",
+                        path, done);
+            close(fd);
+            return -1;
+        }
+        done += (unsigned long)n;
+    }
+    if (close(fd) != 0)
+    {
+        log_failure("DESKTOP", "cache close %s failed errno=%d\n",
+                    path, errno);
+        return -1;
+    }
+    return 0;
+}
+
 int desktop_bg_init(uint32_t width, uint32_t height)
 {
     desktop_cfg_t cfg;
     jpeg_image_t img;
     uint32_t *scaled = NULL;
+    char cache_path[DESKTOP_CACHE_PATH_MAX];
+    uint64_t count;
+    unsigned long bytes;
+    int path_len;
     int rc;
 
     desktop_bg_free();
@@ -189,6 +297,29 @@ int desktop_bg_init(uint32_t width, uint32_t height)
         log_success("DESKTOP", "no background configured\n");
         return 0;
     }
+    count = (uint64_t)width * (uint64_t)height;
+    if (count > (uint64_t)(unsigned long)(-1) / sizeof(uint32_t))
+        return -1;
+    bytes = (unsigned long)count * sizeof(uint32_t);
+    path_len = snprintf(cache_path, sizeof(cache_path), "%s.%ux%u.p",
+                        cfg.background, width, height);
+    if (path_len <= 0 || (unsigned long)path_len >= sizeof(cache_path))
+    {
+        log_failure("DESKTOP", "cache path too long\n");
+        return -1;
+    }
+
+    /* 同目录缓存：<原图>.<宽>x<高>.p，内容为满屏 0xAARRGGBB 像素原始数据 */
+    if (read_cache_file(cache_path, bytes, &scaled) == 0)
+    {
+        g_bg_pixels = scaled;
+        g_bg_w = width;
+        g_bg_h = height;
+        log_success("DESKTOP", "background cache %s -> %ux%u\n",
+                    cache_path, width, height);
+        return 0;
+    }
+
     if (jpeg_load_file(cfg.background, &img) != 0)
     {
         log_failure("DESKTOP", "decode %s failed: %s\n",
@@ -214,5 +345,10 @@ int desktop_bg_init(uint32_t width, uint32_t height)
     g_bg_h = height;
     log_success("DESKTOP", "background %s cover -> %ux%u\n",
                 cfg.background, width, height);
+    if (write_cache_file(cache_path, g_bg_pixels, bytes) == 0)
+        log_success("DESKTOP", "background cache written %s\n", cache_path);
+    else
+        log_failure("DESKTOP", "background cache write failed %s\n",
+                    cache_path);
     return 0;
 }

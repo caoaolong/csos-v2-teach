@@ -1391,6 +1391,68 @@ static int ext4_lookup(ext4_sb_t *sb, const char *rel, uint32_t *ino_out)
     }
 }
 
+/* 新分配从最大连续空闲区开始，避免小文件写入被已有碎片切成多个 extent；
+ * 内联 extent 根只有 4 项，顺序写大文件时连续分配可保持为单个 extent。 */
+static void ext4_pick_alloc_hint(ext4_sb_t *sb)
+{
+    uint8_t *blk;
+    uint64_t best_start = 0;
+    uint32_t best_len = 0;
+    uint32_t g;
+
+    if (!sb)
+        return;
+    blk = (uint8_t *)kmalloc(sb->bs);
+    if (!blk)
+    {
+        sb->alloc_hint = sb->first_data_block;
+        return;
+    }
+    for (g = 0; g < sb->ngroups; g++)
+    {
+        uint64_t gfirst;
+        uint32_t valid;
+        uint64_t bmap;
+        uint32_t b;
+
+        gfirst = (uint64_t)g * sb->blocks_per_group + sb->first_data_block;
+        if (gfirst >= sb->total_blocks)
+            continue;
+        valid = (uint32_t)(sb->total_blocks - gfirst);
+        if (valid > sb->blocks_per_group)
+            valid = sb->blocks_per_group;
+        if (ext4_gd_free_blocks(sb, g) == 0)
+            continue;
+        bmap = ext4_gd_block_bitmap(sb, g);
+        if (ext4_read_fs_blocks(sb, bmap, 1, blk) != 0)
+            continue;
+        b = 0;
+        while (b < valid)
+        {
+            uint32_t run = 0;
+
+            if (ext4_bm_test(blk, b))
+            {
+                b++;
+                continue;
+            }
+            while (b + run < valid && !ext4_bm_test(blk, b + run))
+                run++;
+            if (run > best_len)
+            {
+                best_len = run;
+                best_start = gfirst + b;
+            }
+            b += run;
+        }
+    }
+    kfree(blk);
+    if (best_len != 0)
+        sb->alloc_hint = best_start;
+    else
+        sb->alloc_hint = sb->first_data_block;
+}
+
 static int ext4_mount(vfs_mount_t *m, const char *dev)
 {
     ext4_sb_t *sb = NULL;
@@ -1513,7 +1575,7 @@ static int ext4_mount(vfs_mount_t *m, const char *dev)
     rc = ext4_read_fs_blocks(sb, sb->gdt_start, sb->gdt_blocks, sb->gd);
     if (rc != 0)
         goto fail;
-    sb->alloc_hint = sb->first_data_block;
+    ext4_pick_alloc_hint(sb);
 
     {
         ext4_inode_t root;

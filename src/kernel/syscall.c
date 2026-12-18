@@ -56,7 +56,9 @@ void init_syscall()
                 (unsigned)SYSCALL_TRAP_VECTOR);
 }
 
-#define SYS_IO_CHUNK 4096u
+/* 较大 IO 分块减少大文件写入时 ext4 的 per-chunk 元数据同步开销；
+ * 实际缓冲区按当次请求长度裁剪，小 IO 不会分配 256KB。 */
+#define SYS_IO_CHUNK 262144u
 
 static void do_sys_write(exception_frame_t *frame)
 {
@@ -65,6 +67,7 @@ static void do_sys_write(exception_frame_t *frame)
     uint64_t ubuf = frame->rsi;
     uint64_t len = frame->rdx;
     uint8_t *kb;
+    uint64_t bufsz;
     uint64_t done = 0;
     int err = 0;
 
@@ -79,7 +82,8 @@ static void do_sys_write(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
-    kb = (uint8_t *)kmalloc(SYS_IO_CHUNK);
+    bufsz = len < SYS_IO_CHUNK ? len : SYS_IO_CHUNK;
+    kb = (uint8_t *)kmalloc((size_t)bufsz);
     if (kb == NULL)
     {
         frame->rax = (uint64_t)-ENOMEM;
@@ -90,8 +94,8 @@ static void do_sys_write(exception_frame_t *frame)
         uint64_t chunk = len - done;
         int64_t n;
 
-        if (chunk > SYS_IO_CHUNK)
-            chunk = SYS_IO_CHUNK;
+        if (chunk > bufsz)
+            chunk = bufsz;
         /* 不持任何内核锁时读用户页：逐页确认映射，坏地址在这里变成 -EFAULT
          * 而不是内核态缺页 */
         if (copy_from_user(kb, ubuf + done, chunk) != 0)
@@ -1051,6 +1055,7 @@ static void do_sys_read(exception_frame_t *frame)
     uint64_t ubuf = frame->rsi;
     uint64_t len = frame->rdx;
     uint8_t *kb;
+    uint64_t bufsz;
     uint64_t done = 0;
     int err = 0;
 
@@ -1065,7 +1070,8 @@ static void do_sys_read(exception_frame_t *frame)
         frame->rax = (uint64_t)-1;
         return;
     }
-    kb = (uint8_t *)kmalloc(SYS_IO_CHUNK);
+    bufsz = len < SYS_IO_CHUNK ? len : SYS_IO_CHUNK;
+    kb = (uint8_t *)kmalloc((size_t)bufsz);
     if (kb == NULL)
     {
         frame->rax = (uint64_t)-ENOMEM;
@@ -1076,8 +1082,8 @@ static void do_sys_read(exception_frame_t *frame)
         uint64_t chunk = len - done;
         int64_t n;
 
-        if (chunk > SYS_IO_CHUNK)
-            chunk = SYS_IO_CHUNK;
+        if (chunk > bufsz)
+            chunk = bufsz;
         for (;;)
         {
             n = vfs_read(f, kb, chunk);
