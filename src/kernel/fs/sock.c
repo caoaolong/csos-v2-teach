@@ -6,6 +6,8 @@
 #include <kernel/net/udp.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
+#include <kernel/poll.h>
+#include <abi.h>
 
 /* 每条 IPC 绘制消息占一个槽；32 槽可容纳一个 1024B 输出批次的整帧，
  * 减少客户端在高频绘制时的 EAGAIN 背压次数 */
@@ -76,6 +78,7 @@ static void sock_end_close_connected(sock_end_t *e)
     kfree(e);
     if (sh != NULL)
         sock_shared_unref(sh);
+    poll_notify();
 }
 
 static int64_t sock_read(vfs_file_t *f, void *buf, uint64_t len)
@@ -117,6 +120,7 @@ static int64_t sock_read(vfs_file_t *f, void *buf, uint64_t len)
     sh->head[peer] = (sh->head[peer] + 1u) % SOCK_QSLOTS;
     sh->count[peer]--;
     spin_unlock_irqrestore(&sh->lock, flags);
+    poll_notify();
     return (int64_t)n;
 }
 
@@ -164,6 +168,7 @@ static int64_t sock_write(vfs_file_t *f, const void *buf, uint64_t len)
     sh->tail[d] = (sh->tail[d] + 1u) % SOCK_QSLOTS;
     sh->count[d]++;
     spin_unlock_irqrestore(&sh->lock, flags);
+    poll_notify();
     return (int64_t)len;
 }
 
@@ -217,7 +222,48 @@ static int sock_close(vfs_file_t *f)
         spin_unlock_irqrestore(&g_sock_lock, flags);
     }
     kfree(e);
+    poll_notify();
     return VFS_OK;
+}
+
+static int sock_poll(vfs_file_t *f, int events)
+{
+    sock_end_t *e = (sock_end_t *)f->priv;
+    uint64_t flags;
+    int rev = 0;
+
+    if (e == NULL)
+        return POLLERR;
+    if (e->tcp != NULL || e->udp != NULL)
+    {
+        if ((events & POLLOUT) != 0)
+            rev |= POLLOUT;
+        return rev & (events | POLLERR | POLLHUP);
+    }
+    if (e->listening)
+    {
+        flags = spin_lock_irqsave(&g_sock_lock);
+        if (e->npending > 0)
+            rev |= POLLIN;
+        spin_unlock_irqrestore(&g_sock_lock, flags);
+        return rev & (events | POLLERR | POLLHUP);
+    }
+    if (e->sh != NULL)
+    {
+        sock_shared_t *sh = e->sh;
+        uint32_t peer = (uint32_t)(1 - e->dir);
+        uint32_t self = (uint32_t)e->dir;
+
+        flags = spin_lock_irqsave(&sh->lock);
+        if (sh->count[peer] > 0)
+            rev |= POLLIN;
+        if (sh->closed[peer])
+            rev |= POLLIN | POLLHUP;
+        if (!sh->closed[peer] && sh->count[self] < SOCK_QSLOTS)
+            rev |= POLLOUT;
+        spin_unlock_irqrestore(&sh->lock, flags);
+    }
+    return rev & (events | POLLERR | POLLHUP);
 }
 
 const fs_driver_t sock_driver = {
@@ -225,6 +271,7 @@ const fs_driver_t sock_driver = {
     .close = sock_close,
     .read = sock_read,
     .write = sock_write,
+    .poll = sock_poll,
 };
 
 static vfs_file_t *sock_file_new(sock_end_t *e, int flags)
@@ -458,6 +505,7 @@ int sock_accept(vfs_file_t *f, vfs_file_t **out)
         return VFS_ERR_NOMEM;
     }
     *out = nf;
+    poll_notify();
     return VFS_OK;
 }
 
@@ -507,6 +555,7 @@ int sock_connect(vfs_file_t *f, const char *name)
 
     kfree(e);
     f->priv = ce;
+    poll_notify();
     return VFS_OK;
 }
 

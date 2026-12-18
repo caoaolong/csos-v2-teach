@@ -1,6 +1,8 @@
 #ifndef CSOS_ABI_H
 #define CSOS_ABI_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -70,6 +72,20 @@ extern "C" {
 #define SYS_SYMLINK 61
 #define SYS_FSTAT 62
 #define SYS_FUTIMENS 63
+#define SYS_POLL 64
+
+#define POLLIN 0x0001
+#define POLLOUT 0x0004
+#define POLLERR 0x0008
+#define POLLHUP 0x0010
+#define POLLNVAL 0x0020
+
+typedef struct csos_pollfd
+{
+    int32_t fd;
+    uint16_t events;
+    uint16_t revents;
+} csos_pollfd_t;
 
 #define FB_RELEASE 0
 #define FB_ACQUIRE 1

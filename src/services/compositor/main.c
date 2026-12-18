@@ -4,6 +4,7 @@
 #include "tfont.h"
 #include <stdio.h>
 #include <unistd.h>
+#include <poll.h>
 #include <fbinfo.h>
 #include <input.h>
 #include <comp_ipc.h>
@@ -24,6 +25,51 @@ void comp_fatal(const char *reason)
     printf("compositor blocked; kernel keeps running\n");
     for (;;)
         sleep(1000);
+}
+
+#define COMP_POLL_MAX 128
+#define COMP_IDLE_WAIT_MS 200
+
+static void comp_wait_events(int mfd, int kfd, int timeout_ms)
+{
+    struct pollfd pfds[COMP_POLL_MAX];
+    int fds[COMP_POLL_MAX];
+    int n = 0;
+    int extra;
+    int i;
+
+    if (mfd >= 0 && n < COMP_POLL_MAX)
+    {
+        pfds[n].fd = mfd;
+        pfds[n].events = POLLIN;
+        pfds[n].revents = 0;
+        n++;
+    }
+    if (kfd >= 0 && n < COMP_POLL_MAX)
+    {
+        pfds[n].fd = kfd;
+        pfds[n].events = POLLIN;
+        pfds[n].revents = 0;
+        n++;
+    }
+    if (n < COMP_POLL_MAX)
+    {
+        extra = ipc_collect_poll_fds(fds, COMP_POLL_MAX - n);
+        for (i = 0; i < extra; i++)
+        {
+            pfds[n].fd = fds[i];
+            pfds[n].events = POLLIN;
+            pfds[n].revents = 0;
+            n++;
+        }
+    }
+    if (n == 0)
+    {
+        if (timeout_ms > 0)
+            sleep((unsigned long)timeout_ms);
+        return;
+    }
+    (void)poll(pfds, (unsigned long)n, timeout_ms);
 }
 
 int main()
@@ -143,7 +189,7 @@ int main()
         }
         composite_ack();
         if (!busy)
-            sleep(5);
+            comp_wait_events(mfd, kfd, COMP_IDLE_WAIT_MS);
     }
     return 0;
 }

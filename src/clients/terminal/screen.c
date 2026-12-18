@@ -1,6 +1,7 @@
 #include "terminal.h"
 #include <stdio.h>
 #include <errno.h>
+#include <time.h>
 
 
 uint32_t g_wx;
@@ -889,7 +890,8 @@ void terminal_reset(void)
     g_lsy = 0;
     g_hist_idx = -1;
     g_cursor_on = 0;
-    g_last_toggle = g_tick;
+    g_tick = 0;
+    g_last_toggle = 0;
     g_shift = 0;
     g_ctrl = 0;
     g_ansi_st = 0;
@@ -899,23 +901,35 @@ void terminal_reset(void)
     memset(g_batch_dirty, 0, sizeof(g_batch_dirty));
 }
 
+static unsigned long terminal_now_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (unsigned long)(ts.tv_sec * 1000L + ts.tv_nsec / 1000000L);
+}
+
 int screen_tick(int has_input)
 {
-    g_tick++;
+    unsigned long now = terminal_now_ms();
+
+    if (g_last_toggle == 0)
+        g_last_toggle = now;
     if (has_input)
     {
         if (!g_cursor_on && cursor_show() != 0)
             return -1;
-        g_last_toggle = g_tick;
+        g_last_toggle = now;
         return 0;
     }
-    if (g_tick - g_last_toggle >= CURSOR_BLINK_TICKS)
+    if (now - g_last_toggle >= 500UL)
     {
         int r = g_cursor_on ? cursor_hide() : cursor_show();
 
         if (r != 0)
             return -1;
-        g_last_toggle = g_tick;
+        g_last_toggle = now;
     }
     return 0;
 }

@@ -182,7 +182,7 @@ int main()
         if (screen_tick(key_active) != 0)
             goto reconnect;
         if (!key_active)
-            sleep(5);
+            comp_wait_socket(g_evtfd, 500);
         continue;
     reconnect:
         g_frame_inflight = 0;

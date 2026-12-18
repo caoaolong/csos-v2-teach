@@ -340,6 +340,8 @@ void do_close(cs_window_t *w);
 int ipc_listen(void);
 int ipc_poll_accept(void);
 int ipc_poll_privates(void);
+/* 收集 compositor 需要等待的 IPC fd（监听、pending、spawn、窗口命令通道） */
+int ipc_collect_poll_fds(int *fds, int max);
 
 /* input.c：输入解释（返回 1 表示本轮有活干，主循环据此决定是否 sleep） */
 int poll_mouse(int mfd);

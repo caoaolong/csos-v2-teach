@@ -79,6 +79,10 @@ void sched_wake_sleepers();
 
 void sched_sleep_jiffies(uint64_t jf);
 
+/* 只把当前任务置为 SLEEPING 并加入睡眠链，不调用 yield();
+ * 需要调用方在合适时机自行 yield（poll 等待路径使用）。 */
+void sched_sleep_prepare(uint64_t jf);
+
 void sched_block();
 
 void sched_unblock(task_t *t);

@@ -36,6 +36,7 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <kernel/fs/sock.h>
+#include <kernel/poll.h>
 #include <kernel/uaccess.h>
 #include <arp.h>
 #include <icmp.h>
@@ -2322,7 +2323,110 @@ static void do_sys_shutdown(exception_frame_t *frame)
     frame->rax = rc == 0 ? 0 : (uint64_t)(int64_t)rc;
 }
 
-static const sys_fn_t g_sys_table[SYS_FUTIMENS + 1] = {
+#define SYS_POLL_MAX 128
+
+static int sys_poll_event_mask(vfs_file_t *vf, uint16_t events)
+{
+    int ev = (int)events;
+    int rev = 0;
+
+    if (vf == NULL)
+        return POLLNVAL;
+    if (vf->drv != NULL && vf->drv->poll != NULL)
+        rev = vf->drv->poll(vf, ev);
+    else if (!vf->is_dir)
+    {
+        if (ev & POLLIN)
+            rev |= POLLIN;
+        if (ev & POLLOUT)
+            rev |= POLLOUT;
+    }
+    return rev & (ev | POLLERR | POLLHUP | POLLNVAL);
+}
+
+static void do_sys_poll(exception_frame_t *frame)
+{
+    csos_pollfd_t *up = (csos_pollfd_t *)(uintptr_t)frame->rdi;
+    uint64_t nfds = frame->rsi;
+    long timeout_ms = (long)frame->rdx;
+    csos_pollfd_t kfds[SYS_POLL_MAX];
+    uint64_t start_ms;
+    uint64_t bytes;
+    uint64_t i;
+
+    if (nfds > SYS_POLL_MAX)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    bytes = nfds * sizeof(csos_pollfd_t);
+    if (nfds > 0)
+    {
+        if (!user_range_ok(frame->rdi, bytes) ||
+            copy_from_user(kfds, (const void *)(uintptr_t)frame->rdi,
+                           bytes) != 0)
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+    }
+
+    start_ms = uptime_ms();
+    for (;;)
+    {
+        uint32_t seq = poll_seq_snapshot();
+        int ready = 0;
+        int wait_ms = -1;
+
+        for (i = 0; i < nfds; i++)
+        {
+            int rev;
+
+            kfds[i].revents = 0;
+            if (kfds[i].fd < 0)
+                continue;
+            rev = sys_poll_event_mask(fd_get(kfds[i].fd),
+                                      kfds[i].events);
+            kfds[i].revents = (uint16_t)rev;
+            if (rev != 0)
+                ready++;
+        }
+        if (ready > 0 || timeout_ms == 0)
+        {
+            if (nfds > 0 &&
+                copy_to_user((void *)(uintptr_t)frame->rdi, kfds,
+                             bytes) != 0)
+            {
+                frame->rax = (uint64_t)-EFAULT;
+                return;
+            }
+            frame->rax = (uint64_t)ready;
+            return;
+        }
+        if (timeout_ms > 0)
+        {
+            uint64_t elapsed = uptime_ms() - start_ms;
+
+            if (elapsed >= (uint64_t)timeout_ms)
+            {
+                if (nfds > 0 &&
+                    copy_to_user((void *)(uintptr_t)frame->rdi, kfds,
+                                 bytes) != 0)
+                {
+                    frame->rax = (uint64_t)-EFAULT;
+                    return;
+                }
+                frame->rax = 0;
+                return;
+            }
+            wait_ms = (int)((uint64_t)timeout_ms - elapsed);
+        }
+        if (poll_wait_sleep(seq, timeout_ms < 0 ? -1 : wait_ms) == 1)
+            continue;
+    }
+}
+
+static const sys_fn_t g_sys_table[SYS_POLL + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2385,6 +2489,7 @@ static const sys_fn_t g_sys_table[SYS_FUTIMENS + 1] = {
     [SYS_SYMLINK] = do_sys_symlink,
     [SYS_FSTAT] = do_sys_fstat,
     [SYS_FUTIMENS] = do_sys_futimens,
+    [SYS_POLL] = do_sys_poll,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

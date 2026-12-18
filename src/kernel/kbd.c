@@ -11,6 +11,8 @@
 #include <kernel/vdev.h>
 #include <kernel/sched.h>
 #include <kernel/timer.h>
+#include <kernel/poll.h>
+#include <abi.h>
 #include <input.h>
 
 #define KBD_DATA 0x60
@@ -144,6 +146,7 @@ static void kbd_push_event(uint64_t now, uint16_t type, uint16_t code, int32_t v
         g_kbd_count++;
     }
     spin_unlock_irqrestore(&g_kbd_lock, flags);
+    poll_notify();
 }
 
 void kbd_inject_key(uint16_t code, int press)
@@ -390,9 +393,24 @@ static int64_t kbd0_write(vdev_t *dev, vfs_file_t *f, const void *buf, uint64_t 
     return VFS_ERR_NOTSUP;
 }
 
+static int kbd0_poll(vdev_t *dev, vfs_file_t *f, int events)
+{
+    uint64_t flags;
+    int rev = 0;
+
+    (void)dev;
+    (void)f;
+    flags = spin_lock_irqsave(&g_kbd_lock);
+    if (g_kbd_count > 0)
+        rev |= POLLIN;
+    spin_unlock_irqrestore(&g_kbd_lock, flags);
+    return rev & (events | POLLERR | POLLHUP);
+}
+
 static const vdev_char_ops_t g_kbd0_ops = {
     .read = kbd0_read,
     .write = kbd0_write,
+    .poll = kbd0_poll,
 };
 
 static vdev_t g_kbd0 = {

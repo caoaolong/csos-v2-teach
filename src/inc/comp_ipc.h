@@ -9,6 +9,7 @@ extern "C" {
 #include <errno.h>
 #include <unistd.h>
 #include <string.h>
+#include <poll.h>
 
 #define COMP_SOCK "/run/compositor"
 
@@ -131,6 +132,31 @@ typedef struct comp_cursor
     uint32_t y;
 } comp_cursor_t;
 
+/* 阻塞等待单个 socket fd 可读（或超时）；用于客户端事件循环。 */
+static inline void comp_wait_socket(int fd, int timeout_ms)
+{
+    struct pollfd pfd;
+
+    if (fd < 0)
+    {
+        if (timeout_ms > 0)
+            sleep((unsigned long)timeout_ms);
+        return;
+    }
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    for (;;)
+    {
+        int r = poll(&pfd, 1, timeout_ms);
+
+        if (r >= 0)
+            return;
+        if (errno != EINTR)
+            return;
+    }
+}
+
 /* 阻塞写完 len 字节 */
 static inline long comp_write_all(int fd, const void *buf, unsigned long len)
 {
@@ -150,7 +176,16 @@ static inline long comp_write_all(int fd, const void *buf, unsigned long len)
             if (errno == EINTR || errno == EAGAIN)
             {
                 if (errno == EAGAIN)
-                    (void)sched_yield();
+                {
+                    struct pollfd pfd;
+
+                    pfd.fd = fd;
+                    pfd.events = POLLOUT;
+                    pfd.revents = 0;
+                    if (poll(&pfd, 1, 100) > 0 &&
+                        (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+                        return -1;
+                }
                 continue;
             }
             return -1;
@@ -350,7 +385,7 @@ static inline int comp_wait_frame(int fd, comp_reader_t *r, uint16_t type,
             return -1;
         if (fr == 0)
         {
-            sleep(2);
+            comp_wait_socket(fd, 2);
             continue;
         }
         if (h.type == type && (unsigned long)h.len == want_len)

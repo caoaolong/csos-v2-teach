@@ -27,6 +27,7 @@ typedef struct vdev_char_ops
     int (*close)(vdev_t *dev, vfs_file_t *f);
     int64_t (*read)(vdev_t *dev, vfs_file_t *f, void *buf, uint64_t len);
     int64_t (*write)(vdev_t *dev, vfs_file_t *f, const void *buf, uint64_t len);
+    int (*poll)(vdev_t *dev, vfs_file_t *f, int events);
 } vdev_char_ops_t;
 
 typedef struct vdev_block_ops

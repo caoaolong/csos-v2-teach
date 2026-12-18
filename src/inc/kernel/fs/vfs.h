@@ -114,6 +114,7 @@ typedef struct fs_driver
     int (*opendir)(vfs_mount_t *m, const char *rel, vfs_dir_t *d);
     int (*readdir)(vfs_dir_t *d, vfs_dirent_t *out);
     int (*closedir)(vfs_dir_t *d);
+    int (*poll)(vfs_file_t *f, int events);
 } fs_driver_t;
 
 struct vfs_file

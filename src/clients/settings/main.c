@@ -434,7 +434,7 @@ int main()
                 sync_cursor();
             }
         }
-        sleep(5);
+        comp_wait_socket(g_evtfd, -1);
         continue;
     reconnect:
         g_frame_inflight = 0;

@@ -5,6 +5,8 @@
 #include <kernel/sched.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
+#include <kernel/poll.h>
+#include <abi.h>
 
 #define PIPE_BUF_SIZE 4096
 
@@ -78,6 +80,7 @@ static pipe_end_t *pipe_end_new(pipe_shared_t *sh, int is_write)
         sh->readers++;
     spin_unlock_irqrestore(&sh->lock, flags);
     pipe_shared_hold(sh);
+    poll_notify();
     return e;
 }
 
@@ -95,6 +98,7 @@ static void pipe_end_free(pipe_end_t *e)
     else
         sh->readers--;
     spin_unlock_irqrestore(&sh->lock, flags);
+    poll_notify();
     kfree(e);
     pipe_shared_release(sh);
 }
@@ -171,6 +175,8 @@ static int64_t pipe_read(vfs_file_t *f, void *buf, uint64_t len)
         sh->count--;
     }
     spin_unlock_irqrestore(&sh->lock, flags);
+    if (n != 0)
+        poll_notify();
     return (int64_t)n;
 }
 
@@ -211,7 +217,38 @@ static int64_t pipe_write(vfs_file_t *f, const void *buf, uint64_t len)
         sh->count++;
     }
     spin_unlock_irqrestore(&sh->lock, flags);
+    if (n != 0)
+        poll_notify();
     return (int64_t)n;
+}
+
+static int pipe_poll(vfs_file_t *f, int events)
+{
+    pipe_end_t *e = (pipe_end_t *)f->priv;
+    pipe_shared_t *sh;
+    uint64_t flags;
+    int rev = 0;
+
+    if (e == NULL || e->sh == NULL)
+        return POLLERR;
+    sh = e->sh;
+    flags = spin_lock_irqsave(&sh->lock);
+    if (e->is_write)
+    {
+        if (sh->readers == 0)
+            rev |= POLLERR;
+        else if (sh->count < PIPE_BUF_SIZE)
+            rev |= POLLOUT;
+    }
+    else
+    {
+        if (sh->count > 0)
+            rev |= POLLIN;
+        if (sh->writers == 0)
+            rev |= POLLIN | POLLHUP;
+    }
+    spin_unlock_irqrestore(&sh->lock, flags);
+    return rev & (events | POLLERR | POLLHUP);
 }
 
 static int pipe_close(vfs_file_t *f)
@@ -230,6 +267,7 @@ const fs_driver_t pipe_driver = {
     .close = pipe_close,
     .read = pipe_read,
     .write = pipe_write,
+    .poll = pipe_poll,
 };
 
 int pipe_create(vfs_file_t **r_out, vfs_file_t **w_out)

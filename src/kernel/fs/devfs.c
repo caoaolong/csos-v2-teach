@@ -5,6 +5,7 @@
 #include <kernel/serial.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
+#include <abi.h>
 
 typedef struct devfs_node
 {
@@ -743,6 +744,27 @@ static int devfs_unmount(vfs_mount_t *m)
     return VFS_OK;
 }
 
+static int devfs_poll(vfs_file_t *f, int events)
+{
+    devfs_node_t *n = (devfs_node_t *)f->priv;
+    vdev_t *dev;
+
+    if (n == NULL || n->is_dir || n->dev == NULL)
+        return 0;
+    dev = n->dev;
+    if (dev->type == VDEV_CHAR && dev->ops != NULL)
+    {
+        if (dev->ops->poll != NULL)
+            return dev->ops->poll(dev, f, events);
+        if (events & POLLOUT)
+            return POLLOUT;
+        return 0;
+    }
+    if (dev->type == VDEV_BLOCK && (events & POLLIN) != 0)
+        return POLLIN;
+    return 0;
+}
+
 const fs_driver_t devfs_driver = {
     .name = "devfs",
     .mount = devfs_mount,
@@ -753,6 +775,7 @@ const fs_driver_t devfs_driver = {
     .write = devfs_write,
     .seek = devfs_seek,
     .stat = devfs_stat,
+    .poll = devfs_poll,
     .mkdir = devfs_mkdir,
     .rmdir = devfs_rmdir,
     .opendir = devfs_opendir,

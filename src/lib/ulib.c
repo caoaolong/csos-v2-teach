@@ -1,5 +1,6 @@
 #include <abi.h>
 #include <stat.h>
+#include "poll.h"
 #include "unistd.h"
 #include "limits.h"
 #include "errno.h"
@@ -95,6 +96,18 @@ static int ret_errno(long r)
     if (e <= 0 || e > 133)
         e = EIO;
     return e;
+}
+
+int poll(struct pollfd *fds, unsigned long nfds, int timeout_ms)
+{
+    long r = syscall3(SYS_POLL, (long)fds, (long)nfds, (long)timeout_ms);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (int)r;
 }
 
 ssize_t write(int fd, const void *buf, size_t len)

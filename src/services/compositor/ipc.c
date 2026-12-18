@@ -609,6 +609,31 @@ static int pending_slot()
     return -1;
 }
 
+int ipc_collect_poll_fds(int *fds, int max)
+{
+    int n = 0;
+    int i;
+    cs_window_t *w;
+
+    if (fds == NULL || max <= 0)
+        return 0;
+    if (g_listenfd >= 0 && n < max)
+        fds[n++] = g_listenfd;
+    if (g_spawn_fd >= 0 && n < max)
+        fds[n++] = g_spawn_fd;
+    for (i = 0; i < COMP_MAX_PENDING && n < max; i++)
+    {
+        if (g_pending[i] >= 0)
+            fds[n++] = g_pending[i];
+    }
+    for (w = win_first(); w != NULL && n < max; w = win_next(w))
+    {
+        if (w->cmdfd >= 0)
+            fds[n++] = w->cmdfd;
+    }
+    return n;
+}
+
 int ipc_poll_accept()
 {
     int busy = 0;

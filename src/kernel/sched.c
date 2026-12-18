@@ -345,7 +345,7 @@ void sched_wake_sleepers()
     spin_unlock_irqrestore(&g_sched_lock, flags);
 }
 
-void sched_sleep_jiffies(uint64_t jf)
+void sched_sleep_prepare(uint64_t jf)
 {
     uint64_t flags;
     task_t *cur;
@@ -362,7 +362,13 @@ void sched_sleep_jiffies(uint64_t jf)
     cur->state = TASK_SLEEPING;
     sleep_enqueue(cur);
     spin_unlock_irqrestore(&g_sched_lock, flags);
+}
 
+void sched_sleep_jiffies(uint64_t jf)
+{
+    if (jf == 0 || !g_sched_on)
+        return;
+    sched_sleep_prepare(jf);
     yield();
 }
 

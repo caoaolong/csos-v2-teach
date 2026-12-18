@@ -9,6 +9,8 @@
 #include <kernel/spinlock.h>
 #include <kernel/timer.h>
 #include <kernel/vdev.h>
+#include <kernel/poll.h>
+#include <abi.h>
 
 
 #define AUX_DATA 0x60
@@ -147,6 +149,7 @@ void mouse_handle_byte(uint8_t b)
         MOUSE_PUSH(INPUT_EV_SYN, INPUT_SYN_REPORT, 0);
 #undef MOUSE_PUSH
         spin_unlock_irqrestore(&g_mouse_lock, flags);
+        poll_notify();
     }
 }
 
@@ -237,9 +240,24 @@ static int64_t mouse_write(vdev_t *dev, vfs_file_t *f, const void *buf, uint64_t
     return VFS_ERR_NOTSUP;
 }
 
+static int mouse_poll(vdev_t *dev, vfs_file_t *f, int events)
+{
+    uint64_t flags;
+    int rev = 0;
+
+    (void)dev;
+    (void)f;
+    flags = spin_lock_irqsave(&g_mouse_lock);
+    if (g_mouse_count > 0)
+        rev |= POLLIN;
+    spin_unlock_irqrestore(&g_mouse_lock, flags);
+    return rev & (events | POLLERR | POLLHUP);
+}
+
 static const vdev_char_ops_t g_mouse_ops = {
     .read = mouse_read,
     .write = mouse_write,
+    .poll = mouse_poll,
 };
 
 static vdev_t g_mouse0 = {
