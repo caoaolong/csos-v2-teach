@@ -79,7 +79,7 @@ int screen_tick(int has_input);
 
 extern char g_line[SHELL_MAX_LINE + 1];
 extern unsigned long g_line_len;
-extern char g_argbuf[SHELL_MAX_LINE + 1];
+extern char g_argbuf[1024];
 extern char *g_argv[SHELL_MAX_ARGS + 1];
 extern uint8_t g_cap[1024];
 

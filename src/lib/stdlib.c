@@ -480,31 +480,3 @@ int system(const char *command)
     return -1;
 }
 
-int setenv(const char *name, const char *value, int overwrite)
-{
-    (void)overwrite;
-    if (name == NULL || value == NULL || name[0] == '\0' ||
-        strchr(name, '=') != NULL)
-    {
-        errno = EINVAL;
-        return -1;
-    }
-    /* 当前 libc 没有独立环境块分配器，getenv 可读 crt0 传入的 environ */
-    (void)value;
-    errno = ENOSYS;
-    return -1;
-}
-
-int unsetenv(const char *name)
-{
-    (void)name;
-    errno = ENOSYS;
-    return -1;
-}
-
-int putenv(char *string)
-{
-    (void)string;
-    errno = ENOSYS;
-    return -1;
-}

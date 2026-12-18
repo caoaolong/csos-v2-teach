@@ -7,10 +7,39 @@
 
 static uint8_t g_buf[512];
 
+static int cat_fd(int fd)
+{
+    long n;
+
+    for (;;)
+    {
+        unsigned long off = 0;
+
+        n = read(fd, g_buf, sizeof(g_buf));
+        if (n == 0)
+            break;
+        if (n < 0)
+        {
+            printf("cat: read failed\n");
+            return -1;
+        }
+        while (off < (unsigned long)n)
+        {
+            long w = write(STDOUT_FILENO, g_buf + off,
+                           (unsigned long)n - off);
+
+            if (w <= 0)
+                return -1;
+            off += (unsigned long)w;
+        }
+    }
+    return 0;
+}
+
 static int cat_one(const char *path)
 {
     long fd = open(path, O_RDONLY);
-    long n;
+    int rc;
 
     if (fd < 0)
     {
@@ -20,34 +49,9 @@ static int cat_one(const char *path)
             printf("cat: open failed\n");
         return -1;
     }
-    for (;;)
-    {
-        unsigned long off = 0;
-
-        n = read((int)fd, g_buf, sizeof(g_buf));
-        if (n == 0)
-            break;
-        if (n < 0)
-        {
-            printf("cat: read failed\n");
-            close((int)fd);
-            return -1;
-        }
-        while (off < (unsigned long)n)
-        {
-            long w = write(STDOUT_FILENO, g_buf + off,
-                           (unsigned long)n - off);
-
-            if (w <= 0)
-            {
-                close((int)fd);
-                return -1;
-            }
-            off += (unsigned long)w;
-        }
-    }
+    rc = cat_fd((int)fd);
     close((int)fd);
-    return 0;
+    return rc;
 }
 
 int main(int argc, char *argv[])
@@ -56,13 +60,15 @@ int main(int argc, char *argv[])
     int bad = 0;
 
     if (argc < 2)
-    {
-        printf("usage: cat <file>...\n");
-        exit(1);
-    }
+        exit(cat_fd(STDIN_FILENO) != 0);
     for (i = 1; i < argc; i++)
     {
-        if (cat_one(argv[i]) != 0)
+        if (strcmp(argv[i], "-") == 0)
+        {
+            if (cat_fd(STDIN_FILENO) != 0)
+                bad = 1;
+        }
+        else if (cat_one(argv[i]) != 0)
             bad = 1;
     }
     exit(bad);

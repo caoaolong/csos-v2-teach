@@ -22,6 +22,16 @@ $(BUILD_DIR)/services/compositor/tfont.o: $(SRC_DIR)/services/compositor/tfont.c
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -mno-mmx -mno-sse -Os -I$(COMP_DIR) -c -o $@ $<
 
+# jpeg.o 内含 stb_image JPEG 解码器：-O2 提升墙纸图片解码速度
+$(BUILD_DIR)/services/compositor/jpeg.o: $(SRC_DIR)/services/compositor/jpeg.c
+	mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -O2 -I$(COMP_DIR) -c -o $@ $<
+
+# desktop_bg.o 做 3648x2736 -> 1920x1080 的 cover 双线性缩放，-O2 提速
+$(BUILD_DIR)/services/compositor/desktop_bg.o: $(SRC_DIR)/services/compositor/desktop_bg.c
+	mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -O2 -I$(COMP_DIR) -c -o $@ $<
+
 $(BUILD_DIR)/services/compositor/%.o: $(SRC_DIR)/services/compositor/%.S
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -I$(COMP_DIR) -c -o $@ $<

@@ -49,6 +49,10 @@ APP_ICONS_SRC = assets/icons.cfg
 APP_ICONS_DST = /etc/icons.cfg
 APP_ICON_FILES_SRC = assets/icons
 APP_ICON_FILES_DST = /etc/icons
+DESKTOP_CFG_SRC = assets/desktop.cfg
+DESKTOP_CFG_DST = /etc/desktop.cfg
+DESKTOP_BG_SRC = assets/pictures/desktop.jpg
+DESKTOP_BG_DST = /etc/pictures/desktop.jpg
 LS_DST     = /bin/ls
 CAT_DST    = /bin/cat
 RM_DST     = /bin/rm
@@ -107,7 +111,7 @@ USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF)
 
 APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc
-INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons sysroot
+INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons desktop sysroot
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
 SYSROOT        = $(BUILD_DIR)/sysroot
@@ -134,11 +138,11 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
 .PHONY: all kernel clean qemu install install-all install-sysroot install-tinycc sysroot vbox tinycc \
         install-init install-compositor install-explorer install-terminal \
         install-notepad install-settings \
-        install-font install-cjk install-icons install-ls install-cat install-rm install-mkdir \
+        install-font install-cjk install-icons install-desktop install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
         install-route install-netstat install-hosts install-resolvconf \
-        tinycc-objects $(APP_NAMES) font cjk icons
+        tinycc-objects $(APP_NAMES) font cjk icons desktop
 
 all: kernel
 kernel: $(KERNEL)
@@ -267,7 +271,7 @@ install-sysroot: sysroot
 # 用 .WAIT 串行化安装步骤，同时保留前面编译任务的并行。
 install-all: $(KERNEL) $(USER_ELFS) tinycc \
 	install-init .WAIT install-compositor .WAIT install-explorer .WAIT install-terminal .WAIT install-notepad .WAIT install-settings \
-	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
+	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-desktop .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
 	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf \
@@ -325,6 +329,10 @@ endif
 install-icons:
 	$(CSFS) $(INIT_IMG) cp $(APP_ICONS_SRC) $(APP_ICONS_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(APP_ICON_FILES_SRC) $(APP_ICON_FILES_DST) --partition $(INIT_PART) --mkdirs --overwrite
+
+install-desktop:
+	$(CSFS) $(INIT_IMG) cp $(DESKTOP_CFG_SRC) $(DESKTOP_CFG_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(DESKTOP_BG_SRC) $(DESKTOP_BG_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
 install-ls: $(LS_ELF)
 	mkdir -p qemu/hda-contents

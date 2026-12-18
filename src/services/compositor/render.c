@@ -2,11 +2,13 @@
 #include "fatal.h"
 #include "app_icons.h"
 #include "cursor.h"
+#include "desktop_bg.h"
 #include "frame.h"
 #include "widget.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <fbinfo.h>
 #include <unistd.h>
 
@@ -360,6 +362,7 @@ int display_poll_reinit()
     if (render_init(px, info.pitch / 4, info.width, info.height,
                     info.phys_w_mm) != 0)
         return -1;
+    (void)desktop_bg_init(g_width, g_height);
     g_cx = clamp_u32((int)ocx, g_max_x);
     g_cy = clamp_u32((int)ocy, g_max_y);
     cursor_invalidate();
@@ -1454,9 +1457,46 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    comp_fill_clip(x, y, w, h, COMP_BG_RGB, &scr);
-    for (j = (y + 7) / 8 * 8; j < y + h && j < g_height; j += 8)
-        comp_fill_clip(x, j, w, 1, DESK_STRIPE, &scr);
+    {
+        const uint32_t *bg = desktop_bg_pixels();
+
+        if (bg != NULL)
+        {
+            uint64_t x1 = (uint64_t)x + w;
+            uint64_t y1 = (uint64_t)y + h;
+            uint32_t cx0 = x < g_width ? x : g_width;
+            uint32_t cy0 = y < g_height ? y : g_height;
+            uint32_t cx1;
+            uint32_t cy1;
+            uint32_t row;
+
+            if (x1 > g_width)
+                x1 = g_width;
+            if (y1 > g_height)
+                y1 = g_height;
+            cx1 = (uint32_t)x1;
+            cy1 = (uint32_t)y1;
+            if (cx1 > cx0 && cy1 > cy0)
+            {
+                render_mark_dirty(cx0, cy0, cx1 - cx0, cy1 - cy0);
+                for (row = cy0; row < cy1; row++)
+                {
+                    unsigned long off = (unsigned long)row * g_stride + cx0;
+                    unsigned long boff =
+                        (unsigned long)row * g_width + cx0;
+
+                    memcpy(&g_px[off], &bg[boff],
+                           (unsigned long)(cx1 - cx0) * sizeof(uint32_t));
+                }
+            }
+        }
+        else
+        {
+            comp_fill_clip(x, y, w, h, COMP_BG_RGB, &scr);
+            for (j = (y + 7) / 8 * 8; j < y + h && j < g_height; j += 8)
+                comp_fill_clip(x, j, w, 1, DESK_STRIPE, &scr);
+        }
+    }
     {
         int n;
 

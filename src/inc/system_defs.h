@@ -15,6 +15,9 @@ extern "C" {
 /* 桌面应用图标资源与映射文件 */
 #define CSOS_APP_ICONS_PATH "/etc/icons.cfg"
 
+/* Desktop config (background image path and display mode) */
+#define CSOS_DESKTOP_CFG_PATH "/etc/desktop.cfg"
+
 #ifdef __cplusplus
 }
 #endif
