@@ -113,6 +113,9 @@ long dhcp_info(csos_dhcp_info_t *out);
 long netstat_tcp(void *buf, unsigned long cap);
 long netstat_udp(void *buf, unsigned long cap);
 long modeset(unsigned long w, unsigned long h);
+long wall_time(void);
+void power_off(void);
+void reboot_system(void);
 
 #ifdef __cplusplus
 }

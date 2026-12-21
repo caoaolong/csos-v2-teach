@@ -169,7 +169,8 @@ int main()
 
                 for (k = 0; k < nev; k++)
                 {
-                    if (evs[k].type == INPUT_EV_KEY)
+                    if (evs[k].type == INPUT_EV_KEY ||
+                        evs[k].type == INPUT_EV_TEXT)
                     {
                         key_active = 1;
                         break;

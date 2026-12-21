@@ -6,7 +6,9 @@
 #include "desktop.h"
 #include "frame.h"
 #include "i18n.h"
+#include "ime.h"
 #include "menu.h"
+#include "startmenu.h"
 #include "switcher.h"
 #include "widget.h"
 #include "tfont.h"
@@ -68,6 +70,8 @@ static comp_rect_t g_cursor_drawn_rect;
 static comp_rect_t g_menu_shown_rect;
 static comp_rect_t g_band_shown_rect;
 static comp_rect_t g_switcher_shown_rect;
+static comp_rect_t g_startmenu_shown_rect;
+static comp_rect_t g_ime_shown_rect;
 
 #define CLIP_RECTS_MAX 64
 
@@ -266,6 +270,14 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     g_switcher_shown_rect.y = 0;
     g_switcher_shown_rect.w = 0;
     g_switcher_shown_rect.h = 0;
+    g_startmenu_shown_rect.x = 0;
+    g_startmenu_shown_rect.y = 0;
+    g_startmenu_shown_rect.w = 0;
+    g_startmenu_shown_rect.h = 0;
+    g_ime_shown_rect.x = 0;
+    g_ime_shown_rect.y = 0;
+    g_ime_shown_rect.w = 0;
+    g_ime_shown_rect.h = 0;
     render_mark_dirty(0, 0, g_width, g_height);
     return 0;
 }
@@ -312,15 +324,19 @@ static void band_draw_overlay(uint32_t *dst, uint32_t stride,
 void present_frame()
 {
     /* 需要传输到设备/刷新到屏幕的矩形：场景脏区 + 旧光标区 + 新光标区 */
-    static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 8];
-    int flush_max = RENDER_DIRTY_MAX + 8;
+    static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 14];
+    int flush_max = RENDER_DIRTY_MAX + 14;
     int nflush = 0;
     comp_rect_t menu_rect;
     comp_rect_t band_rect;
     comp_rect_t sw_rect;
+    comp_rect_t sm_rect;
+    comp_rect_t ime_rect;
     int menu_vis;
     int band_vis;
     int sw_vis;
+    int sm_vis;
+    int ime_vis;
     int i;
 
     if (!g_dirty)
@@ -354,6 +370,8 @@ void present_frame()
     menu_vis = menu_bounds(&menu_rect);
     band_vis = desktop_band_rect(&band_rect);
     sw_vis = switcher_bounds(&sw_rect);
+    sm_vis = startmenu_bounds(&sm_rect);
+    ime_vis = ime_bounds(&ime_rect);
     if (g_menu_shown_rect.w != 0 && g_menu_shown_rect.h != 0)
     {
         comp_rect_t u = g_menu_shown_rect;
@@ -402,6 +420,38 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, sw_rect.x,
                             sw_rect.y, sw_rect.w, sw_rect.h);
     }
+    if (g_startmenu_shown_rect.w != 0 && g_startmenu_shown_rect.h != 0)
+    {
+        comp_rect_t u = g_startmenu_shown_rect;
+
+        if (sm_vis)
+            rect_union(&u, &sm_rect);
+        render_copy_rect(u.x, u.y, u.w, u.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, u.x, u.y, u.w,
+                            u.h);
+    }
+    else if (sm_vis)
+    {
+        render_copy_rect(sm_rect.x, sm_rect.y, sm_rect.w, sm_rect.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, sm_rect.x,
+                            sm_rect.y, sm_rect.w, sm_rect.h);
+    }
+    if (g_ime_shown_rect.w != 0 && g_ime_shown_rect.h != 0)
+    {
+        comp_rect_t u = g_ime_shown_rect;
+
+        if (ime_vis)
+            rect_union(&u, &ime_rect);
+        render_copy_rect(u.x, u.y, u.w, u.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, u.x, u.y, u.w,
+                            u.h);
+    }
+    else if (ime_vis)
+    {
+        render_copy_rect(ime_rect.x, ime_rect.y, ime_rect.w, ime_rect.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, ime_rect.x,
+                            ime_rect.y, ime_rect.w, ime_rect.h);
+    }
     if (band_vis)
     {
         band_draw_overlay(g_front, g_stride, &band_rect);
@@ -437,6 +487,30 @@ void present_frame()
         g_switcher_shown_rect.y = 0;
         g_switcher_shown_rect.w = 0;
         g_switcher_shown_rect.h = 0;
+    }
+    if (sm_vis)
+    {
+        startmenu_draw_overlay(g_front, g_stride, g_width, g_height);
+        g_startmenu_shown_rect = sm_rect;
+    }
+    else
+    {
+        g_startmenu_shown_rect.x = 0;
+        g_startmenu_shown_rect.y = 0;
+        g_startmenu_shown_rect.w = 0;
+        g_startmenu_shown_rect.h = 0;
+    }
+    if (ime_vis)
+    {
+        ime_draw_overlay(g_front, g_stride, g_width, g_height);
+        g_ime_shown_rect = ime_rect;
+    }
+    else
+    {
+        g_ime_shown_rect.x = 0;
+        g_ime_shown_rect.y = 0;
+        g_ime_shown_rect.w = 0;
+        g_ime_shown_rect.h = 0;
     }
     /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
     cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
@@ -1508,8 +1582,100 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
     return n;
 }
 
-/* 任务栏布局：左侧依次排窗口按钮，右侧固定一个设置钮。
- * 终端不再占任务栏位置，改由桌面图标启动。 */
+static uint32_t taskbar_clock_w(void)
+{
+    return (uint32_t)(5 * COMP_FONT_W + 8) * g_scale;
+}
+
+static uint32_t taskbar_lang_w(void)
+{
+    return (uint32_t)(2 * COMP_FONT_W + 12) * g_scale;
+}
+
+static uint32_t taskbar_ime_w(void)
+{
+    return (uint32_t)(2 * COMP_FONT_W + 12) * g_scale;
+}
+
+static void taskbar_tray_rects(comp_rect_t *ime, comp_rect_t *lang,
+                               comp_rect_t *clk)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t bh = taskbar_h();
+    uint32_t bh2 = bh > 8 * s ? bh - 8 * s : bh;
+    uint32_t gap = 4 * g_scale;
+    uint32_t y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
+    uint32_t iw = taskbar_ime_w();
+    uint32_t lw = taskbar_lang_w();
+    uint32_t cw = taskbar_clock_w();
+    uint32_t settings_x = g_width > 4 * s + bh2 ? g_width - 4 * s - bh2 : 0;
+
+    clk->x = settings_x > gap + cw ? settings_x - gap - cw : 0;
+    clk->y = y;
+    clk->w = cw;
+    clk->h = bh2;
+    lang->x = clk->x > gap + lw ? clk->x - gap - lw : 0;
+    lang->y = y;
+    lang->w = lw;
+    lang->h = bh2;
+    ime->x = lang->x > gap + iw ? lang->x - gap - iw : 0;
+    ime->y = y;
+    ime->w = iw;
+    ime->h = bh2;
+}
+
+void ime_btn_rect(comp_rect_t *r)
+{
+    comp_rect_t lang;
+    comp_rect_t clk;
+
+    r->x = 0;
+    r->y = 0;
+    r->w = 0;
+    r->h = 0;
+    if (g_height <= taskbar_h())
+        return;
+    taskbar_tray_rects(r, &lang, &clk);
+}
+
+int ime_btn_hit(uint32_t x, uint32_t y)
+{
+    comp_rect_t r;
+
+    ime_btn_rect(&r);
+    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
+           y < r.y + r.h;
+}
+
+void start_btn_rect(comp_rect_t *r)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t bh = taskbar_h();
+    uint32_t bh2 = bh > 8 * s ? bh - 8 * s : bh;
+
+    r->x = 4 * s;
+    r->y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
+    r->w = bh2;
+    r->h = bh2;
+    if (g_height <= bh)
+    {
+        r->x = 0;
+        r->y = 0;
+        r->w = 0;
+        r->h = 0;
+    }
+}
+
+int start_btn_hit(uint32_t x, uint32_t y)
+{
+    comp_rect_t r;
+
+    start_btn_rect(&r);
+    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
+           y < r.y + r.h;
+}
+
+/* 任务栏布局：左侧开始按钮 + 窗口按钮，右侧托盘（语言/时钟）+ 设置钮。 */
 void winbtn_rect(int n, comp_rect_t *r)
 {
     uint32_t bh = taskbar_h();
@@ -1530,22 +1696,29 @@ void winbtn_rect(int n, comp_rect_t *r)
     gap = 4 * g_scale;
     defw = (uint32_t)(WINBTN_LABEL_W * COMP_FONT_W + 12) * g_scale;
     bh2 = bh > 8 * g_scale ? bh - 8 * g_scale : bh;
-    x0 = 4 * g_scale;
+    x0 = 4 * g_scale + bh2 + gap;
     cnt = taskbar_count();
     bw = defw;
     if (cnt > 0)
     {
-        /* 右侧要给设置钮（4*s 边距 + bh2 见方 + gap）让出位置 */
-        uint32_t right = g_width > 4 * g_scale + bh2 + gap
-                             ? g_width - 4 * g_scale - bh2 - gap
-                             : 0;
-        uint32_t avail = right > x0 ? right - x0 : 0;
+        comp_rect_t ime;
+        comp_rect_t lang;
+        comp_rect_t clk;
+        uint32_t right;
 
-        if ((uint32_t)cnt * (defw + gap) > avail)
+        taskbar_tray_rects(&ime, &lang, &clk);
+        right = ime.x > gap ? ime.x - gap : 0;
         {
-            bw = avail / (uint32_t)cnt > gap ? avail / (uint32_t)cnt - gap : 0;
-            if (bw < WINBTN_LABEL_MINW * g_scale && bw != 0)
-                bw = WINBTN_LABEL_MINW * g_scale;
+            uint32_t avail = right > x0 ? right - x0 : 0;
+
+            if ((uint32_t)cnt * (defw + gap) > avail)
+            {
+                bw = avail / (uint32_t)cnt > gap
+                         ? avail / (uint32_t)cnt - gap
+                         : 0;
+                if (bw < WINBTN_LABEL_MINW * g_scale && bw != 0)
+                    bw = WINBTN_LABEL_MINW * g_scale;
+            }
         }
     }
     r->x = x0 + (uint32_t)n * (bw + gap);
@@ -1608,12 +1781,81 @@ int winbtn_at(uint32_t x, uint32_t y)
     }
 }
 
+static uint32_t taskbar_minutes(void)
+{
+    long t = wall_time();
+
+    if (t <= 0)
+        t = 0;
+    return (uint32_t)((t % 86400) / 60);
+}
+
+static void taskbar_time_str(uint32_t mins, char out[6])
+{
+    uint32_t hh = (mins / 60u) % 24u;
+    uint32_t mm = mins % 60u;
+
+    out[0] = (char)('0' + hh / 10u);
+    out[1] = (char)('0' + hh % 10u);
+    out[2] = ':';
+    out[3] = (char)('0' + mm / 10u);
+    out[4] = (char)('0' + mm % 10u);
+    out[5] = '\0';
+}
+
+void taskbar_tick(void)
+{
+    static uint32_t last = 0xFFFFFFFFu;
+    uint32_t m = taskbar_minutes();
+
+    if (last != 0xFFFFFFFFu && m != last)
+    {
+        last = m;
+        repaint_taskbar();
+    }
+    else if (last == 0xFFFFFFFFu)
+    {
+        last = m;
+    }
+}
+
 void paint_taskbar(void)
 {
     comp_rect_t r;
+    comp_rect_t clip;
     cs_button_t b;
+    uint32_t sbh = taskbar_h();
+    uint32_t sbh2 = sbh > 8 * g_scale ? sbh - 8 * g_scale : sbh;
     int n;
 
+    clip.x = 0;
+    clip.y = 0;
+    clip.w = g_width;
+    clip.h = g_height;
+    start_btn_rect(&r);
+    if (r.w != 0)
+    {
+        uint32_t s = g_scale < 1 ? 1 : g_scale;
+        uint32_t cell = 5u * s;
+        uint32_t lg = 2u * s;
+        uint32_t total = 2u * cell + lg;
+        uint32_t lx = r.x + (r.w > total ? (r.w - total) / 2u : 0u);
+        uint32_t ly = r.y + (r.h > total ? (r.h - total) / 2u : 0u);
+
+        if (startmenu_active() || start_btn_hit(g_cx, g_cy))
+        {
+            comp_fill_round_clip(r.x, r.y, r.w, r.h, 4u * s,
+                                 COMP_ROUND_ALL,
+                                 startmenu_active() ? 0x003A3A3Au
+                                                    : 0x00323232u,
+                                 &clip);
+        }
+        comp_fill_clip(lx, ly, cell, cell, COMP_ACCENT, &clip);
+        comp_fill_clip(lx + cell + lg, ly, cell, cell, COMP_ACCENT, &clip);
+        comp_fill_clip(lx, ly + cell + lg, cell, cell, COMP_ACCENT, &clip);
+        comp_fill_clip(lx + cell + lg, ly + cell + lg, cell, cell,
+                       COMP_ACCENT, &clip);
+    }
     for (n = 0;; n++)
     {
         cs_window_t *w = taskbar_nth(n);
@@ -1645,17 +1887,60 @@ void paint_taskbar(void)
         b.paint(&b);
         if (w->focused && r.w > 24u * g_scale)
         {
-            comp_rect_t clip;
-
-            clip.x = 0;
-            clip.y = 0;
-            clip.w = g_width;
-            clip.h = g_height;
             comp_fill_round_clip(r.x + 10u * g_scale,
                                  r.y + r.h - 4u * g_scale,
                                  r.w - 20u * g_scale, 2u * g_scale,
                                  g_scale, COMP_ROUND_ALL, COMP_ACCENT, &clip);
         }
+    }
+    {
+        comp_rect_t ir;
+        comp_rect_t lr;
+        comp_rect_t cr;
+        char tbuf[6];
+        uint32_t m = taskbar_minutes();
+        uint32_t fh = COMP_FONT_H * g_scale;
+        int ty = (int)(g_height - sbh) +
+                 (int)((sbh > fh ? (sbh - fh) / 2u : 0u));
+
+        taskbar_tray_rects(&ir, &lr, &cr);
+        taskbar_time_str(m, tbuf);
+        if (ir.w != 0)
+        {
+            uint32_t s = g_scale < 1 ? 1 : g_scale;
+            const char *it = ime_active() ? "\xE6\x8B\xBC" : "A";
+            unsigned long in = ime_active() ? 3 : 1;
+            uint32_t tw = comp_text_width(it, in);
+
+            if (ime_active() || ime_btn_hit(g_cx, g_cy))
+            {
+                comp_fill_round_clip(ir.x, ir.y, ir.w, ir.h, 4u * s,
+                                     COMP_ROUND_ALL,
+                                     ime_active() ? 0x002D5A7Bu
+                                                  : 0x00323232u,
+                                     &clip);
+            }
+            comp_text_clip(ir.x + (ir.w > tw ? (ir.w - tw) / 2u : 0u),
+                           (uint32_t)ty, it, in,
+                           ime_active() ? 0x0060CDFFu : 0x00B0B0B0u, &clip);
+        }
+        if (lr.w != 0)
+        {
+            const char *lt = g_lang ? "\xE4\xB8\xAD" : "EN";
+            unsigned long ln = g_lang ? 3 : 2;
+            uint32_t tw = comp_text_width(lt, ln);
+
+            comp_text_clip(lr.x + (lr.w > tw ? (lr.w - tw) / 2u : 0u),
+                           (uint32_t)ty, lt, ln, 0x00C8C8C8u, &clip);
+        }
+        if (cr.w != 0)
+        {
+            uint32_t tw = comp_text_width(tbuf, 5);
+
+            comp_text_clip(cr.x + (cr.w > tw ? (cr.w - tw) / 2u : 0u),
+                           (uint32_t)ty, tbuf, 5, 0x00E0E0E0u, &clip);
+        }
+        (void)sbh2;
     }
     g_settings_btn.set_state(&g_settings_btn,
                              g_settings_btn.hit(&g_settings_btn, g_cx, g_cy),

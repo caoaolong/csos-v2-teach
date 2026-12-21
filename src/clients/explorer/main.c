@@ -376,6 +376,9 @@ int explorer_prompt_key(uint16_t code)
         if (g_prompt_len > 0)
         {
             g_prompt_len--;
+            while (g_prompt_len > 0 &&
+                   ((unsigned char)g_prompt_buf[g_prompt_len] & 0xC0) == 0x80)
+                g_prompt_len--;
             g_prompt_buf[g_prompt_len] = '\0';
         }
         return 1;
@@ -394,6 +397,26 @@ int explorer_prompt_key(uint16_t code)
     if (g_prompt_len + 1 >= EXPLORER_PROMPT_MAX)
         return 0;
     g_prompt_buf[g_prompt_len++] = ch;
+    g_prompt_buf[g_prompt_len] = '\0';
+    return 1;
+}
+
+static int explorer_prompt_text_cp(uint32_t cp)
+{
+    char tmp[4];
+    unsigned long nb;
+    unsigned long i;
+
+    if (g_prompt_kind == EXPLORER_PROMPT_NONE ||
+        g_prompt_kind == EXPLORER_PROMPT_DELETE)
+        return 0;
+    if (cp < 0x20u || cp == 0x7Fu)
+        return 0;
+    nb = input_utf8_encode(cp, tmp);
+    if (g_prompt_len + nb + 1 > EXPLORER_PROMPT_MAX)
+        return 0;
+    for (i = 0; i < nb; i++)
+        g_prompt_buf[g_prompt_len++] = tmp[i];
     g_prompt_buf[g_prompt_len] = '\0';
     return 1;
 }
@@ -661,6 +684,15 @@ int main()
                                  evs[k].code == INPUT_KEY_RIGHTSHIFT)
                         {
                             g_shift = 0;
+                        }
+                    }
+                    else if (evs[k].type == INPUT_EV_TEXT)
+                    {
+                        if (explorer_prompt_text_cp((uint32_t)evs[k].value))
+                        {
+                            if (full_redraw() != 0)
+                                goto reconnect;
+                            g_frame_inflight = 1;
                         }
                     }
                 }

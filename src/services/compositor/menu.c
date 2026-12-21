@@ -660,6 +660,14 @@ static const cs_menu_item_t g_icon_file_items[] = {
 };
 static const cs_menu_t g_icon_file_menu = {g_icon_file_items, 6, 200};
 
+static const cs_menu_item_t g_taskbar_items[] = {
+    {STR_MENU_SHOW_DESKTOP, MENU_ICON_NONE, 0, MENU_CMD_SHOW_DESKTOP, NULL},
+    {STR_NONE, MENU_ICON_NONE, MENU_ITEM_SEP, 0, NULL},
+    {STR_MENU_TASKBAR_SETTINGS, MENU_ICON_DISPLAY, 0,
+     MENU_CMD_TASKBAR_SETTINGS, NULL},
+};
+static const cs_menu_t g_taskbar_menu = {g_taskbar_items, 3, 220};
+
 static int menu_cmd_checkable(uint16_t cmd)
 {
     switch (cmd)
@@ -1185,6 +1193,30 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
     case MENU_CMD_PROPERTIES:
         log_success("COMP", "icon properties\n");
         break;
+    case MENU_CMD_TASKBAR_SETTINGS:
+        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms);
+        if (slot_busy)
+        {
+            log_failure("COMP", "settings still launching, click ignored\n");
+        }
+        else
+        {
+            log_success("COMP", "taskbar open settings\n");
+            spawn_settings();
+        }
+        break;
+    case MENU_CMD_SHOW_DESKTOP:
+    {
+        cs_window_t *w;
+
+        for (w = win_first(); w != NULL; w = win_next(w))
+        {
+            if (!w->minimized)
+                win_minimize(w);
+        }
+        log_success("COMP", "show desktop\n");
+        break;
+    }
     case MENU_CMD_VIEW_LARGE:
         desktop_set_icon_size(DESK_SIZE_LARGE);
         repaint_all_composite();
@@ -1312,6 +1344,11 @@ void menu_open_desktop_icon(uint32_t x, uint32_t y, int icon)
     menu_open_root(desktop_item_is_app(icon) ? &g_icon_app_menu
                                              : &g_icon_file_menu,
                    x, y, (uint32_t)icon);
+}
+
+void menu_open_taskbar(uint32_t x, uint32_t y)
+{
+    menu_open_root(&g_taskbar_menu, x, y, 0);
 }
 
 void menu_close(void)

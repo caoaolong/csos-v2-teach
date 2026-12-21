@@ -2,7 +2,9 @@
 #include "cursor.h"
 #include "desktop.h"
 #include "frame.h"
+#include "ime.h"
 #include "menu.h"
+#include "startmenu.h"
 #include "switcher.h"
 #include <stdio.h>
 #include <errno.h>
@@ -33,6 +35,7 @@ static uint64_t g_title_last_ms;
 static comp_rect_t g_drag_orig_rect;
 static int g_kbd_alt;
 static int g_kbd_shift;
+static int g_kbd_ctrl;
 
 #define WIN_DBL_MS 500u
 #define SNAP_EDGE 6
@@ -193,6 +196,7 @@ int poll_mouse(int mfd)
                 {
                     /* g_mbuttons 中标记鼠标左键按下 */
                     g_mbuttons |= 0x01u;
+                    ime_cancel_composition();
                     if (menu_is_open())
                     {
                         (void)menu_on_button(INPUT_BTN_LEFT, 1, g_cx, g_cy);
@@ -201,9 +205,21 @@ int poll_mouse(int mfd)
                         mhave = 1;
                         continue;
                     }
+                    if (startmenu_active())
+                    {
+                        (void)startmenu_on_click(g_cx, g_cy);
+                        if (!startmenu_active())
+                            ime_cancel_composition();
+                        g_menu_capture_buttons |= 0x01u;
+                        repaint_taskbar();
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
                     if (desktop_rename_active())
                     {
                         (void)desktop_rename_commit();
+                        ime_cancel_composition();
                         repaint_desktop_icons();
                     }
                     g_desk_press_ic = -1;
@@ -268,6 +284,26 @@ int poll_mouse(int mfd)
                         /* 重绘标题栏 */
                         if (!changed && cap >= 0)
                             frame_paint_caption(w);
+                    }
+                    /* 点击了开始按钮 */
+                    else if (start_btn_hit(g_cx, g_cy))
+                    {
+                        startmenu_toggle();
+                        repaint_taskbar();
+                        g_menu_capture_buttons |= 0x01u;
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
+                    /* 点击了输入法模式指示 */
+                    else if (ime_btn_hit(g_cx, g_cy))
+                    {
+                        ime_toggle();
+                        repaint_taskbar();
+                        g_menu_capture_buttons |= 0x01u;
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
                     }
                     /* 点击了设置按钮 */
                     else if (g_settings_btn.hit(&g_settings_btn, g_cx, g_cy))
@@ -499,19 +535,37 @@ int poll_mouse(int mfd)
             {
                 if (mevs[i].value)
                 {
+                    uint32_t bh = taskbar_h();
+
                     g_mbuttons |= 0x02u;
+                    ime_cancel_composition();
                     if (menu_is_open())
                         menu_close();
+                    if (startmenu_active())
+                    {
+                        startmenu_close();
+                        ime_cancel_composition();
+                        repaint_taskbar();
+                    }
                     if (desktop_rename_active())
                     {
                         (void)desktop_rename_commit();
+                        ime_cancel_composition();
                         repaint_desktop_icons();
                     }
                     g_desk_press_ic = -1;
                     g_desk_band_press = 0;
                     g_desk_band_active = 0;
                     g_desk_dragging = 0;
-                    if (open_desktop_context(g_cx, g_cy))
+                    if (g_height > bh && g_cy >= g_height - bh)
+                    {
+                        menu_open_taskbar(g_cx, g_cy);
+                        g_menu_capture_buttons |= 0x02u;
+                        swallow_evs = 1;
+                        log_success("COMP", "taskbar menu @%u,%u\n", g_cx,
+                                    g_cy);
+                    }
+                    else if (open_desktop_context(g_cx, g_cy))
                     {
                         g_menu_capture_buttons |= 0x02u;
                         swallow_evs = 1;
@@ -589,6 +643,11 @@ int poll_mouse(int mfd)
                 (void)menu_on_motion(g_cx, g_cy);
                 swallow_evs = 1;
             }
+            else if (startmenu_active())
+            {
+                (void)startmenu_on_motion(g_cx, g_cy);
+                swallow_evs = 1;
+            }
             else if (g_menu_capture_buttons != 0)
             {
                 swallow_evs = 1;
@@ -638,8 +697,8 @@ int poll_mouse(int mfd)
             g_resize_mode = -1;
         }
     }
-    if (!swallow_evs && !menu_is_open() && g_menu_capture_buttons == 0 &&
-        !g_desk_dragging && !g_desk_band_active)
+    if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
+        g_menu_capture_buttons == 0 && !g_desk_dragging && !g_desk_band_active)
     {
         cs_window_t *hw = hit_top(g_cx, g_cy);
 
@@ -658,8 +717,8 @@ int poll_mouse(int mfd)
             return 1;
         }
     }
-    if (!swallow_evs && !menu_is_open() && !g_desk_dragging &&
-        !g_desk_band_active && !desktop_rename_active())
+    if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
+        !g_desk_dragging && !g_desk_band_active && !desktop_rename_active())
     {
         long sig = frame_hot_sig();
 
@@ -701,6 +760,8 @@ int poll_keyboard(int kfd)
 
             if (kc == INPUT_KEY_LEFTSHIFT || kc == INPUT_KEY_RIGHTSHIFT)
                 g_kbd_shift = kv ? 1 : 0;
+            if (kc == INPUT_KEY_LEFTCTRL || kc == INPUT_KEY_RIGHTCTRL)
+                g_kbd_ctrl = kv ? 1 : 0;
             if (kc == INPUT_KEY_LEFTALT || kc == INPUT_KEY_RIGHTALT)
             {
                 if (kv)
@@ -722,9 +783,16 @@ int poll_keyboard(int kfd)
                     {
                         if (menu_is_open())
                             menu_close();
+                        if (startmenu_active())
+                        {
+                            startmenu_close();
+                            ime_cancel_composition();
+                            repaint_taskbar();
+                        }
                         if (desktop_rename_active())
                         {
                             (void)desktop_rename_commit();
+                            ime_cancel_composition();
                             repaint_desktop_icons();
                         }
                         switcher_open(g_kbd_shift);
@@ -746,6 +814,52 @@ int poll_keyboard(int kfd)
                     swallow = 1;
                 continue;
             }
+            /* Ctrl+Space：切换中英文输入法模式 */
+            if (kc == INPUT_KEY_SPACE && g_kbd_ctrl)
+            {
+                if (kv == INPUT_KEY_PRESS)
+                {
+                    ime_toggle();
+                    repaint_taskbar();
+                    g_menu_captured_key = kc;
+                }
+                else if (kc == g_menu_captured_key)
+                {
+                    g_menu_captured_key = 0;
+                }
+                swallow = 1;
+                continue;
+            }
+        }
+        if (kevs[i].type == INPUT_EV_KEY && !menu_is_open() &&
+            (startmenu_active() || desktop_rename_active() ||
+             g_focus != NULL))
+        {
+            uint16_t ikc = kevs[i].code;
+            int ikv = kevs[i].value;
+
+            if (ime_on_key(ikc, ikv))
+            {
+                if (ikv == INPUT_KEY_PRESS)
+                    g_menu_captured_key = ikc;
+                else if (ikc == g_menu_captured_key)
+                    g_menu_captured_key = 0;
+                swallow = 1;
+                continue;
+            }
+        }
+        if (kevs[i].type == INPUT_EV_KEY && startmenu_active())
+        {
+            if (kevs[i].value == INPUT_KEY_PRESS)
+                g_menu_captured_key = kevs[i].code;
+            else if (kevs[i].code == g_menu_captured_key)
+                g_menu_captured_key = 0;
+            (void)startmenu_on_key(kevs[i].code, kevs[i].value);
+            if (!startmenu_active())
+                ime_cancel_composition();
+            repaint_taskbar();
+            swallow = 1;
+            continue;
         }
         if (kevs[i].type == INPUT_EV_KEY && desktop_rename_active())
         {
@@ -755,6 +869,8 @@ int poll_keyboard(int kfd)
                 g_menu_captured_key = 0;
             if (desktop_rename_key(kevs[i].code, kevs[i].value))
                 repaint_desktop_icons();
+            if (!desktop_rename_active())
+                ime_cancel_composition();
             swallow = 1;
             continue;
         }

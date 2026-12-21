@@ -73,6 +73,8 @@ extern "C" {
 #define SYS_FSTAT 62
 #define SYS_FUTIMENS 63
 #define SYS_POLL 64
+#define SYS_WALLTIME 65
+#define SYS_POWER 66
 
 #define POLLIN 0x0001
 #define POLLOUT 0x0004

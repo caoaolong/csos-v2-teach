@@ -65,6 +65,7 @@ int desktop_rename_active_for(int n);
 const char *desktop_rename_text(void);
 int desktop_rename_len(void);
 int desktop_rename_key(uint16_t code, int value);
+int desktop_rename_text_cp(uint32_t cp);
 int desktop_rename_commit(void);
 void desktop_rename_cancel(void);
 

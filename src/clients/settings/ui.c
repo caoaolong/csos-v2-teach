@@ -438,6 +438,31 @@ int ui_net_type(uint16_t code)
     return 1;
 }
 
+/* 输入法提交的 Unicode 字符：当前字段均为 IP/DNS，只接受 ASCII 合法字符 */
+int ui_net_text_cp(uint32_t cp)
+{
+    int fi = (int)g_net_focus - 2;
+    char ch;
+
+    if (fi < 0 || fi >= (int)NET_NFIELDS)
+        return 0;
+    if (cp < 0x20u || cp >= 0x80u || cp == 0x7Fu)
+        return 0;
+    ch = (char)cp;
+    if (fi < 3)
+    {
+        if (!net_is_digit_dot(ch))
+            return 0;
+    }
+    else if (!net_is_dnschar(ch))
+    {
+        return 0;
+    }
+    if (cw_input_putc(&g_net_in[fi], ch) == 0)
+        return 0;
+    return 1;
+}
+
 /* dotted quad 校验：1=合法 */
 static int net_is_quad(const char *s)
 {

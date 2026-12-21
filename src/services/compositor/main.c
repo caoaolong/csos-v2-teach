@@ -3,6 +3,7 @@
 #include "desktop.h"
 #include "desktop_bg.h"
 #include "i18n.h"
+#include "ime.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <unistd.h>
@@ -84,6 +85,7 @@ int main()
 
     cs_desktop_init();
     comp_i18n_init();
+    ime_init(g_lang ? 1 : 0);
 
     /* 打开FrameBuffer */
     fd = open("/dev/fb0", O_RDONLY);
@@ -176,6 +178,8 @@ int main()
         busy |= ipc_poll_accept();
         /* 读取私有 socketpair 消息 */
         busy |= ipc_poll_privates();
+        /* 任务栏时钟分钟变化时重画任务栏 */
+        taskbar_tick();
         /* 读取 spawn 响应 */
         spawn_poll_resp();
         /* 发送 socketpair 几何更新 */

@@ -1203,6 +1203,23 @@ long modeset(unsigned long w, unsigned long h)
     return 0;
 }
 
+long wall_time(void)
+{
+    long r = syscall1(SYS_WALLTIME, 0);
+
+    return r < 0 ? 0 : r;
+}
+
+void power_off(void)
+{
+    (void)syscall1(SYS_POWER, 0);
+}
+
+void reboot_system(void)
+{
+    (void)syscall1(SYS_POWER, 1);
+}
+
 void *fbmap(void)
 {
     long r = syscall1(SYS_FBMAP, 0);

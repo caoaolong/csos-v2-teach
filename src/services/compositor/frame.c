@@ -314,5 +314,9 @@ long frame_hot_sig(void)
     zi = winbtn_at(g_cx, g_cy);
     if (zi >= 0)
         return 0x3000000L + zi;
+    if (start_btn_hit(g_cx, g_cy))
+        return 0x4000000L;
+    if (ime_btn_hit(g_cx, g_cy))
+        return 0x5000000L;
     return 0;
 }

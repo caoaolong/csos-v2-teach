@@ -233,6 +233,11 @@ int desktop_band_rect(comp_rect_t *r);
 void desktop_open_icon(int ic);
 
 void settings_btn_rect(comp_rect_t *r);
+void start_btn_rect(comp_rect_t *r);
+int start_btn_hit(uint32_t x, uint32_t y);
+void ime_btn_rect(comp_rect_t *r);
+int ime_btn_hit(uint32_t x, uint32_t y);
+void taskbar_tick(void);
 extern cs_button_t g_settings_btn;
 
 cs_window_t *cs_desktop_new_window(cs_desktop_t *desktop);

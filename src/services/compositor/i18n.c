@@ -39,6 +39,13 @@ static const char *const g_i18n[][2] = {
     {"Delete", "删除"},
     {"New folder", "新建文件夹"},
     {"New Text Document.txt", "新建文本文档.txt"},
+    {"Taskbar settings", "任务栏设置"},
+    {"Show the desktop", "显示桌面"},
+    {"Search apps", "搜索应用"},
+    {"No matching results", "没有匹配的结果"},
+    {"Shut down", "关机"},
+    {"Restart", "重启"},
+    {"No match", "无匹配"},
 };
 
 void comp_i18n_init(void)

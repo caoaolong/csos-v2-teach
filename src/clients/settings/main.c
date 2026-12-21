@@ -474,6 +474,15 @@ int main()
                                 goto reconnect;
                         }
                     }
+                    else if (evs[k].type == INPUT_EV_TEXT)
+                    {
+                        if (ui_net_text_cp((uint32_t)evs[k].value) != 0)
+                        {
+                            if (full_redraw() != 0)
+                                goto reconnect;
+                            g_frame_inflight = 1;
+                        }
+                    }
                 }
                 if (drag_dirty)
                 {

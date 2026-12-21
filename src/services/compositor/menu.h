@@ -46,7 +46,9 @@ enum
     MENU_CMD_NEW_FOLDER,
     MENU_CMD_NEW_SHORTCUT,
     MENU_CMD_NEW_DOCUMENT,
-    MENU_CMD_PROPERTIES
+    MENU_CMD_PROPERTIES,
+    MENU_CMD_TASKBAR_SETTINGS,
+    MENU_CMD_SHOW_DESKTOP
 };
 
 typedef struct cs_menu cs_menu_t;
@@ -69,6 +71,7 @@ struct cs_menu
 
 void menu_open_desktop(uint32_t x, uint32_t y);
 void menu_open_desktop_icon(uint32_t x, uint32_t y, int icon);
+void menu_open_taskbar(uint32_t x, uint32_t y);
 void menu_close(void);
 int menu_is_open(void);
 

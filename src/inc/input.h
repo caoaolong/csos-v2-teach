@@ -19,6 +19,90 @@ typedef struct input_event
 #define INPUT_EV_SYN 0x00
 #define INPUT_EV_KEY 0x01
 #define INPUT_EV_REL 0x02
+#define INPUT_EV_TEXT 0x03 /* 合成文本输入：value 为 Unicode 码点，code 为 0 */
+
+/* UTF-8 单字编码：返回字节数（1..4），写入 out（至少 4 字节） */
+static inline unsigned long input_utf8_encode(uint32_t cp, char out[4])
+{
+    if (cp < 0x80u)
+    {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800u)
+    {
+        out[0] = (char)(0xC0u | (cp >> 6));
+        out[1] = (char)(0x80u | (cp & 0x3Fu));
+        return 2;
+    }
+    if (cp < 0x10000u)
+    {
+        out[0] = (char)(0xE0u | (cp >> 12));
+        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (char)(0x80u | (cp & 0x3Fu));
+        return 3;
+    }
+    out[0] = (char)(0xF0u | (cp >> 18));
+    out[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+    out[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+    out[3] = (char)(0x80u | (cp & 0x3Fu));
+    return 4;
+}
+
+/* UTF-8 单字解码：返回字节数（失败按 1 字节处理），cp_out 写入码点 */
+static inline unsigned long input_utf8_decode(const char *s, unsigned long left,
+                                              uint32_t *cp_out)
+{
+    unsigned char b0;
+    uint32_t cp;
+    unsigned long need;
+    unsigned long k;
+
+    if (s == NULL || left == 0 || cp_out == NULL)
+        return 1;
+    b0 = (unsigned char)s[0];
+    if (b0 < 0x80u)
+    {
+        *cp_out = b0;
+        return 1;
+    }
+    if ((b0 & 0xE0u) == 0xC0u)
+    {
+        cp = b0 & 0x1Fu;
+        need = 2;
+    }
+    else if ((b0 & 0xF0u) == 0xE0u)
+    {
+        cp = b0 & 0x0Fu;
+        need = 3;
+    }
+    else if ((b0 & 0xF8u) == 0xF0u)
+    {
+        cp = b0 & 0x07u;
+        need = 4;
+    }
+    else
+    {
+        *cp_out = '?';
+        return 1;
+    }
+    if (need > left)
+    {
+        *cp_out = '?';
+        return 1;
+    }
+    for (k = 1; k < need; k++)
+    {
+        if (((unsigned char)s[k] & 0xC0u) != 0x80u)
+        {
+            *cp_out = '?';
+            return 1;
+        }
+        cp = (cp << 6) | ((unsigned char)s[k] & 0x3Fu);
+    }
+    *cp_out = cp;
+    return need;
+}
 
 #define INPUT_SYN_REPORT 0
 

@@ -1040,7 +1040,12 @@ int desktop_rename_key(uint16_t code, int value)
     if (code == INPUT_KEY_BACKSPACE)
     {
         if (g_rename_len > 0)
+        {
             g_rename_len--;
+            while (g_rename_len > 0 &&
+                   ((unsigned char)g_rename_buf[g_rename_len] & 0xC0) == 0x80)
+                g_rename_len--;
+        }
         g_rename_buf[g_rename_len] = '\0';
         return 1;
     }
@@ -1053,6 +1058,23 @@ int desktop_rename_key(uint16_t code, int value)
         g_rename_buf[g_rename_len++] = ch;
         g_rename_buf[g_rename_len] = '\0';
     }
+    return 1;
+}
+
+int desktop_rename_text_cp(uint32_t cp)
+{
+    char tmp[4];
+    unsigned long nb;
+    unsigned long i;
+
+    if (!g_rename_active || cp < 0x20u || cp == 0x7Fu)
+        return 0;
+    nb = input_utf8_encode(cp, tmp);
+    if (g_rename_len + (int)nb >= (int)sizeof(g_rename_buf))
+        return 0;
+    for (i = 0; i < nb; i++)
+        g_rename_buf[g_rename_len++] = tmp[i];
+    g_rename_buf[g_rename_len] = '\0';
     return 1;
 }
 

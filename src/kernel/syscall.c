@@ -2441,7 +2441,112 @@ static void do_sys_poll(exception_frame_t *frame)
     }
 }
 
-static const sys_fn_t g_sys_table[SYS_POLL + 1] = {
+/* ---- RTC 墙上时间与电源控制 ---- */
+static uint8_t rtc_cmos_read(uint8_t reg)
+{
+    outb(0x70, (uint8_t)(0x80u | reg));
+    return inb(0x71);
+}
+
+static uint8_t rtc_bcd_to_bin(uint8_t v)
+{
+    return (uint8_t)((v & 0x0Fu) + ((v >> 4) * 10u));
+}
+
+static int rtc_is_leap(int y)
+{
+    return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+}
+
+static uint64_t rtc_epoch(void)
+{
+    static const uint8_t mdays[12] = {31, 28, 31, 30, 31, 30,
+                                      31, 31, 30, 31, 30, 31};
+    uint8_t sec;
+    uint8_t min;
+    uint8_t hour;
+    uint8_t day;
+    uint8_t mon;
+    uint8_t year;
+    uint8_t regb;
+    int pm = 0;
+    int i;
+    uint64_t days = 0;
+    int y;
+
+    for (i = 0; i < 100000; i++)
+    {
+        if ((rtc_cmos_read(0x0A) & 0x80u) == 0)
+            break;
+        cpu_pause();
+    }
+    sec = rtc_cmos_read(0x00);
+    min = rtc_cmos_read(0x02);
+    hour = rtc_cmos_read(0x04);
+    day = rtc_cmos_read(0x07);
+    mon = rtc_cmos_read(0x08);
+    year = rtc_cmos_read(0x09);
+    regb = rtc_cmos_read(0x0B);
+    if ((regb & 0x02u) == 0)
+    {
+        pm = hour & 0x80u;
+        hour &= 0x7Fu;
+    }
+    if ((regb & 0x04u) == 0)
+    {
+        sec = rtc_bcd_to_bin(sec);
+        min = rtc_bcd_to_bin(min);
+        hour = rtc_bcd_to_bin(hour);
+        day = rtc_bcd_to_bin(day);
+        mon = rtc_bcd_to_bin(mon);
+        year = rtc_bcd_to_bin(year);
+    }
+    if (pm && hour < 12)
+        hour = (uint8_t)(hour + 12);
+    y = 2000 + (int)year;
+    if (mon < 1 || mon > 12 || day < 1 || hour > 23 || min > 59 ||
+        sec > 60)
+        return 0;
+    for (i = 1970; i < y; i++)
+        days += (uint64_t)(rtc_is_leap(i) ? 366 : 365);
+    for (i = 1; i < (int)mon; i++)
+    {
+        uint64_t md = mdays[i - 1] + (i == 2 && rtc_is_leap(y) ? 1 : 0);
+
+        days += md;
+    }
+    days += (uint64_t)(day - 1);
+    return days * 86400ULL + (uint64_t)hour * 3600ULL +
+           (uint64_t)min * 60ULL + (uint64_t)sec;
+}
+
+static void do_sys_walltime(exception_frame_t *frame)
+{
+    (void)frame;
+    frame->rax = rtc_epoch();
+}
+
+static void do_sys_power(exception_frame_t *frame)
+{
+    uint64_t mode = frame->rdi;
+
+    if (mode == 1)
+    {
+        outb(0xCF9, 0x06);
+        outb(0x64, 0xFE);
+    }
+    else
+    {
+        outw(0x604, 0x2000);
+        outw(0xB004, 0x2000);
+        outw(0x4004, 0x2000);
+    }
+    __asm__ volatile("cli");
+    for (;;)
+        __asm__ volatile("hlt");
+}
+
+static const sys_fn_t g_sys_table[SYS_POWER + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2505,6 +2610,8 @@ static const sys_fn_t g_sys_table[SYS_POLL + 1] = {
     [SYS_FSTAT] = do_sys_fstat,
     [SYS_FUTIMENS] = do_sys_futimens,
     [SYS_POLL] = do_sys_poll,
+    [SYS_WALLTIME] = do_sys_walltime,
+    [SYS_POWER] = do_sys_power,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

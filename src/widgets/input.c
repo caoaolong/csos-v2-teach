@@ -164,7 +164,7 @@ int cw_input_putc(cw_input_t *in, char c)
 
     if (in == NULL || in->buf == NULL || in->cap == 0)
         return 0;
-    if (c < 0x20 || c > 0x7E)
+    if ((unsigned char)c < 0x20u || (unsigned char)c == 0x7Fu)
         return 0;
     if (in->len + 1 >= in->cap || in->cursor > in->len)
         return 0;

@@ -1345,12 +1345,18 @@ int shell_on_key(char ch)
         return shell_run_line();
     if (ch == '\b')
     {
+        unsigned long nb;
+
         if (g_cur == 0)
             return 0;
+        i = g_cur - 1;
+        while (i > 0 && ((unsigned char)g_line[i] & 0xC0) == 0x80)
+            i--;
+        nb = g_cur - i;
         for (i = g_cur; i < g_line_len; i++)
-            g_line[i - 1] = g_line[i];
-        g_line_len--;
-        g_cur--;
+            g_line[i - nb] = g_line[i];
+        g_line_len -= nb;
+        g_cur -= nb;
         g_hist_idx = -1;
         return shell_redraw();
     }
@@ -1438,6 +1444,9 @@ int shell_on_evts(const input_event_t *evs, long nev)
                 if (g_cur > 0)
                 {
                     g_cur--;
+                    while (g_cur > 0 &&
+                           ((unsigned char)g_line[g_cur] & 0xC0) == 0x80)
+                        g_cur--;
                     if (shell_place() != 0)
                         return -1;
                 }
@@ -1448,6 +1457,9 @@ int shell_on_evts(const input_event_t *evs, long nev)
                 if (g_cur < g_line_len)
                 {
                     g_cur++;
+                    while (g_cur < g_line_len &&
+                           ((unsigned char)g_line[g_cur] & 0xC0) == 0x80)
+                        g_cur++;
                     if (shell_place() != 0)
                         return -1;
                 }
@@ -1473,6 +1485,22 @@ int shell_on_evts(const input_event_t *evs, long nev)
                         continue;
                 }
                 if (shell_on_key(ch) != 0)
+                    return -1;
+            }
+        }
+        else if (evs[i].type == INPUT_EV_TEXT)
+        {
+            uint32_t cp = (uint32_t)evs[i].value;
+            char tmp[4];
+            unsigned long nb;
+            unsigned long k;
+
+            if (cp < 0x20u || cp > 0x10FFFFu)
+                continue;
+            nb = input_utf8_encode(cp, tmp);
+            for (k = 0; k < nb; k++)
+            {
+                if (shell_on_key(tmp[k]) != 0)
                     return -1;
             }
         }

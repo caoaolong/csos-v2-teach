@@ -334,6 +334,37 @@ static int edit_key(uint16_t code)
     return 0;
 }
 
+static int insert_text_cp(uint32_t cp)
+{
+    char tmp[4];
+    unsigned long nb;
+    unsigned long i;
+
+    if (cp < 0x20u || cp == 0x7Fu)
+        return 0;
+    nb = input_utf8_encode(cp, tmp);
+    if (g_prompt_kind != NP_PROMPT_NONE)
+    {
+        for (i = 0; i < nb; i++)
+        {
+            if (!cw_input_putc(&g_prompt_in, tmp[i]))
+                return 0;
+        }
+        return 1;
+    }
+    for (i = 0; i < nb; i++)
+    {
+        if (!cw_textarea_putc(&g_ta, tmp[i]))
+        {
+            notepad_status_set(notepad_tr(NPSTR_BUFFER_FULL));
+            return 0;
+        }
+    }
+    g_dirty = 1;
+    g_status[0] = '\0';
+    return 1;
+}
+
 static int click_at(int cx, int cy)
 {
     int btn;
@@ -597,6 +628,11 @@ int main()
                                     dirty = 1;
                             }
                         }
+                    }
+                    else if (evs[k].type == INPUT_EV_TEXT)
+                    {
+                        if (insert_text_cp((uint32_t)evs[k].value))
+                            dirty = 1;
                     }
                 }
                 if (dirty)
