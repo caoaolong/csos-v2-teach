@@ -21,6 +21,9 @@ extern "C" {
 /* 系统设置（当前语言等） */
 #define CSOS_SYSTEM_CFG_PATH "/etc/system.cfg"
 
+/* 桌面用户文件目录（新建文件夹/文本文档的持久化位置） */
+#define CSOS_DESKTOP_DIR "/Desktop"
+
 #ifdef __cplusplus
 }
 #endif

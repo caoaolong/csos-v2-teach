@@ -3,9 +3,11 @@
 #include "app_icons.h"
 #include "cursor.h"
 #include "desktop_bg.h"
+#include "desktop.h"
 #include "frame.h"
 #include "i18n.h"
 #include "menu.h"
+#include "switcher.h"
 #include "widget.h"
 #include "tfont.h"
 #include <stdio.h>
@@ -64,6 +66,8 @@ static int g_render_dirty_count;
 static int g_cursor_drawn;
 static comp_rect_t g_cursor_drawn_rect;
 static comp_rect_t g_menu_shown_rect;
+static comp_rect_t g_band_shown_rect;
+static comp_rect_t g_switcher_shown_rect;
 
 #define CLIP_RECTS_MAX 64
 
@@ -254,18 +258,69 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     g_menu_shown_rect.y = 0;
     g_menu_shown_rect.w = 0;
     g_menu_shown_rect.h = 0;
+    g_band_shown_rect.x = 0;
+    g_band_shown_rect.y = 0;
+    g_band_shown_rect.w = 0;
+    g_band_shown_rect.h = 0;
+    g_switcher_shown_rect.x = 0;
+    g_switcher_shown_rect.y = 0;
+    g_switcher_shown_rect.w = 0;
+    g_switcher_shown_rect.h = 0;
     render_mark_dirty(0, 0, g_width, g_height);
     return 0;
+}
+
+static void band_draw_overlay(uint32_t *dst, uint32_t stride,
+                              const comp_rect_t *r)
+{
+    uint32_t x0 = r->x;
+    uint32_t y0 = r->y;
+    uint32_t x1 = r->x + r->w;
+    uint32_t y1 = r->y + r->h;
+    uint32_t x;
+    uint32_t y;
+
+    if (x1 > g_width)
+        x1 = g_width;
+    if (y1 > g_height)
+        y1 = g_height;
+    for (y = y0; y < y1; y++)
+    {
+        for (x = x0; x < x1; x++)
+        {
+            uint32_t d = dst[(unsigned long)y * stride + x];
+            uint32_t a = (x == x0 || x + 1 == x1 || y == y0 || y + 1 == y1)
+                             ? 190u
+                             : 46u;
+            uint32_t inv = 255u - a;
+            uint32_t sr = 0x60u;
+            uint32_t sg = 0xCDu;
+            uint32_t sb = 0xFFu;
+            uint32_t r0 = (d >> 16) & 0xFFu;
+            uint32_t g0 = (d >> 8) & 0xFFu;
+            uint32_t b0 = d & 0xFFu;
+            uint32_t nr = (sr * a + r0 * inv + 127u) / 255u;
+            uint32_t ng = (sg * a + g0 * inv + 127u) / 255u;
+            uint32_t nb = (sb * a + b0 * inv + 127u) / 255u;
+
+            dst[(unsigned long)y * stride + x] =
+                (nr << 16) | (ng << 8) | nb;
+        }
+    }
 }
 
 void present_frame()
 {
     /* 需要传输到设备/刷新到屏幕的矩形：场景脏区 + 旧光标区 + 新光标区 */
-    static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 4];
-    int flush_max = RENDER_DIRTY_MAX + 4;
+    static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 8];
+    int flush_max = RENDER_DIRTY_MAX + 8;
     int nflush = 0;
     comp_rect_t menu_rect;
+    comp_rect_t band_rect;
+    comp_rect_t sw_rect;
     int menu_vis;
+    int band_vis;
+    int sw_vis;
     int i;
 
     if (!g_dirty)
@@ -294,9 +349,11 @@ void present_frame()
                             r->x, r->y, r->w, r->h);
     }
     g_render_dirty_count = 0;
-    /* 弹出菜单位于场景之上、光标之下：先从场景恢复旧/新菜单区域，
-     * 再把缓存的菜单层叠加到前台；菜单缓冲区始终不含菜单像素 */
+    /* 弹出菜单/框选矩形位于场景之上、光标之下：先从场景恢复旧/新区域，
+     * 再叠加到前台；场景缓冲区始终不含这些 overlay 像素 */
     menu_vis = menu_bounds(&menu_rect);
+    band_vis = desktop_band_rect(&band_rect);
+    sw_vis = switcher_bounds(&sw_rect);
     if (g_menu_shown_rect.w != 0 && g_menu_shown_rect.h != 0)
     {
         comp_rect_t u = g_menu_shown_rect;
@@ -313,6 +370,50 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, menu_rect.x,
                             menu_rect.y, menu_rect.w, menu_rect.h);
     }
+    if (g_band_shown_rect.w != 0 && g_band_shown_rect.h != 0)
+    {
+        comp_rect_t u = g_band_shown_rect;
+
+        if (band_vis)
+            rect_union(&u, &band_rect);
+        render_copy_rect(u.x, u.y, u.w, u.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, u.x, u.y, u.w,
+                            u.h);
+    }
+    else if (band_vis)
+    {
+        render_copy_rect(band_rect.x, band_rect.y, band_rect.w, band_rect.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, band_rect.x,
+                            band_rect.y, band_rect.w, band_rect.h);
+    }
+    if (g_switcher_shown_rect.w != 0 && g_switcher_shown_rect.h != 0)
+    {
+        comp_rect_t u = g_switcher_shown_rect;
+
+        if (sw_vis)
+            rect_union(&u, &sw_rect);
+        render_copy_rect(u.x, u.y, u.w, u.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, u.x, u.y, u.w,
+                            u.h);
+    }
+    else if (sw_vis)
+    {
+        render_copy_rect(sw_rect.x, sw_rect.y, sw_rect.w, sw_rect.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, sw_rect.x,
+                            sw_rect.y, sw_rect.w, sw_rect.h);
+    }
+    if (band_vis)
+    {
+        band_draw_overlay(g_front, g_stride, &band_rect);
+        g_band_shown_rect = band_rect;
+    }
+    else
+    {
+        g_band_shown_rect.x = 0;
+        g_band_shown_rect.y = 0;
+        g_band_shown_rect.w = 0;
+        g_band_shown_rect.h = 0;
+    }
     if (menu_vis)
     {
         menu_draw_overlay(g_front, g_stride, g_width, g_height);
@@ -324,6 +425,18 @@ void present_frame()
         g_menu_shown_rect.y = 0;
         g_menu_shown_rect.w = 0;
         g_menu_shown_rect.h = 0;
+    }
+    if (sw_vis)
+    {
+        switcher_draw_overlay(g_front, g_stride, g_width, g_height);
+        g_switcher_shown_rect = sw_rect;
+    }
+    else
+    {
+        g_switcher_shown_rect.x = 0;
+        g_switcher_shown_rect.y = 0;
+        g_switcher_shown_rect.w = 0;
+        g_switcher_shown_rect.h = 0;
     }
     /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
     cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
@@ -1560,149 +1673,129 @@ void repaint_taskbar(void)
     paint_taskbar();
 }
 
-static const cs_desk_icon_style_t g_desk_icon_style = {
-    .cell_w = 88,
-    .cell_h = 68,
-    .glyph_w = 64,
-    .glyph_h = 48,
-    .label_gap = 4,
-    .font_w = COMP_FONT_W,
-    .font_h = COMP_FONT_H,
-    .origin_x = 16,
-    .origin_y = 16,
-    .gap_x = 8,
-    .gap_y = 8,
-    .sel_bg = 0x00305A7Cu,
-    .label_fg = 0x00FFFFFFu,
-    .label_sel_fg = 0x00FFFFFFu};
-
-int g_desk_sel = -1;
+static comp_rect_t g_desk_last_bbox;
 
 static uint32_t icon_scale(void)
 {
     return g_scale < 1 ? 1 : g_scale;
 }
 
-static void icon_origin(int n, uint32_t *ix, uint32_t *iy, uint32_t *s)
-{
-    uint32_t sc = icon_scale();
-
-    *s = sc;
-    *ix = g_desk_icon_style.origin_x * sc;
-    *iy = g_desk_icon_style.origin_y * sc +
-          (uint32_t)n * (g_desk_icon_style.cell_h + g_desk_icon_style.gap_y) * sc;
-}
-
-void desktop_icon_rect(int n, comp_rect_t *r)
-{
-    uint32_t ix;
-    uint32_t iy;
-    uint32_t s;
-
-    r->x = 0;
-    r->y = 0;
-    r->w = 0;
-    r->h = 0;
-    if (n < 0 || n >= desktop_icon_count())
-        return;
-    icon_origin(n, &ix, &iy, &s);
-    r->x = ix;
-    r->y = iy;
-    r->w = g_desk_icon_style.cell_w * s;
-    r->h = g_desk_icon_style.cell_h * s;
-}
-
-int desktop_icon_at(uint32_t x, uint32_t y)
-{
-    int n;
-
-    for (n = 0; n < desktop_icon_count(); n++)
-    {
-        comp_rect_t r;
-
-        desktop_icon_rect(n, &r);
-        if (r.w != 0 && r.h != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
-            y < r.y + r.h)
-            return n;
-    }
-    return -1;
-}
-
-/* 图标绘制区：64x48 逻辑像素，由统一规格居中放置在卡片内 */
 static void paint_resource_glyph(const cs_app_icon_t *icon, uint32_t ix,
-                                 uint32_t iy, uint32_t s,
+                                 uint32_t iy, uint32_t gw, uint32_t gh,
                                  const comp_rect_t *clip)
 {
-    uint32_t row;
-    uint32_t col;
+    uint32_t sy;
+    uint32_t sx;
 
-    if (icon == NULL)
+    if (icon == NULL || gw == 0 || gh == 0)
         return;
-    for (row = 0; row < APP_ICON_GLYPH_H; row++)
+    for (sy = 0; sy < APP_ICON_GLYPH_H; sy++)
     {
-        col = 0;
-        while (col < APP_ICON_GLYPH_W)
-        {
-            uint32_t color = icon->pixels[row * APP_ICON_GLYPH_W + col];
-            uint32_t start;
-            uint32_t run;
-            uint32_t alpha = color >> 24;
+        uint32_t y0 = iy + sy * gh / APP_ICON_GLYPH_H;
+        uint32_t y1 = iy + (sy + 1) * gh / APP_ICON_GLYPH_H;
 
-            if (color == 0 || alpha == 0)
+        if (y1 <= y0)
+            continue;
+        sx = 0;
+        while (sx < APP_ICON_GLYPH_W)
+        {
+            uint32_t color = icon->pixels[sy * APP_ICON_GLYPH_W + sx];
+            uint32_t start = sx;
+            uint32_t x0;
+            uint32_t x1;
+            uint32_t alpha;
+
+            if (color == 0 || (color >> 24) == 0)
             {
-                col++;
+                sx++;
                 continue;
             }
-            start = col;
-            while (col + 1 < APP_ICON_GLYPH_W &&
-                   icon->pixels[row * APP_ICON_GLYPH_W + col + 1] == color)
-                col++;
-            run = col - start + 1;
-            if (alpha == 255)
-                comp_fill_clip(ix + start * s, iy + row * s, run * s, s,
-                               color & 0x00FFFFFFu, clip);
-            else
-                comp_blend_clip(ix + start * s, iy + row * s, run * s, s,
-                                color, clip);
-            col++;
+            while (sx + 1 < APP_ICON_GLYPH_W &&
+                   icon->pixels[sy * APP_ICON_GLYPH_W + sx + 1] == color)
+                sx++;
+            x0 = ix + start * gw / APP_ICON_GLYPH_W;
+            x1 = ix + (sx + 1) * gw / APP_ICON_GLYPH_W;
+            alpha = color >> 24;
+            if (x1 > x0)
+            {
+                if (alpha == 255)
+                    comp_fill_clip(x0, y0, x1 - x0, y1 - y0,
+                                   color & 0x00FFFFFFu, clip);
+                else
+                    comp_blend_clip(x0, y0, x1 - x0, y1 - y0, color, clip);
+            }
+            sx++;
         }
     }
 }
 
-static void paint_fallback_glyph(uint32_t ix, uint32_t iy, uint32_t s,
-                                 const comp_rect_t *clip)
+static void paint_fallback_glyph(uint32_t ix, uint32_t iy, uint32_t gw,
+                                 uint32_t gh, const comp_rect_t *clip)
 {
-    comp_fill_clip(ix + 10 * s, iy + 4 * s, 44 * s, 38 * s, 0x003A4A60u,
-                   clip);
-    comp_fill_clip(ix + 14 * s, iy + 14 * s, 36 * s, 24 * s, 0x002A3646u,
-                   clip);
-    comp_fill_clip(ix + 22 * s, iy + 22 * s, 20 * s, 2 * s, 0x00E8E8E8u,
-                   clip);
+    uint32_t x0 = ix + gw * 10 / 64;
+    uint32_t y0 = iy + gh * 4 / 48;
+
+    comp_fill_clip(x0, y0, gw * 44 / 64, gh * 38 / 48, 0x003A4A60u, clip);
+    comp_fill_clip(x0 + gw * 4 / 64, y0 + gh * 10 / 48, gw * 36 / 64,
+                   gh * 24 / 48, 0x002A3646u, clip);
+    comp_fill_clip(x0 + gw * 12 / 64, y0 + gh * 18 / 48, gw * 20 / 64,
+                   gh >= 24 ? gh * 2 / 48 : 1, 0x00E8E8E8u, clip);
 }
 
-static void paint_icon_label(const cs_desk_icon_t *icon,
-                             const comp_rect_t *card, uint32_t s, int sel,
-                             const comp_rect_t *clip)
+static void paint_folder_glyph(uint32_t ix, uint32_t iy, uint32_t gw,
+                               uint32_t gh, const comp_rect_t *clip)
 {
-    const char *label;
+    uint32_t tab_x = ix + gw * 6 / 64;
+    uint32_t tab_y = iy + gh * 5 / 48;
+    uint32_t body_x = ix + gw * 4 / 64;
+    uint32_t body_y = iy + gh * 11 / 48;
+
+    comp_fill_clip(tab_x, tab_y, gw * 26 / 64, gh * 8 / 48, 0x00D9A626u,
+                   clip);
+    comp_fill_clip(body_x, body_y, gw * 56 / 64, gh * 31 / 48, 0x00FFC83Du,
+                   clip);
+    comp_fill_clip(body_x, body_y, gw * 56 / 64,
+                   gh >= 48 ? gh * 2 / 48 : 1, 0x00FFE08Au, clip);
+}
+
+static void paint_file_glyph(uint32_t ix, uint32_t iy, uint32_t gw,
+                             uint32_t gh, const comp_rect_t *clip)
+{
+    uint32_t px = ix + gw * 14 / 64;
+    uint32_t py = iy + gh * 4 / 48;
+    uint32_t pw = gw * 36 / 64;
+    uint32_t ph = gh * 40 / 48;
+    uint32_t fold = gw * 12 / 64;
+    uint32_t lh = gh >= 24 ? gh * 2 / 48 : 1;
+
+    comp_fill_clip(px, py, pw, ph, 0x00E8EEF7u, clip);
+    comp_fill_clip(px + pw - fold, py, fold, gh * 4 / 48, 0x00B8C6DAu,
+                   clip);
+    comp_fill_clip(px + pw - gh * 4 / 48, py, gw * 4 / 64, gh * 4 / 48,
+                   0x00B8C6DAu, clip);
+    comp_fill_clip(px + pw * 2 / 8, py + ph * 3 / 10, pw * 4 / 8, lh,
+                   0x006B8DB8u, clip);
+    comp_fill_clip(px + pw * 2 / 8, py + ph * 5 / 10, pw * 4 / 8, lh,
+                   0x006B8DB8u, clip);
+    comp_fill_clip(px + pw * 2 / 8, py + ph * 7 / 10, pw * 5 / 16, lh,
+                   0x006B8DB8u, clip);
+}
+
+static void paint_icon_label(const char *label, const comp_rect_t *card,
+                             uint32_t s, int sel, const comp_rect_t *clip)
+{
+    const cs_desk_icon_style_t *st = desktop_icon_style();
     unsigned long len = 0;
     unsigned long bi = 0;
     uint32_t cells = 0;
     uint32_t maxc;
-    uint32_t font_w = g_desk_icon_style.font_w * s;
-    uint32_t label_y = card->y +
-                       (g_desk_icon_style.glyph_h +
-                        g_desk_icon_style.label_gap) *
-                           s;
+    uint32_t font_w = st->font_w * s;
+    uint32_t label_y = card->y + (st->glyph_h + st->label_gap) * s;
     uint32_t text_w;
     uint32_t lx;
-    uint32_t fg = sel ? g_desk_icon_style.label_sel_fg
-                      : g_desk_icon_style.label_fg;
+    uint32_t fg = sel ? st->label_sel_fg : st->label_fg;
 
-    if (icon == NULL || font_w == 0)
-        return;
-    label = comp_tr(icon->label_id);
-    if (label == NULL || label[0] == '\0')
+    if (label == NULL || label[0] == '\0' || font_w == 0)
         return;
     while (label[len] != '\0')
         len++;
@@ -1740,21 +1833,59 @@ static void paint_icon_label(const cs_desk_icon_t *icon,
     comp_text_clip(lx, label_y, label, bi, fg, clip);
 }
 
-/* 序号与 comp.h 的 DESK_ICON_* 一一对应，顺序即从上到下的排列 */
-static const cs_desk_icon_t g_desk_icons[] = {
-    {"explorer", STR_APP_EXPLORER},
-    {"terminal", STR_APP_TERMINAL},
-    {"notepad", STR_APP_NOTEPAD},
-};
-
-int desktop_icon_count(void)
+static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
+                             const comp_rect_t *clip)
 {
-    return (int)(sizeof(g_desk_icons) / sizeof(g_desk_icons[0]));
+    const cs_desk_icon_style_t *st = desktop_icon_style();
+    const char *text = desktop_rename_text();
+    unsigned long len = (unsigned long)desktop_rename_len();
+    uint32_t ch = COMP_FONT_H * s;
+    uint32_t label_y = card->y + (st->glyph_h + st->label_gap) * s;
+    uint32_t text_w = comp_text_width(text, len);
+    uint32_t bpad = 6 * s;
+    uint32_t bw = card->w;
+    uint32_t bh = ch + 4 * s;
+    int32_t bx;
+    uint32_t by = label_y >= 2 * s ? label_y - 2 * s : 0;
+    comp_rect_t bclip;
+
+    if (text_w + 2 * bpad + 2 * s > bw)
+        bw = text_w + 2 * bpad + 2 * s;
+    if (bw > g_width - 2 * (uint32_t)s)
+        bw = g_width - 2 * (uint32_t)s;
+    bx = (int32_t)(card->x + card->w / 2) - (int32_t)(bw / 2);
+    if (bx < 0)
+        bx = 0;
+    if ((uint32_t)bx + bw > g_width)
+        bx = g_width > bw ? (int32_t)(g_width - bw) : 0;
+    bclip.x = (uint32_t)bx;
+    bclip.y = by;
+    bclip.w = bw;
+    bclip.h = bh;
+    comp_fill_round_clip((uint32_t)bx, by, bw, bh, 2u * s, COMP_ROUND_ALL,
+                         COMP_ACCENT, clip);
+    if (bw > 2u * s && bh > 2u * s)
+        comp_fill_round_clip((uint32_t)bx + s, by + s, bw - 2u * s,
+                             bh - 2u * s, 2u * s > s ? s : 0,
+                             COMP_ROUND_ALL, 0x001E1E1Eu, &bclip);
+    if (len > 0)
+        comp_text_clip((uint32_t)bx + bpad, label_y, text, len, 0x00FFFFFFu,
+                       &bclip);
+    {
+        uint32_t cx = (uint32_t)bx + bpad + text_w;
+        uint32_t maxx = (uint32_t)bx + bw > 2 * s ? (uint32_t)bx + bw - 2 * s
+                                                   : (uint32_t)bx;
+
+        if (cx > maxx)
+            cx = maxx;
+        comp_fill_clip(cx, label_y, s < 1 ? 1 : s, ch, 0x00FFFFFFu, &bclip);
+    }
+    (void)n;
 }
 
 static void paint_icon_at(int n)
 {
-    const cs_desk_icon_t *icon;
+    const cs_desk_icon_style_t *st = desktop_icon_style();
     comp_rect_t r;
     comp_rect_t scr;
     comp_rect_t glyph_clip;
@@ -1764,10 +1895,10 @@ static void paint_icon_at(int n)
     uint32_t gx;
     uint32_t gy;
     int sel;
+    int kind;
 
     if (n < 0 || n >= desktop_icon_count())
         return;
-    icon = &g_desk_icons[n];
     desktop_icon_rect(n, &r);
     if (r.w == 0 || r.h == 0)
         return;
@@ -1776,39 +1907,100 @@ static void paint_icon_at(int n)
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    sel = (g_desk_sel == n);
+    sel = desktop_is_selected(n);
     if (sel)
         comp_fill_round_clip(r.x, r.y, r.w, r.h, 5u * s, COMP_ROUND_ALL,
-                             g_desk_icon_style.sel_bg, &scr);
-    gw = g_desk_icon_style.glyph_w * s;
-    gh = g_desk_icon_style.glyph_h * s;
+                             st->sel_bg, &scr);
+    gw = st->glyph_w * s;
+    gh = st->glyph_h * s;
     gx = r.x + (r.w > gw ? (r.w - gw) / 2 : 0);
     gy = r.y;
     glyph_clip.x = gx;
     glyph_clip.y = gy;
     glyph_clip.w = gw;
     glyph_clip.h = gh;
+    kind = desktop_item_kind(n);
+    if (kind == DESK_KIND_APP)
     {
-        const cs_app_icon_t *res = app_icons_lookup(icon->app);
+        const char *app = desktop_item_app(n);
+        const cs_app_icon_t *res = app != NULL ? app_icons_lookup(app) : NULL;
 
         if (res != NULL)
-            paint_resource_glyph(res, gx, gy, s, &glyph_clip);
+            paint_resource_glyph(res, gx, gy, gw, gh, &glyph_clip);
         else
-            paint_fallback_glyph(gx, gy, s, &glyph_clip);
+            paint_fallback_glyph(gx, gy, gw, gh, &glyph_clip);
     }
-    paint_icon_label(icon, &r, s, sel, &scr);
+    else if (kind == DESK_KIND_FOLDER)
+        paint_folder_glyph(gx, gy, gw, gh, &glyph_clip);
+    else
+        paint_file_glyph(gx, gy, gw, gh, &glyph_clip);
+    if (desktop_rename_active_for(n))
+        paint_rename_box(n, &r, s, &scr);
+    else
+        paint_icon_label(desktop_item_label(n), &r, s, sel, &scr);
+}
+
+static int rect_overlaps_window(const comp_rect_t *r)
+{
+    cs_window_t *w;
+
+    for (w = win_first(); w != NULL; w = win_next(w))
+    {
+        if (w->minimized)
+            continue;
+        if (r->x < w->frame.x + w->frame.w &&
+            w->frame.x < r->x + r->w && r->y < w->frame.y + w->frame.h &&
+            w->frame.y < r->y + r->h)
+            return 1;
+    }
+    return 0;
 }
 
 void repaint_desktop_icons(void)
 {
-    comp_rect_t first;
-    comp_rect_t last;
+    comp_rect_t nb;
+    comp_rect_t u;
+    int have = desktop_icons_bbox(&nb);
+    int had = g_desk_last_bbox.w != 0 && g_desk_last_bbox.h != 0;
 
-    if (desktop_icon_count() <= 0)
+    if (!have && !had)
         return;
-    desktop_icon_rect(0, &first);
-    desktop_icon_rect(desktop_icon_count() - 1, &last);
-    paint_desktop_rect(first.x, first.y, first.w, last.y + last.h - first.y);
+    if (have && had)
+    {
+        uint32_t x1 = g_desk_last_bbox.x + g_desk_last_bbox.w;
+        uint32_t y1 = g_desk_last_bbox.y + g_desk_last_bbox.h;
+        uint32_t nx1 = nb.x + nb.w;
+        uint32_t ny1 = nb.y + nb.h;
+
+        u = g_desk_last_bbox;
+        if (nb.x < u.x)
+            u.x = nb.x;
+        if (nb.y < u.y)
+            u.y = nb.y;
+        if (nx1 > x1)
+            x1 = nx1;
+        if (ny1 > y1)
+            y1 = ny1;
+        u.w = x1 - u.x;
+        u.h = y1 - u.y;
+    }
+    else if (have)
+        u = nb;
+    else
+        u = g_desk_last_bbox;
+    if (rect_overlaps_window(&u))
+        repaint_all_composite();
+    else
+        paint_desktop_rect(u.x, u.y, u.w, u.h);
+    if (have)
+        g_desk_last_bbox = nb;
+    else
+    {
+        g_desk_last_bbox.x = 0;
+        g_desk_last_bbox.y = 0;
+        g_desk_last_bbox.w = 0;
+        g_desk_last_bbox.h = 0;
+    }
 }
 
 void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)

@@ -33,7 +33,7 @@
 #define MOUSE_CMD_DEFAULTS 0xF6
 #define MOUSE_CMD_ENABLE 0xF4
 
-#define MOUSE_EVENT_BUF 256
+#define MOUSE_EVENT_BUF 1024
 
 static input_event_t g_mouse_buf[MOUSE_EVENT_BUF];
 static uint32_t g_mouse_head;
@@ -123,15 +123,17 @@ void mouse_handle_byte(uint8_t b)
 #define MOUSE_PUSH(t, c, v)                                     \
     do                                                          \
     {                                                           \
-        if (g_mouse_count < MOUSE_EVENT_BUF)                    \
+        if (g_mouse_count >= MOUSE_EVENT_BUF)                   \
         {                                                       \
-            g_mouse_buf[g_mouse_tail].time_ms = now;            \
-            g_mouse_buf[g_mouse_tail].type = (t);               \
-            g_mouse_buf[g_mouse_tail].code = (c);               \
-            g_mouse_buf[g_mouse_tail].value = (v);              \
-            g_mouse_tail = (g_mouse_tail + 1) % MOUSE_EVENT_BUF; \
-            g_mouse_count++;                                    \
+            g_mouse_head = (g_mouse_head + 1) % MOUSE_EVENT_BUF; \
+            g_mouse_count--;                                    \
         }                                                       \
+        g_mouse_buf[g_mouse_tail].time_ms = now;                \
+        g_mouse_buf[g_mouse_tail].type = (t);                   \
+        g_mouse_buf[g_mouse_tail].code = (c);                   \
+        g_mouse_buf[g_mouse_tail].value = (v);                  \
+        g_mouse_tail = (g_mouse_tail + 1) % MOUSE_EVENT_BUF;    \
+        g_mouse_count++;                                        \
     } while (0)
         if (dx != 0)
             MOUSE_PUSH(INPUT_EV_REL, INPUT_REL_X, dx);

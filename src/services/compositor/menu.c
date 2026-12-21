@@ -1,5 +1,6 @@
 #include "comp.h"
 #include "menu.h"
+#include "desktop.h"
 #include "fatal.h"
 #include "i18n.h"
 #include "tfont.h"
@@ -642,12 +643,71 @@ static const cs_menu_item_t g_desktop_items[] = {
 };
 static const cs_menu_t g_desktop_menu = {g_desktop_items, 7, 224};
 
-static const cs_menu_item_t g_icon_items[] = {
+static const cs_menu_item_t g_icon_app_items[] = {
     {STR_MENU_OPEN, MENU_ICON_OPEN, 0, MENU_CMD_OPEN_ICON, NULL},
     {STR_NONE, MENU_ICON_NONE, MENU_ITEM_SEP, 0, NULL},
     {STR_MENU_PROPERTIES, MENU_ICON_PROPERTIES, 0, MENU_CMD_PROPERTIES, NULL},
 };
-static const cs_menu_t g_icon_menu = {g_icon_items, 3, 200};
+static const cs_menu_t g_icon_app_menu = {g_icon_app_items, 3, 200};
+
+static const cs_menu_item_t g_icon_file_items[] = {
+    {STR_MENU_OPEN, MENU_ICON_OPEN, 0, MENU_CMD_OPEN_ICON, NULL},
+    {STR_NONE, MENU_ICON_NONE, MENU_ITEM_SEP, 0, NULL},
+    {STR_MENU_RENAME, MENU_ICON_NONE, 0, MENU_CMD_RENAME_ICON, NULL},
+    {STR_MENU_DELETE, MENU_ICON_NONE, 0, MENU_CMD_DELETE_ICON, NULL},
+    {STR_NONE, MENU_ICON_NONE, MENU_ITEM_SEP, 0, NULL},
+    {STR_MENU_PROPERTIES, MENU_ICON_PROPERTIES, 0, MENU_CMD_PROPERTIES, NULL},
+};
+static const cs_menu_t g_icon_file_menu = {g_icon_file_items, 6, 200};
+
+static int menu_cmd_checkable(uint16_t cmd)
+{
+    switch (cmd)
+    {
+    case MENU_CMD_VIEW_LARGE:
+    case MENU_CMD_VIEW_MEDIUM:
+    case MENU_CMD_VIEW_SMALL:
+    case MENU_CMD_VIEW_AUTO_ARRANGE:
+    case MENU_CMD_VIEW_ALIGN_GRID:
+    case MENU_CMD_VIEW_SHOW_ICONS:
+    case MENU_CMD_SORT_NAME:
+    case MENU_CMD_SORT_SIZE:
+    case MENU_CMD_SORT_TYPE:
+    case MENU_CMD_SORT_DATE:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int menu_cmd_checked(uint16_t cmd)
+{
+    switch (cmd)
+    {
+    case MENU_CMD_VIEW_LARGE:
+        return desktop_get_icon_size() == DESK_SIZE_LARGE;
+    case MENU_CMD_VIEW_MEDIUM:
+        return desktop_get_icon_size() == DESK_SIZE_MEDIUM;
+    case MENU_CMD_VIEW_SMALL:
+        return desktop_get_icon_size() == DESK_SIZE_SMALL;
+    case MENU_CMD_VIEW_AUTO_ARRANGE:
+        return desktop_get_auto_arrange();
+    case MENU_CMD_VIEW_ALIGN_GRID:
+        return desktop_get_align_grid();
+    case MENU_CMD_VIEW_SHOW_ICONS:
+        return desktop_get_show_icons();
+    case MENU_CMD_SORT_NAME:
+        return desktop_get_sort() == DESK_SORT_NAME;
+    case MENU_CMD_SORT_SIZE:
+        return desktop_get_sort() == DESK_SORT_SIZE;
+    case MENU_CMD_SORT_TYPE:
+        return desktop_get_sort() == DESK_SORT_TYPE;
+    case MENU_CMD_SORT_DATE:
+        return desktop_get_sort() == DESK_SORT_DATE;
+    default:
+        return 0;
+    }
+}
 
 /* ---- 布局与测量 ---- */
 static uint32_t menu_text_width(const char *s)
@@ -682,7 +742,7 @@ static void menu_measure(const cs_menu_t *def, uint32_t *out_w,
             continue;
         }
         h += MENU_ITEM_H * (uint32_t)s;
-        if (it->icon != MENU_ICON_NONE || (it->flags & MENU_ITEM_CHECKED))
+        if (it->icon != MENU_ICON_NONE || menu_cmd_checkable(it->cmd))
             has_icon = 1;
         if (it->submenu != NULL)
             has_arrow = 1;
@@ -963,8 +1023,11 @@ static void menu_draw_level(menu_layer_t *L, const menu_level_t *lv,
         {
             int icon_y = iy + (ih - (int)(MENU_ICON_SIZE * (uint32_t)s)) / 2;
 
-            if (it->flags & MENU_ITEM_CHECKED)
-                layer_icon_mask(L, icon_x, icon_y, g_icon_check, fg);
+            if (menu_cmd_checkable(it->cmd))
+            {
+                if (menu_cmd_checked(it->cmd))
+                    layer_icon_mask(L, icon_x, icon_y, g_icon_check, fg);
+            }
             else if (it->icon != MENU_ICON_NONE)
             {
                 uint32_t ifg = (it->flags & MENU_ITEM_DISABLED)
@@ -1077,7 +1140,7 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
     switch (cmd)
     {
     case MENU_CMD_REFRESH:
-        g_desk_sel = -1;
+        desktop_refresh();
         repaint_all_composite();
         log_success("COMP", "desktop refresh\n");
         break;
@@ -1106,39 +1169,85 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         }
         break;
     case MENU_CMD_OPEN_ICON:
-        desktop_open_icon((int)user);
+        desktop_open_item((int)user);
+        break;
+    case MENU_CMD_RENAME_ICON:
+        if (desktop_rename_begin((int)user))
+        {
+            repaint_desktop_icons();
+            log_success("COMP", "desktop rename begin %d\n", (int)user);
+        }
+        break;
+    case MENU_CMD_DELETE_ICON:
+        if (desktop_delete_item((int)user))
+            repaint_all_composite();
         break;
     case MENU_CMD_PROPERTIES:
         log_success("COMP", "icon properties\n");
         break;
     case MENU_CMD_VIEW_LARGE:
+        desktop_set_icon_size(DESK_SIZE_LARGE);
+        repaint_all_composite();
+        log_success("COMP", "desktop view large\n");
+        break;
     case MENU_CMD_VIEW_MEDIUM:
+        desktop_set_icon_size(DESK_SIZE_MEDIUM);
+        repaint_all_composite();
+        log_success("COMP", "desktop view medium\n");
+        break;
     case MENU_CMD_VIEW_SMALL:
-        log_success("COMP", "desktop view size %u\n", (unsigned)cmd);
+        desktop_set_icon_size(DESK_SIZE_SMALL);
+        repaint_all_composite();
+        log_success("COMP", "desktop view small\n");
         break;
     case MENU_CMD_VIEW_AUTO_ARRANGE:
-        log_success("COMP", "desktop auto arrange\n");
+        desktop_toggle_auto_arrange();
+        repaint_all_composite();
+        log_success("COMP", "desktop auto arrange %d\n",
+                    desktop_get_auto_arrange());
         break;
     case MENU_CMD_VIEW_ALIGN_GRID:
-        log_success("COMP", "desktop align grid\n");
+        desktop_toggle_align_grid();
+        repaint_all_composite();
+        log_success("COMP", "desktop align grid %d\n",
+                    desktop_get_align_grid());
         break;
     case MENU_CMD_VIEW_SHOW_ICONS:
-        log_success("COMP", "desktop toggle icons\n");
+        desktop_toggle_show_icons();
+        repaint_all_composite();
+        log_success("COMP", "desktop show icons %d\n",
+                    desktop_get_show_icons());
         break;
     case MENU_CMD_SORT_NAME:
+        desktop_set_sort(DESK_SORT_NAME);
+        repaint_all_composite();
+        log_success("COMP", "desktop sort name\n");
+        break;
     case MENU_CMD_SORT_SIZE:
+        desktop_set_sort(DESK_SORT_SIZE);
+        repaint_all_composite();
+        log_success("COMP", "desktop sort size\n");
+        break;
     case MENU_CMD_SORT_TYPE:
+        desktop_set_sort(DESK_SORT_TYPE);
+        repaint_all_composite();
+        log_success("COMP", "desktop sort type\n");
+        break;
     case MENU_CMD_SORT_DATE:
-        log_success("COMP", "desktop sort %u\n", (unsigned)cmd);
+        desktop_set_sort(DESK_SORT_DATE);
+        repaint_all_composite();
+        log_success("COMP", "desktop sort date\n");
         break;
     case MENU_CMD_NEW_FOLDER:
-        log_success("COMP", "desktop new folder\n");
+        if (desktop_new_item(DESK_KIND_FOLDER))
+            repaint_all_composite();
         break;
     case MENU_CMD_NEW_SHORTCUT:
         log_success("COMP", "desktop new shortcut\n");
         break;
     case MENU_CMD_NEW_DOCUMENT:
-        log_success("COMP", "desktop new document\n");
+        if (desktop_new_item(DESK_KIND_FILE))
+            repaint_all_composite();
         break;
     default:
         break;
@@ -1200,7 +1309,9 @@ void menu_open_desktop_icon(uint32_t x, uint32_t y, int icon)
 {
     if (icon < 0)
         return;
-    menu_open_root(&g_icon_menu, x, y, (uint32_t)icon);
+    menu_open_root(desktop_item_is_app(icon) ? &g_icon_app_menu
+                                             : &g_icon_file_menu,
+                   x, y, (uint32_t)icon);
 }
 
 void menu_close(void)

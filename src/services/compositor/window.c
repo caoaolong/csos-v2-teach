@@ -642,6 +642,54 @@ void win_toggle_max(cs_window_t *w)
     send_win_geom(w);
 }
 
+int win_snap_window(cs_window_t *w, int mode, const comp_rect_t *restore)
+{
+    uint32_t dh;
+
+    if (w == NULL || restore == NULL)
+        return 0;
+    dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
+    if (mode == WIN_SNAP_LEFT)
+    {
+        w->restore = *restore;
+        w->maximized = 0;
+        w->frame.x = 0;
+        w->frame.y = 0;
+        w->frame.w = g_width / 2u;
+        w->frame.h = dh;
+        log_success("COMP", "window %lu snapped left\n", w->seq);
+    }
+    else if (mode == WIN_SNAP_RIGHT)
+    {
+        w->restore = *restore;
+        w->maximized = 0;
+        w->frame.x = g_width / 2u;
+        w->frame.y = 0;
+        w->frame.w = g_width - g_width / 2u;
+        w->frame.h = dh;
+        log_success("COMP", "window %lu snapped right\n", w->seq);
+    }
+    else if (mode == WIN_SNAP_MAX)
+    {
+        w->restore = *restore;
+        w->maximized = 1;
+        w->frame.x = 0;
+        w->frame.y = 0;
+        w->frame.w = g_width;
+        w->frame.h = dh;
+        log_success("COMP", "window %lu snapped max\n", w->seq);
+    }
+    else
+    {
+        return 0;
+    }
+    win_sync_client(w);
+    win_sync_buffer(w);
+    layout_changed();
+    send_win_geom(w);
+    return 1;
+}
+
 cs_window_t *cs_desktop_taskbar_nth(cs_desktop_t *d, int n)
 {
     cs_window_t *w;

@@ -227,6 +227,8 @@ void desktop_icon_rect(int n, comp_rect_t *r);
 int desktop_icon_at(uint32_t x, uint32_t y);
 /* 重画整列图标（选中态变化时用） */
 void repaint_desktop_icons(void);
+/* 当前桌面框选矩形；返回 1 表示正在框选 */
+int desktop_band_rect(comp_rect_t *r);
 /* 启动桌面图标对应的应用（双击或右键菜单 Open） */
 void desktop_open_icon(int ic);
 
@@ -264,6 +266,11 @@ void win_sync_client(cs_window_t *w);
 int win_sync_buffer(cs_window_t *w);
 void win_minimize(cs_window_t *w);
 void win_toggle_max(cs_window_t *w);
+/* 拖动窗口到边缘吸附：左半屏/右半屏/最大化；restore 为拖动前矩形 */
+#define WIN_SNAP_LEFT 0
+#define WIN_SNAP_RIGHT 1
+#define WIN_SNAP_MAX 2
+int win_snap_window(cs_window_t *w, int mode, const comp_rect_t *restore);
 cs_window_t *hit_top(uint32_t x, uint32_t y);
 cs_window_t *taskbar_nth(int n);
 /* 当前任务栏标签总数（伸缩排布用） */

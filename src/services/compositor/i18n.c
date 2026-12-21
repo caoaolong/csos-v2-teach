@@ -35,6 +35,10 @@ static const char *const g_i18n[][2] = {
     {"Terminal", "终端"},
     {"Notepad", "记事本"},
     {"Settings", "设置"},
+    {"Rename", "重命名"},
+    {"Delete", "删除"},
+    {"New folder", "新建文件夹"},
+    {"New Text Document.txt", "新建文本文档.txt"},
 };
 
 void comp_i18n_init(void)
