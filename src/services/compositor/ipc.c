@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "i18n.h"
 #include <stdio.h>
 #include <errno.h>
 #include <unistd.h>
@@ -56,6 +57,18 @@ int forward_events(cs_window_t *w, const input_event_t *evs, long nev)
 {
     return evt_send_on(w, COMP_MSG_EVTS, evs,
                        (unsigned long)(nev * (long)sizeof(input_event_t)));
+}
+
+/* 语言变化：非阻塞广播给所有窗口（客户端据此重绘本地化文本） */
+void ipc_broadcast_locale(uint8_t lang)
+{
+    cs_window_t *w;
+
+    for (w = win_first(); w != NULL; w = win_next(w))
+    {
+        if (w->evtfd >= 0)
+            (void)comp_try_send(w->evtfd, COMP_MSG_LOCALE, &lang, 1, g_sendb);
+    }
 }
 
 int send_cursor(cs_window_t *w)
@@ -779,6 +792,11 @@ int ipc_poll_privates()
                     if (hit_top(g_cx, g_cy) == cw)
                         cursor_update();
                 }
+            }
+            else if (h->type == COMP_MSG_SET_LOCALE)
+            {
+                if (h->len >= 1 && payload[0] <= 1)
+                    comp_set_language((int)payload[0]);
             }
             else if (h->type == COMP_MSG_MOVE_REQ)
             {

@@ -218,7 +218,7 @@ typedef struct cs_desk_icon_style
 typedef struct cs_desk_icon
 {
     const char *app;
-    const char *label;
+    uint16_t label_id; /* i18n.h 的 STR_* 文本编号 */
 } cs_desk_icon_t;
 
 int desktop_icon_count(void);
@@ -227,6 +227,8 @@ void desktop_icon_rect(int n, comp_rect_t *r);
 int desktop_icon_at(uint32_t x, uint32_t y);
 /* 重画整列图标（选中态变化时用） */
 void repaint_desktop_icons(void);
+/* 启动桌面图标对应的应用（双击或右键菜单 Open） */
+void desktop_open_icon(int ic);
 
 void settings_btn_rect(comp_rect_t *r);
 extern cs_button_t g_settings_btn;
@@ -268,6 +270,7 @@ cs_window_t *taskbar_nth(int n);
 int taskbar_count(void);
 
 extern uint32_t *g_px;
+extern uint32_t *g_front;
 extern uint32_t g_stride;
 extern uint32_t g_width;
 extern uint32_t g_height;
@@ -373,5 +376,8 @@ int ipc_collect_poll_fds(int *fds, int max);
 /* input.c：输入解释（返回 1 表示本轮有活干，主循环据此决定是否 sleep） */
 int poll_mouse(int mfd);
 int poll_keyboard(int kfd);
+
+/* i18n.c：语言切换（读取 /etc/system.cfg，广播 COMP_MSG_LOCALE） */
+void ipc_broadcast_locale(uint8_t lang);
 
 #endif

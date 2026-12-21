@@ -1,5 +1,6 @@
 #include "comp.h"
 #include "frame.h"
+#include "i18n.h"
 
 uint32_t frame_radius(const cs_window_t *w)
 {
@@ -157,6 +158,7 @@ static void paint_caption_body(cs_window_t *w)
     uint32_t ty;
     comp_rect_t clip;
     comp_rect_t mb;
+    const char *title = comp_window_title(w->title);
     uint32_t i;
     cs_button_t b;
     static const int ids[3] = {CAP_MIN, CAP_MAX, CAP_CLOSE};
@@ -182,15 +184,15 @@ static void paint_caption_body(cs_window_t *w)
         uint32_t dx = 0;
         uint32_t base = w->frame.x + 12 * g_scale;
 
-        while (bi < 31 && w->title[bi] != '\0')
+        while (bi < 63 && title[bi] != '\0')
         {
-            unsigned long left = 31 - bi;
+            unsigned long left = 63 - bi;
             unsigned long nb = 1;
             uint32_t cw_one;
 
             /* 单字宽：按首字节 UTF-8 长度，不截断多字节序列 */
             {
-                unsigned char b0 = (unsigned char)w->title[bi];
+                unsigned char b0 = (unsigned char)title[bi];
 
                 if (b0 < 0x80)
                     nb = 1;
@@ -205,11 +207,10 @@ static void paint_caption_body(cs_window_t *w)
                 if (nb > left)
                     nb = left;
             }
-            cw_one = comp_text_width(w->title + bi, nb);
+            cw_one = comp_text_width(title + bi, nb);
             if (base + dx + cw_one > text_right)
                 break;
-            comp_text_clip(base + dx, ty, w->title + bi, nb, text_fg,
-                           &clip);
+            comp_text_clip(base + dx, ty, title + bi, nb, text_fg, &clip);
             dx += cw_one;
             bi += nb;
         }

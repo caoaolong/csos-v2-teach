@@ -34,15 +34,7 @@ void explorer_to_root(void)
     if (n < 0)
     {
         g_nparts = 0;
-        g_status[0] = 'n';
-        g_status[1] = 'o';
-        g_status[2] = ' ';
-        g_status[3] = 'p';
-        g_status[4] = 'a';
-        g_status[5] = 'r';
-        g_status[6] = 't';
-        g_status[7] = 's';
-        g_status[8] = '\0';
+        explorer_status_set(explorer_tr(EXSTR_NO_PARTS));
     }
     else
     {
@@ -109,12 +101,7 @@ int explorer_open_sel(void)
         p = &g_parts[g_sel];
         if (p->mountpoint[0] == '\0')
         {
-            const char *m = "not mounted";
-            unsigned long i;
-
-            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
-                g_status[i] = m[i];
-            g_status[i] = '\0';
+            explorer_status_set(explorer_tr(EXSTR_NOT_MOUNTED));
             return 0;
         }
         {
@@ -127,12 +114,7 @@ int explorer_open_sel(void)
         g_is_root = 0;
         if (list_current() != 0)
         {
-            const char *m = "cannot list dir";
-            unsigned long i;
-
-            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
-                g_status[i] = m[i];
-            g_status[i] = '\0';
+            explorer_status_set(explorer_tr(EXSTR_CANNOT_LIST));
             g_nents = 0;
             g_sel = -1;
         }
@@ -146,24 +128,14 @@ int explorer_open_sel(void)
         e = &g_ents[g_sel];
         if (!e->is_dir)
         {
-            const char *m = "not a dir";
-            unsigned long i;
-
-            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
-                g_status[i] = m[i];
-            g_status[i] = '\0';
+            explorer_status_set(explorer_tr(EXSTR_NOT_A_DIR));
             return 0;
         }
         if (path_join(e->name) != 0)
             return 0;
         if (list_current() != 0)
         {
-            const char *m = "cannot list dir";
-            unsigned long i;
-
-            for (i = 0; i + 1 < EXPLORER_PATH_MAX && m[i] != '\0'; i++)
-                g_status[i] = m[i];
-            g_status[i] = '\0';
+            explorer_status_set(explorer_tr(EXSTR_CANNOT_LIST));
             g_nents = 0;
             g_sel = -1;
         }
@@ -270,12 +242,7 @@ int explorer_enter_mount(int k)
     g_is_root = 0;
     if (list_current() != 0)
     {
-        const char *m = "cannot list dir";
-        unsigned long j;
-
-        for (j = 0; j + 1 < EXPLORER_PATH_MAX && m[j] != '\0'; j++)
-            g_status[j] = m[j];
-        g_status[j] = '\0';
+        explorer_status_set(explorer_tr(EXSTR_CANNOT_LIST));
         g_nents = 0;
         g_sel = -1;
     }

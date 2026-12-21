@@ -1,20 +1,24 @@
 #include "comp.h"
 #include "cursor.h"
 #include "frame.h"
+#include "menu.h"
 #include <stdio.h>
 #include <errno.h>
 #include <unistd.h>
 
-#define MOUSE_SPEED 2
+/* 1:1 映射宿主位移：整数倍加速会让奇数坐标/边缘像素永远到不了 */
+#define MOUSE_SPEED 1
 
 static input_event_t g_mevs[32];
 static input_event_t g_kevs[32];
 static long g_hot_sig;
 static uint64_t g_desk_last_ms;
 static int g_move_coal;
+static uint32_t g_menu_capture_buttons;
+static uint16_t g_menu_captured_key;
 
-/* 双击桌面图标：按序号分派启动对应程序（序号见 comp.h 的 DESK_ICON_*） */
-static void open_desk_icon(int ic)
+/* 双击桌面图标/右键 Open：按序号分派启动对应程序（序号见 comp.h 的 DESK_ICON_*） */
+void desktop_open_icon(int ic)
 {
     int slot = -1;
 
@@ -49,6 +53,42 @@ static void open_desk_icon(int ic)
     }
 }
 
+/* 右键桌面：图标菜单或桌面上下文菜单；命中窗口/任务栏返回 0 */
+static int open_desktop_context(uint32_t x, uint32_t y)
+{
+    cs_window_t *w;
+    uint32_t bh = taskbar_h();
+    int ic;
+
+    if (g_height > bh && y >= g_height - bh)
+        return 0;
+    w = hit_top(x, y);
+    if (w != NULL)
+        return 0;
+    if (g_settings_btn.hit(&g_settings_btn, x, y))
+        return 0;
+    ic = desktop_icon_at(x, y);
+    if (ic >= 0)
+    {
+        if (g_desk_sel != ic)
+        {
+            g_desk_sel = ic;
+            repaint_desktop_icons();
+        }
+        menu_open_desktop_icon(x, y, ic);
+        log_success("COMP", "desktop icon menu %d @%u,%u\n", ic, x, y);
+        return 1;
+    }
+    if (g_desk_sel >= 0)
+    {
+        g_desk_sel = -1;
+        repaint_desktop_icons();
+    }
+    menu_open_desktop(x, y);
+    log_success("COMP", "desktop menu @%u,%u\n", x, y);
+    return 1;
+}
+
 /* 鼠标状态机 */
 int poll_mouse(int mfd)
 {
@@ -61,6 +101,7 @@ int poll_mouse(int mfd)
     unsigned long gen0 = g_layout_gen;
     int need_move = 0;
     int need_resize = 0;
+    int swallow_evs = 0;
     int ic;
     input_event_t *mevs = g_mevs;
 
@@ -99,10 +140,18 @@ int poll_mouse(int mfd)
                 /* 鼠标左键按下 */
                 if (mevs[i].value)
                 {
-                    /* 根据点击位置找到对应窗口 */
-                    cs_window_t *w = hit_top(g_cx, g_cy);
                     /* g_mbuttons 中标记鼠标左键按下 */
                     g_mbuttons |= 0x01u;
+                    if (menu_is_open())
+                    {
+                        (void)menu_on_button(INPUT_BTN_LEFT, 1, g_cx, g_cy);
+                        g_menu_capture_buttons |= 0x01u;
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
+                    /* 根据点击位置找到对应窗口 */
+                    cs_window_t *w = hit_top(g_cx, g_cy);
                     if (w != NULL)
                     {
                         int hit = frame_hit(w, g_cx, g_cy);
@@ -156,7 +205,7 @@ int poll_mouse(int mfd)
                         {
                             g_desk_sel = -1;
                             repaint_desktop_icons();
-                            open_desk_icon(ic);
+                            desktop_open_icon(ic);
                         }
                         else
                         {
@@ -193,6 +242,22 @@ int poll_mouse(int mfd)
                 else
                 {
                     g_mbuttons &= (uint32_t)~0x01u;
+                    if (g_menu_capture_buttons & 0x01u)
+                    {
+                        g_menu_capture_buttons &= (uint32_t)~0x01u;
+                        if (menu_is_open())
+                            (void)menu_on_button(INPUT_BTN_LEFT, 0, g_cx, g_cy);
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
+                    if (menu_is_open())
+                    {
+                        (void)menu_on_button(INPUT_BTN_LEFT, 0, g_cx, g_cy);
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
                     if (g_btnwin != NULL)
                     {
                         cs_window_t *bw = g_btnwin;
@@ -266,8 +331,30 @@ int poll_mouse(int mfd)
             /* 鼠标右键事件 */
             else if (mevs[i].code == INPUT_BTN_RIGHT)
             {
-                g_mbuttons = mevs[i].value ? g_mbuttons | 0x02u
-                                           : g_mbuttons & (uint32_t)~0x02u;
+                if (mevs[i].value)
+                {
+                    g_mbuttons |= 0x02u;
+                    if (menu_is_open())
+                        menu_close();
+                    if (open_desktop_context(g_cx, g_cy))
+                    {
+                        g_menu_capture_buttons |= 0x02u;
+                        swallow_evs = 1;
+                    }
+                }
+                else
+                {
+                    g_mbuttons &= (uint32_t)~0x02u;
+                    if (g_menu_capture_buttons & 0x02u)
+                    {
+                        g_menu_capture_buttons &= (uint32_t)~0x02u;
+                        swallow_evs = 1;
+                    }
+                    else if (menu_is_open())
+                    {
+                        swallow_evs = 1;
+                    }
+                }
                 mhave = 1;
             }
             /* 鼠标中键事件 */
@@ -275,6 +362,8 @@ int poll_mouse(int mfd)
             {
                 g_mbuttons = mevs[i].value ? g_mbuttons | 0x04u
                                            : g_mbuttons & (uint32_t)~0x04u;
+                if (menu_is_open())
+                    swallow_evs = 1;
                 mhave = 1;
             }
         }
@@ -287,6 +376,15 @@ int poll_mouse(int mfd)
             g_cx = clamp_u32(nx, g_max_x);
             g_cy = clamp_u32(ny, g_max_y);
             g_dirty = 1; /* 光标位置变化：下一次 present 重画 overlay */
+            if (menu_is_open())
+            {
+                (void)menu_on_motion(g_cx, g_cy);
+                swallow_evs = 1;
+            }
+            else if (g_menu_capture_buttons != 0)
+            {
+                swallow_evs = 1;
+            }
             if (g_btnwin != NULL &&
                 (g_btnwin->minimized ||
                  frame_caption_at(g_btnwin, g_cx, g_cy) != g_btnid))
@@ -332,6 +430,7 @@ int poll_mouse(int mfd)
             g_resize_mode = -1;
         }
     }
+    if (!swallow_evs && !menu_is_open() && g_menu_capture_buttons == 0)
     {
         cs_window_t *hw = hit_top(g_cx, g_cy);
 
@@ -350,6 +449,7 @@ int poll_mouse(int mfd)
             return 1;
         }
     }
+    if (!swallow_evs && !menu_is_open())
     {
         long sig = frame_hot_sig();
 
@@ -371,6 +471,7 @@ int poll_keyboard(int kfd)
     long kr;
     long i;
     long nev;
+    int swallow = 0;
     input_event_t *kevs = g_kevs;
 
     errno = 0;
@@ -383,6 +484,24 @@ int poll_keyboard(int kfd)
     {
         if (kevs[i].time_ms != 0)
             g_now_ms = kevs[i].time_ms; /* 键盘事件也推进"现在"，供启动闸门超时 */
+        if (kevs[i].type == INPUT_EV_KEY && menu_is_open())
+        {
+            if (kevs[i].value == INPUT_KEY_PRESS)
+                g_menu_captured_key = kevs[i].code;
+            else if (kevs[i].code == g_menu_captured_key)
+                g_menu_captured_key = 0;
+            (void)menu_on_key(kevs[i].code, kevs[i].value);
+            swallow = 1;
+            continue;
+        }
+        if (kevs[i].type == INPUT_EV_KEY && g_menu_captured_key != 0 &&
+            kevs[i].value == INPUT_KEY_RELEASE &&
+            kevs[i].code == g_menu_captured_key)
+        {
+            g_menu_captured_key = 0;
+            swallow = 1;
+            continue;
+        }
         if (kevs[i].type == INPUT_EV_KEY &&
             kevs[i].value == INPUT_KEY_PRESS)
         {
@@ -393,6 +512,7 @@ int poll_keyboard(int kfd)
                         (unsigned)kevs[i].code);
         }
     }
+    if (!swallow)
     {
         cs_window_t *fw = g_focus;
 

@@ -4,6 +4,44 @@
 #include <widgets/utf8.h>
 
 
+int g_lang;
+
+/* 每项：{English, 简体中文}，索引与 notepad.h 的 NPSTR_* 对应 */
+static const char *const g_notepad_i18n[][2] = {
+    {"New", "新建"},
+    {"Open", "打开"},
+    {"Save", "保存"},
+    {"Save As", "另存为"},
+    {"Open: ", "打开: "},
+    {"Save as: ", "另存为: "},
+    {"Ctrl+N New  Ctrl+O Open  Ctrl+S Save", "Ctrl+N 新建  Ctrl+O 打开  Ctrl+S 保存"},
+    {"Ln ", "行 "},
+    {", Col ", ", 列 "},
+    {"New file", "新文件"},
+    {"Opened", "已打开"},
+    {"Saved", "已保存"},
+    {"file too large", "文件过大"},
+    {"empty file name", "文件名为空"},
+    {"Canceled", "已取消"},
+    {"buffer full", "缓冲区已满"},
+    {"open", "打开"},
+    {"read", "读取"},
+    {"save", "保存"},
+    {"not found", "不存在"},
+    {"permission denied", "权限不足"},
+    {"is a directory", "是目录"},
+    {"disk full", "磁盘已满"},
+    {"name too long", "名称过长"},
+    {"failed", "失败"},
+};
+
+const char *notepad_tr(int id)
+{
+    if (id < 0 || id >= NPSTR_COUNT)
+        return "";
+    return g_notepad_i18n[id][g_lang ? 1 : 0];
+}
+
 uint32_t g_wx;
 uint32_t g_wy;
 uint32_t g_ww;
@@ -15,8 +53,8 @@ uint32_t g_ch = COMP_FONT_H;
 
 static int g_cursor_shape = -1;
 
-static const char *const g_btn_labels[NP_BTN_COUNT] = {
-    "New", "Open", "Save", "Save As"
+static const uint8_t g_btn_str_ids[NP_BTN_COUNT] = {
+    NPSTR_BTN_NEW, NPSTR_BTN_OPEN, NPSTR_BTN_SAVE, NPSTR_BTN_SAVEAS
 };
 
 void cw_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
@@ -156,15 +194,14 @@ void notepad_update_layout(void)
     g_ta.cap = NP_TEXT_CAP;
     if (g_prompt_kind != NP_PROMPT_NONE)
     {
-        const char *prefix = g_prompt_kind == NP_PROMPT_OPEN ? "Open: "
-                                                             : "Save as: ";
-        uint32_t plen = 0;
+        const char *prefix = notepad_tr(g_prompt_kind == NP_PROMPT_OPEN
+                                            ? NPSTR_PROMPT_OPEN
+                                            : NPSTR_PROMPT_SAVEAS);
+        uint32_t plen = cw_disp_cells(prefix, cw_strlen(prefix));
         uint32_t px;
         uint32_t py = (g_rows > 0 ? g_rows - 1 : 0) * g_ch;
         uint32_t margin = 4 * s;
 
-        while (prefix[plen] != '\0')
-            plen++;
         px = margin + plen * g_cw;
         if (px >= g_ww)
             px = g_ww;
@@ -244,9 +281,10 @@ static int draw_toolbar(void)
         uint32_t by;
         uint32_t bw;
         uint32_t bh;
-        uint32_t n = 0;
+        uint32_t tw;
         uint32_t tx;
-        const char *t = g_btn_labels[i];
+        const char *t = notepad_tr(g_btn_str_ids[i]);
+        unsigned long n = cw_strlen(t);
 
         notepad_button_rect(i, &bx, &by, &bw, &bh);
         cw_panel_init(&p, bx, by, bw, bh, (uint8_t)g_cw);
@@ -255,9 +293,8 @@ static int draw_toolbar(void)
         p.border = 0x003A3A3Au;
         p.surround = NP_TOOL_BG;
         cw_panel_paint(&p);
-        while (t[n] != '\0')
-            n++;
-        tx = bx + (bw > n * g_cw ? (bw - n * g_cw) / 2 : 0);
+        tw = cw_disp_cells(t, n) * g_cw;
+        tx = bx + (bw > tw ? (bw - tw) / 2 : 0);
         cw_text(tx, 0, NP_FG, t, n);
         last_x = bx;
         last_w = bw;
@@ -312,12 +349,11 @@ static int draw_status(void)
     cw_panel_paint(&p);
     if (g_prompt_kind != NP_PROMPT_NONE)
     {
-        const char *prefix = g_prompt_kind == NP_PROMPT_OPEN ? "Open: "
-                                                             : "Save as: ";
-        unsigned long n = 0;
+        const char *prefix = notepad_tr(g_prompt_kind == NP_PROMPT_OPEN
+                                            ? NPSTR_PROMPT_OPEN
+                                            : NPSTR_PROMPT_SAVEAS);
+        unsigned long n = cw_strlen(prefix);
 
-        while (prefix[n] != '\0')
-            n++;
         cw_text(margin, y, NP_DIM, prefix, n);
         cw_input_paint(&g_prompt_in);
         return 0;
@@ -325,24 +361,22 @@ static int draw_status(void)
     {
         const char *left = g_status[0] != '\0'
                                ? g_status
-                               : "Ctrl+N New  Ctrl+O Open  Ctrl+S Save";
-        unsigned long n = 0;
+                               : notepad_tr(NPSTR_HINT);
+        unsigned long n = cw_strlen(left);
         unsigned long line = 0;
         unsigned long col = 0;
         char pos[32];
         unsigned long pn = 0;
+        unsigned long pos_cells;
         unsigned long ncopy;
 
-        while (left[n] != '\0')
-            n++;
         cw_textarea_get_cursor(&g_ta, &line, &col);
         {
             char rev[16];
             int ri = 0;
             unsigned long v = line + 1;
-            const char *a = "Ln ";
-            const char *b = ", Col ";
-            unsigned long k;
+            const char *a = notepad_tr(NPSTR_LN);
+            const char *b = notepad_tr(NPSTR_COL);
 
             while (*a != '\0' && pn + 1 < sizeof(pos))
                 pos[pn++] = *a++;
@@ -368,15 +402,13 @@ static int draw_status(void)
             }
             while (ri > 0 && pn + 1 < sizeof(pos))
                 pos[pn++] = rev[--ri];
-            (void)k;
         }
-        ncopy = n;
-        if (ncopy > g_cols)
-            ncopy = g_cols;
+        ncopy = cw_fit_bytes(left, n, g_cols);
+        pos_cells = cw_disp_cells(pos, pn);
         cw_text(margin, y, NP_DIM, left, ncopy);
-        if ((unsigned long)pn + 2 < (unsigned long)g_cols)
+        if (pos_cells + 2 < (unsigned long)g_cols)
         {
-            uint32_t px = g_ww - (uint32_t)(pn + 2) * g_cw;
+            uint32_t px = g_ww - (uint32_t)(pos_cells + 2) * g_cw;
             if (px > margin + (uint32_t)cw_disp_cells(left, ncopy) * g_cw +
                          2 * g_cw)
                 cw_text(px, y, NP_DIM, pos, pn);

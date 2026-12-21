@@ -18,6 +18,9 @@ extern "C" {
 /* Desktop config (background image path and display mode) */
 #define CSOS_DESKTOP_CFG_PATH "/etc/desktop.cfg"
 
+/* 系统设置（当前语言等） */
+#define CSOS_SYSTEM_CFG_PATH "/etc/system.cfg"
+
 #ifdef __cplusplus
 }
 #endif

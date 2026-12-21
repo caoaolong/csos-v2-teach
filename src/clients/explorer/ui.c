@@ -2,6 +2,49 @@
 #include <stdio.h>
 
 
+int g_lang;
+
+/* 每项：{English, 简体中文}，索引与 explorer.h 的 EXSTR_* 对应 */
+static const char *const g_explorer_i18n[][2] = {
+    {"This PC", "此电脑"},
+    {"Name", "名称"},
+    {"Size", "大小"},
+    {" item(s)", " 个项目"},
+    {"mkdir", "新建"},
+    {"rename", "重命名"},
+    {"rmdir", "删除目录"},
+    {"rm", "删除"},
+    {"mkdir: ", "新建目录: "},
+    {"rename: ", "重命名: "},
+    {"delete ", "删除 "},
+    {"? Enter=yes Esc=no", "? Enter=确定 Esc=取消"},
+    {"mkdir: name too long", "新建目录: 名称过长"},
+    {"rename: name too long", "重命名: 名称过长"},
+    {"created", "已创建"},
+    {"renamed", "已重命名"},
+    {"deleted", "已删除"},
+    {"select an item first", "请先选择一个项目"},
+    {"not mounted", "未挂载"},
+    {"cannot list dir", "无法读取目录"},
+    {"not a dir", "不是目录"},
+    {"no parts", "没有分区"},
+    {" exists", " 已存在"},
+    {" not found", " 不存在"},
+    {" dir not empty", " 目录非空"},
+    {" is a dir", " 是目录"},
+    {" read-only fs", " 只读文件系统"},
+    {" disk full", " 磁盘已满"},
+    {" in use", " 正在使用"},
+    {" failed", " 失败"},
+};
+
+const char *explorer_tr(int id)
+{
+    if (id < 0 || id >= EXSTR_COUNT)
+        return "";
+    return g_explorer_i18n[id][g_lang ? 1 : 0];
+}
+
 uint32_t g_wx;
 uint32_t g_wy;
 uint32_t g_ww;
@@ -238,13 +281,13 @@ static int draw_toolbar(void)
     g_nsegs = 0;
     if (g_nsegs < EXPLORER_MAX_SEGS)
     {
-        const char *t = "This PC";
+        const char *t = explorer_tr(EXSTR_THIS_PC);
         unsigned long n = 0;
 
         while (t[n] != '\0')
             n++;
         g_seg_x0[0] = x;
-        g_seg_x1[0] = x + n * g_cw;
+        g_seg_x1[0] = x + explorer_disp_cells(t, n) * g_cw;
         g_seg_len[0] = 0;
         cw_text(x, 0, g_is_root ? 0x00FFFFFFu : EXPLORER_DIM, t, n);
         x = g_seg_x1[0];
@@ -305,7 +348,7 @@ static void layout_sidebar(cw_sidebar_t *sb, uint32_t y0, uint32_t hgt)
     long i;
     long sel;
 
-    s_sb_items[0] = "This PC";
+    s_sb_items[0] = explorer_tr(EXSTR_THIS_PC);
     s_sb_icons[0] = CW_ICON_PC;
     n = 1;
     for (i = 0; i < g_nparts &&
@@ -453,8 +496,8 @@ static int draw_content(uint32_t x0, uint32_t y0, uint32_t w, uint32_t hgt)
 
     {
         cw_row_t r;
-        const char *hn = "Name";
-        const char *hs = "Size";
+        const char *hn = explorer_tr(EXSTR_NAME);
+        const char *hs = explorer_tr(EXSTR_SIZE);
 
         cw_row_init(&r, x0, y0, w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
         r.text = hn;
@@ -573,16 +616,16 @@ int draw_status_row(void)
     if (g_prompt_kind != EXPLORER_PROMPT_NONE)
     {
         /* 模态输入行：前缀 + 编辑缓冲 + 光标；删除项只认 Enter/Esc */
-        const char *pre = "mkdir: ";
+        const char *pre = explorer_tr(EXSTR_PROMPT_MKDIR);
         const char *suffix = "_";
         unsigned long i;
 
         if (g_prompt_kind == EXPLORER_PROMPT_RENAME)
-            pre = "rename: ";
+            pre = explorer_tr(EXSTR_PROMPT_RENAME);
         else if (g_prompt_kind == EXPLORER_PROMPT_DELETE)
         {
-            pre = "delete ";
-            suffix = "? Enter=yes Esc=no";
+            pre = explorer_tr(EXSTR_PROMPT_DELETE_PREFIX);
+            suffix = explorer_tr(EXSTR_PROMPT_DELETE_SUFFIX);
         }
         for (i = 0; pre[i] != '\0' && n + 1 < sizeof(buf); i++)
             buf[n++] = pre[i];
@@ -630,7 +673,7 @@ int draw_status_row(void)
         while (ni > 0)
             buf[n++] = rev[--ni];
         {
-            const char *t = " item(s)";
+            const char *t = explorer_tr(EXSTR_ITEMS);
 
             while (*t != '\0' && n + 1 < sizeof(buf))
                 buf[n++] = *t++;

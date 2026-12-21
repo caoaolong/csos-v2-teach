@@ -1,6 +1,7 @@
 #include "comp.h"
 #include "app_icons.h"
 #include "desktop_bg.h"
+#include "i18n.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <unistd.h>
@@ -81,6 +82,7 @@ int main()
     int kfd;
 
     cs_desktop_init();
+    comp_i18n_init();
 
     /* 打开FrameBuffer */
     fd = open("/dev/fb0", O_RDONLY);

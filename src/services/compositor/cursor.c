@@ -1,6 +1,7 @@
 #include "comp.h"
 #include "cursor.h"
 #include "frame.h"
+#include "menu.h"
 #include <gfx/cursors/arrow.h>
 #include <gfx/cursors/ibeam.h>
 #include <gfx/cursors/hand.h>
@@ -146,6 +147,8 @@ static int cursor_pick()
         return resize_shape(g_resize_mode);
     if (g_dragwin != NULL)
         return CURSOR_SHAPE_MOVE;
+    if (menu_is_open())
+        return CURSOR_SHAPE_ARROW;
     w = hit_top(g_cx, g_cy);
     if (w != NULL)
     {

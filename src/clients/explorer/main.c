@@ -244,21 +244,21 @@ static void report_errno(const char *what, const char *name)
     msg[n] = '\0';
 
     if (errno == EEXIST)
-        tail = " exists";
+        tail = explorer_tr(EXSTR_ERR_EXISTS);
     else if (errno == ENOENT)
-        tail = " not found";
+        tail = explorer_tr(EXSTR_ERR_NOT_FOUND);
     else if (errno == ENOTEMPTY)
-        tail = " dir not empty";
+        tail = explorer_tr(EXSTR_ERR_NOT_EMPTY);
     else if (errno == EISDIR)
-        tail = " is a dir";
+        tail = explorer_tr(EXSTR_ERR_IS_DIR);
     else if (errno == ENOTSUP)
-        tail = " read-only fs";
+        tail = explorer_tr(EXSTR_ERR_ROFS);
     else if (errno == ENOSPC)
-        tail = " disk full";
+        tail = explorer_tr(EXSTR_ERR_NOSPC);
     else if (errno == EBUSY)
-        tail = " in use";
+        tail = explorer_tr(EXSTR_ERR_BUSY);
     else
-        tail = " failed";
+        tail = explorer_tr(EXSTR_ERR_FAILED);
     for (p = tail; *p != '\0' && n + 1 < sizeof(msg); p++)
         msg[n++] = *p;
     msg[n] = '\0';
@@ -279,17 +279,17 @@ static int prompt_commit(void)
     {
         if (join_path(g_path, g_prompt_buf, path, sizeof(path)) != 0)
         {
-            explorer_status_set("mkdir: name too long");
+            explorer_status_set(explorer_tr(EXSTR_MKDIR_TOO_LONG));
             return -1;
         }
         if (mkdir(path, 0755) != 0)
         {
-            report_errno("mkdir", g_prompt_buf);
+            report_errno(explorer_tr(EXSTR_OP_MKDIR), g_prompt_buf);
             return -1;
         }
         explorer_reload();
         select_by_name(g_prompt_buf);
-        explorer_status_set("created");
+        explorer_status_set(explorer_tr(EXSTR_CREATED));
         return 0;
     }
 
@@ -300,17 +300,17 @@ static int prompt_commit(void)
     {
         if (join_path(g_path, g_prompt_buf, target, sizeof(target)) != 0)
         {
-            explorer_status_set("rename: name too long");
+            explorer_status_set(explorer_tr(EXSTR_RENAME_TOO_LONG));
             return -1;
         }
         if (rename(path, target) != 0)
         {
-            report_errno("rename", g_prompt_buf);
+            report_errno(explorer_tr(EXSTR_OP_RENAME), g_prompt_buf);
             return -1;
         }
         explorer_reload();
         select_by_name(g_prompt_buf);
-        explorer_status_set("renamed");
+        explorer_status_set(explorer_tr(EXSTR_RENAMED));
         return 0;
     }
 
@@ -318,17 +318,17 @@ static int prompt_commit(void)
     {
         if (rmdir(path) != 0)
         {
-            report_errno("rmdir", g_prompt_buf);
+            report_errno(explorer_tr(EXSTR_OP_RMDIR), g_prompt_buf);
             return -1;
         }
     }
     else if (unlink(path) != 0)
     {
-        report_errno("rm", g_prompt_buf);
+        report_errno(explorer_tr(EXSTR_OP_RM), g_prompt_buf);
         return -1;
     }
     explorer_reload();
-    explorer_status_set("deleted");
+    explorer_status_set(explorer_tr(EXSTR_DELETED));
     return 0;
 }
 
@@ -343,7 +343,7 @@ int explorer_prompt_begin(int kind)
         return 0;
     if (g_is_root || g_sel < 0 || g_sel >= g_nents)
     {
-        explorer_status_set("select an item first");
+        explorer_status_set(explorer_tr(EXSTR_SELECT_ITEM));
         return -1;
     }
     name = g_ents[g_sel].name;
@@ -456,6 +456,7 @@ static int on_key_press(uint16_t code)
 
 int main()
 {
+    g_lang = csos_lang_load();
     if (explorer_handshake() != 0)
     {
         exit(1);
@@ -485,6 +486,24 @@ int main()
                     g_focused = payload[0] | ((uint32_t)payload[1] << 8) |
                                 ((uint32_t)payload[2] << 16) |
                                 ((uint32_t)payload[3] << 24);
+                continue;
+            }
+            if (h->type == COMP_MSG_LOCALE)
+            {
+                if (h->len >= 1 && payload[0] <= 1 &&
+                    (int)payload[0] != g_lang)
+                {
+                    g_lang = (int)payload[0];
+                    g_status[0] = '\0';
+                    if (g_frame_inflight)
+                        g_expose_pending = 1;
+                    else
+                    {
+                        if (full_redraw() != 0)
+                            goto reconnect;
+                        g_frame_inflight = 1;
+                    }
+                }
                 continue;
             }
             if (h->type == COMP_MSG_EXPOSE)

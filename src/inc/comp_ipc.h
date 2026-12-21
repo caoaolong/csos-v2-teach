@@ -35,6 +35,8 @@ extern "C" {
 #define COMP_MSG_FRAME_BEGIN 11 /* C->S：开始一批绘制，compositor 暂不上屏 */
 #define COMP_MSG_FRAME_END 12   /* C->S：结束绘制批，compositor 合成并上屏 */
 #define COMP_MSG_SCROLL_UP 13   /* C->S：窗口缓冲区内上滚并填充底部 */
+#define COMP_MSG_LOCALE 14      /* S->C：当前语言 lang(1 字节：0=en 1=zh) */
+#define COMP_MSG_SET_LOCALE 15  /* C->S：设置语言 lang(1 字节)，由 compositor 广播 */
 
 /* 客户端光标形状（与 compositor 的 CURSOR_SHAPE_* 一一对应） */
 #define COMP_CURSOR_ARROW 0

@@ -65,17 +65,17 @@ static void report_errno(const char *what, int err)
     if (n + 1 < sizeof(msg))
         msg[n++] = ' ';
     if (err == ENOENT)
-        tail = "not found";
+        tail = notepad_tr(NPSTR_ERR_NOT_FOUND);
     else if (err == EACCES || err == EPERM)
-        tail = "permission denied";
+        tail = notepad_tr(NPSTR_ERR_PERM);
     else if (err == EISDIR)
-        tail = "is a directory";
+        tail = notepad_tr(NPSTR_ERR_ISDIR);
     else if (err == ENOSPC)
-        tail = "disk full";
+        tail = notepad_tr(NPSTR_ERR_NOSPC);
     else if (err == ENAMETOOLONG)
-        tail = "name too long";
+        tail = notepad_tr(NPSTR_ERR_NAME_LONG);
     else
-        tail = "failed";
+        tail = notepad_tr(NPSTR_ERR_FAILED);
     for (p = tail; *p != '\0' && n + 1 < sizeof(msg); p++)
         msg[n++] = *p;
     msg[n] = '\0';
@@ -88,7 +88,7 @@ void notepad_new_document(void)
     set_default_path();
     g_prompt_kind = NP_PROMPT_NONE;
     g_dirty = 0;
-    notepad_status_set("New file");
+    notepad_status_set(notepad_tr(NPSTR_NEW_FILE));
     notepad_update_layout();
 }
 
@@ -101,7 +101,7 @@ static int file_load(const char *path)
     fd = open(path, O_RDONLY, 0);
     if (fd < 0)
     {
-        report_errno("open", errno);
+        report_errno(notepad_tr(NPSTR_OP_OPEN), errno);
         return -1;
     }
     for (;;)
@@ -120,7 +120,7 @@ static int file_load(const char *path)
             if (more > 0)
             {
                 close(fd);
-                notepad_status_set("file too large");
+                notepad_status_set(notepad_tr(NPSTR_FILE_TOO_LARGE));
                 return -1;
             }
             break;
@@ -140,13 +140,13 @@ static int file_load(const char *path)
     close(fd);
     if (err != 0)
     {
-        report_errno("read", err);
+        report_errno(notepad_tr(NPSTR_OP_READ), err);
         return -1;
     }
     g_file_tmp[total] = '\0';
     cw_textarea_set_text(&g_ta, g_file_tmp, total);
     g_dirty = 0;
-    notepad_status_set("Opened");
+    notepad_status_set(notepad_tr(NPSTR_OPENED));
     notepad_update_layout();
     return 0;
 }
@@ -160,7 +160,7 @@ static int file_save(const char *path)
     fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
     {
-        report_errno("save", errno);
+        report_errno(notepad_tr(NPSTR_OP_SAVE), errno);
         return -1;
     }
     while (off < g_ta.len)
@@ -185,11 +185,11 @@ static int file_save(const char *path)
         err = errno;
     if (err != 0)
     {
-        report_errno("save", err);
+        report_errno(notepad_tr(NPSTR_OP_SAVE), err);
         return -1;
     }
     g_dirty = 0;
-    notepad_status_set("Saved");
+    notepad_status_set(notepad_tr(NPSTR_SAVED));
     return 0;
 }
 
@@ -225,7 +225,7 @@ static void prompt_commit(void)
     if (g_prompt_in.len == 0)
     {
         g_prompt_kind = NP_PROMPT_NONE;
-        notepad_status_set("empty file name");
+        notepad_status_set(notepad_tr(NPSTR_EMPTY_FILENAME));
         return;
     }
     g_path_buf[g_prompt_in.len] = '\0';
@@ -245,7 +245,7 @@ static int prompt_key(uint16_t code)
     {
     case INPUT_KEY_ESC:
         g_prompt_kind = NP_PROMPT_NONE;
-        notepad_status_set("Canceled");
+        notepad_status_set(notepad_tr(NPSTR_CANCELED));
         return 1;
     case INPUT_KEY_ENTER:
         prompt_commit();
@@ -297,7 +297,7 @@ static int edit_key(uint16_t code)
         return 1;
     case INPUT_KEY_TAB:
         if (!cw_textarea_putc(&g_ta, '\t'))
-            notepad_status_set("buffer full");
+            notepad_status_set(notepad_tr(NPSTR_BUFFER_FULL));
         else
         {
             g_dirty = 1;
@@ -323,7 +323,7 @@ static int edit_key(uint16_t code)
     if (ch >= 0x20 && ch <= 0x7E)
     {
         if (!cw_textarea_putc(&g_ta, ch))
-            notepad_status_set("buffer full");
+            notepad_status_set(notepad_tr(NPSTR_BUFFER_FULL));
         else
         {
             g_dirty = 1;
@@ -343,7 +343,7 @@ static int click_at(int cx, int cy)
         if (!notepad_prompt_hit(cx, cy))
         {
             g_prompt_kind = NP_PROMPT_NONE;
-            notepad_status_set("Canceled");
+            notepad_status_set(notepad_tr(NPSTR_CANCELED));
         }
         return 1;
     }
@@ -379,6 +379,7 @@ static int click_at(int cx, int cy)
 
 int main()
 {
+    g_lang = csos_lang_load();
     set_default_path();
     g_status[0] = '\0';
     if (notepad_handshake() != 0)
@@ -417,6 +418,24 @@ int main()
                     g_focused = payload[0] | ((uint32_t)payload[1] << 8) |
                                 ((uint32_t)payload[2] << 16) |
                                 ((uint32_t)payload[3] << 24);
+                continue;
+            }
+            if (h->type == COMP_MSG_LOCALE)
+            {
+                if (h->len >= 1 && payload[0] <= 1 &&
+                    (int)payload[0] != g_lang)
+                {
+                    g_lang = (int)payload[0];
+                    g_status[0] = '\0';
+                    if (g_frame_inflight)
+                        g_expose_pending = 1;
+                    else
+                    {
+                        if (full_redraw() != 0)
+                            goto reconnect;
+                        g_frame_inflight = 1;
+                    }
+                }
                 continue;
             }
             if (h->type == COMP_MSG_EXPOSE)

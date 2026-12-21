@@ -2,6 +2,9 @@
 #include <stdio.h>
 #include <errno.h>
 #include <netcfg.h>
+#include <system_defs.h>
+#include <lang.h>
+#include <widgets/utf8.h>
 
 
 uint32_t g_wx;
@@ -19,16 +22,109 @@ long g_side_cols = -1; /* 分隔条拖动后的侧栏列数；<0=自动 */
 char g_status[128];
 int g_nrows = 0;
 
-static const char *const g_sections[] = {
+/* ---- 语言与文本 ---- */
+enum
+{
+    STR_DISPLAY = 0,
+    STR_NETWORK,
+    STR_LANGUAGE,
+    STR_CURRENT,
+    STR_APPLY,
+    STR_SAVE,
+    STR_DHCP_AUTO,
+    STR_STATIC_IP,
+    STR_IP,
+    STR_MASK,
+    STR_GATEWAY,
+    STR_DNS1,
+    STR_DNS2,
+    STR_APPLY_OK,
+    STR_ERR_ENOMEM,
+    STR_ERR_ENODEV,
+    STR_ERR_EIO,
+    STR_ERR_BADMODE,
+    STR_NET_BAD_ADDR,
+    STR_NET_BAD_MASK,
+    STR_NET_BAD_GW,
+    STR_NET_BAD_DNS,
+    STR_NET_SAVE_FAILED,
+    STR_NET_SAVED_DHCP,
+    STR_NET_SAVED,
+    STR_NET_SAVED_DHCP_FAIL,
+    STR_NET_SAVED_APPLY_FAIL,
+    STR_LANG_HINT,
+    STR_LANG_EN,
+    STR_LANG_ZH,
+    STR_LANG_SAVED,
+    STR_LANG_SAVE_FAILED
+};
+
+/* 每项：{English, 简体中文} */
+static const char *const g_i18n[][2] = {
+    {"Display", "显示"},
+    {"Network", "网络"},
+    {"Language", "语言"},
+    {"(current)", "(当前)"},
+    {"Apply", "应用"},
+    {"Save", "保存"},
+    {"DHCP (auto)", "DHCP (自动)"},
+    {"Static IP", "静态 IP"},
+    {"IP", "IP"},
+    {"Mask", "子网掩码"},
+    {"Gateway", "网关"},
+    {"DNS 1", "DNS 1"},
+    {"DNS 2", "DNS 2"},
+    {"ok, rebuilding...", "成功，正在重建..."},
+    {"too big for video memory", "分辨率过大，显存不足"},
+    {"no modeset backend", "无显示模式切换后端"},
+    {"hardware refused", "硬件拒绝切换"},
+    {"bad mode", "不支持的模式"},
+    {"bad IP/mask/gw", "IP/掩码/网关格式错误"},
+    {"bad mask", "子网掩码无效"},
+    {"gw not in subnet", "网关不在子网内"},
+    {"bad DNS", "DNS 格式错误"},
+    {"save failed", "保存失败"},
+    {"saved & DHCP applied", "已保存，DHCP 已应用"},
+    {"saved & applied", "已保存并应用"},
+    {"saved (DHCP failed)", "已保存（DHCP 失败）"},
+    {"saved (apply failed)", "已保存（应用失败）"},
+    {"Choose language. Changes apply immediately.", "选择界面语言，更改立即生效并自动保存。"},
+    {"English", "English"},
+    {"简体中文", "简体中文"},
+    {"Language saved", "语言设置已保存"},
+    {"Failed to save language", "语言设置保存失败"},
+};
+
+int g_lang = 0; /* 0=English 1=简体中文 */
+
+static const char *tr(int id)
+{
+    if (id < 0 || (unsigned long)id >= sizeof(g_i18n) / sizeof(g_i18n[0]))
+        return "";
+    return g_i18n[id][g_lang ? 1 : 0];
+}
+
+static const char *const g_sections_en[SET_NSECTIONS] = {
     "Display",
     "Network",
+    "Language",
 };
-static const uint8_t g_sec_icons[] = {
+static const char *const g_sections_zh[SET_NSECTIONS] = {
+    "显示",
+    "网络",
+    "语言",
+};
+static const char *const *g_sections = g_sections_en;
+static const uint8_t g_sec_icons[SET_NSECTIONS] = {
     CW_ICON_PC,
     CW_ICON_NONE,
+    CW_ICON_NONE,
 };
-#define SET_NSECTIONS_ARR (sizeof(g_sections) / sizeof(g_sections[0]))
-typedef char set_nsections_check[(SET_NSECTIONS_ARR == SET_NSECTIONS) ? 1 : -1];
+
+static void lang_apply(void)
+{
+    g_sections = g_lang ? g_sections_zh : g_sections_en;
+}
 
 static uint32_t g_apply_x0;
 static uint32_t g_apply_y0;
@@ -63,7 +159,7 @@ static void layout_sidebar(cw_sidebar_t *sb)
                     (uint8_t)g_ch);
     sb->items = g_sections;
     sb->icons = g_sec_icons;
-    sb->nitems = sizeof(g_sections) / sizeof(g_sections[0]);
+    sb->nitems = SET_NSECTIONS;
     if (g_section < 0 || (unsigned long)g_section >= sb->nitems)
         g_section = 0;
     sb->sel = g_section;
@@ -204,8 +300,7 @@ static int draw_title(uint32_t x0, uint32_t y0)
     unsigned long n = 0;
     const char *t;
 
-    if (g_section < 0 || (unsigned long)g_section >=
-        sizeof(g_sections) / sizeof(g_sections[0]))
+    if (g_section < 0 || (unsigned long)g_section >= SET_NSECTIONS)
         return 0;
     t = g_sections[g_section];
     while (t[n] != '\0')
@@ -237,7 +332,7 @@ static int draw_modes(uint32_t x0, uint32_t y0, uint32_t w)
         cur = (g_modes[i][0] == g_ww && g_modes[i][1] == g_wh);
         label[n] = '\0';
         r.text = label;
-        r.sub = cur ? "(current)" : NULL;
+        r.sub = cur ? tr(STR_CURRENT) : NULL;
         r.fg = cur ? 0x0066CCFFu : 0x00E8E8E8u;
         r.state = (i == (unsigned long)g_sel) ? CW_ROW_SELECTED
                                               : CW_ROW_IDLE;
@@ -260,12 +355,12 @@ static char g_net_bufs[NET_NFIELDS][16] = {
     "",
     "",
 };
-static const char *const g_net_labels[NET_NFIELDS] = {
-    "IP      ",
-    "Mask    ",
-    "Gateway ",
-    "DNS 1   ",
-    "DNS 2   ",
+static const int g_net_label_ids[NET_NFIELDS] = {
+    STR_IP,
+    STR_MASK,
+    STR_GATEWAY,
+    STR_DNS1,
+    STR_DNS2,
 };
 static cw_input_t g_net_in[NET_NFIELDS];
 static bool g_net_inited = 0;
@@ -424,6 +519,92 @@ static int net_write_all(int fd, const char *s)
     return 0;
 }
 
+/* ---- 语言配置：/etc/system.cfg 中的 language=en|zh ---- */
+static int lang_save_cfg(void)
+{
+    char line[32];
+    unsigned long n = 0;
+    int fd;
+    static const char prefix[] = "language=";
+
+    (void)mkdir("/etc", 0755);
+    fd = open(CSOS_SYSTEM_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0)
+        return -1;
+    while (prefix[n] != '\0')
+    {
+        line[n] = prefix[n];
+        n++;
+    }
+    line[n++] = g_lang ? 'z' : 'e';
+    line[n++] = g_lang ? 'h' : 'n';
+    line[n++] = '\n';
+    line[n] = '\0';
+    if (net_write_all(fd, line) != 0)
+    {
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    return 0;
+}
+
+void ui_lang_load(void)
+{
+    g_lang = csos_lang_load();
+    lang_apply();
+}
+
+void ui_lang_set_remote(int lang)
+{
+    if (lang < 0)
+        lang = 0;
+    if (lang > 1)
+        lang = 1;
+    if (lang == g_lang)
+        return;
+    g_lang = lang;
+    lang_apply();
+    g_status[0] = '\0';
+}
+
+int ui_lang_select(int lang)
+{
+    uint8_t lv;
+
+    if (lang < 0)
+        lang = 0;
+    if (lang > 1)
+        lang = 1;
+    if (lang == g_lang)
+        return 0;
+    g_lang = lang;
+    lang_apply();
+    if (lang_save_cfg() == 0)
+        net_status(tr(STR_LANG_SAVED));
+    else
+        net_status(tr(STR_LANG_SAVE_FAILED));
+    lv = (uint8_t)g_lang;
+    (void)comp_send(g_cmdfd, COMP_MSG_SET_LOCALE, &lv, 1);
+    return 1;
+}
+
+long ui_lang_at(int cy)
+{
+    uint32_t y0;
+    long r;
+
+    if (cy < 0 || g_ch == 0)
+        return -1;
+    y0 = 4 * g_ch;
+    if ((uint32_t)cy < y0)
+        return -1;
+    r = (long)(((uint32_t)cy - y0) / g_ch);
+    if (r < 0 || r > 1)
+        return -1;
+    return r;
+}
+
 /* 大端序 IPv4 <-> "a.b.c.d"；quad 已由 net_is_quad 校验 */
 static uint32_t net_quad_be(const char *s)
 {
@@ -513,7 +694,7 @@ int ui_net_do_save(void)
         if (!net_is_quad(g_net_bufs[0]) || !net_is_quad(g_net_bufs[1]) ||
             !net_is_quad(g_net_bufs[2]))
         {
-            net_status("bad IP/mask/gw");
+            net_status(tr(STR_NET_BAD_ADDR));
             return 0;
         }
         {
@@ -523,12 +704,12 @@ int ui_net_do_save(void)
 
             if (mask == 0)
             {
-                net_status("bad mask");
+                net_status(tr(STR_NET_BAD_MASK));
                 return 0;
             }
             if ((gw & mask) != (ip & mask))
             {
-                net_status("gw not in subnet");
+                net_status(tr(STR_NET_BAD_GW));
                 return 0;
             }
         }
@@ -537,7 +718,7 @@ int ui_net_do_save(void)
     {
         if (g_net_bufs[i][0] != '\0' && !net_is_dnsname(g_net_bufs[i]))
         {
-            net_status("bad DNS");
+            net_status(tr(STR_NET_BAD_DNS));
             return 0;
         }
     }
@@ -545,7 +726,7 @@ int ui_net_do_save(void)
     fd = open(NET_CONF_PATH, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0)
     {
-        net_status("save failed");
+        net_status(tr(STR_NET_SAVE_FAILED));
         return 0;
     }
     n = 0;
@@ -560,7 +741,7 @@ int ui_net_do_save(void)
     if (net_write_all(fd, line) != 0)
     {
         close(fd);
-        net_status("save failed");
+        net_status(tr(STR_NET_SAVE_FAILED));
         return 0;
     }
     {
@@ -586,7 +767,7 @@ int ui_net_do_save(void)
             if (net_write_all(fd, line) != 0)
             {
                 close(fd);
-                net_status("save failed");
+                net_status(tr(STR_NET_SAVE_FAILED));
                 return 0;
             }
         }
@@ -596,11 +777,12 @@ int ui_net_do_save(void)
     {
         if (g_net_dhcp)
             net_show_runtime();
-        net_status(g_net_dhcp ? "saved & DHCP applied" : "saved & applied");
+        net_status(tr(g_net_dhcp ? STR_NET_SAVED_DHCP : STR_NET_SAVED));
     }
     else
     {
-        net_status(g_net_dhcp ? "saved (DHCP failed)" : "saved (apply failed)");
+        net_status(tr(g_net_dhcp ? STR_NET_SAVED_DHCP_FAIL
+                                 : STR_NET_SAVED_APPLY_FAIL));
     }
     return 0;
 }
@@ -730,13 +912,11 @@ static int draw_save(uint32_t x0, uint32_t y0, uint32_t w)
     g_save_x1 = x0 + bw;
     g_save_y1 = y0 + bh;
     {
-        const char *t = "Save";
-        unsigned long n = 0;
-        uint32_t tx;
+        const char *t = tr(STR_SAVE);
+        unsigned long n = cw_strlen(t);
+        uint32_t tw = cw_disp_cells(t, n) * g_cw;
+        uint32_t tx = x0 + (bw > tw ? (bw - tw) / 2 : 0);
 
-        while (t[n] != '\0')
-            n++;
-        tx = x0 + (bw > n * g_cw ? (bw - n * g_cw) / 2 : 0);
         cw_text(tx, y0, 0x00FFFFFFu, t, n);
     }
     return 0;
@@ -751,14 +931,14 @@ static int draw_network(uint32_t x0, uint32_t y0, uint32_t w)
     net_inputs_ensure();
     y = y0 + 2 * g_ch;
     cw_radio_init(&rr, x0, y, w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
-    rr.text = "DHCP (auto)";
+    rr.text = tr(STR_DHCP_AUTO);
     rr.checked = g_net_dhcp ? 1 : 0;
     rr.focused = g_net_focus == 0 ? 1 : 0;
     rr.bg = SET_BG;
     cw_radio_paint(&rr);
     y += g_ch;
     cw_radio_init(&rr, x0, y, w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
-    rr.text = "Static IP";
+    rr.text = tr(STR_STATIC_IP);
     rr.checked = g_net_dhcp ? 0 : 1;
     rr.focused = g_net_focus == 1 ? 1 : 0;
     rr.bg = SET_BG;
@@ -770,9 +950,11 @@ static int draw_network(uint32_t x0, uint32_t y0, uint32_t w)
         uint32_t ix;
         uint32_t iw;
 
-        while (g_net_labels[i][ln] != '\0')
+        const char *lab = tr(g_net_label_ids[i]);
+
+        while (lab[ln] != '\0')
             ln++;
-        cw_text(x0, y, 0x00E8E8E8u, g_net_labels[i], ln);
+        cw_text(x0, y, 0x00E8E8E8u, lab, ln);
         ix = x0 + 9 * g_cw;
         iw = x0 + w > ix + 4 * g_cw ? x0 + w - ix : 4 * g_cw;
         cw_input_init(&g_net_in[i], ix, y, iw, g_ch, g_net_bufs[i],
@@ -786,6 +968,30 @@ static int draw_network(uint32_t x0, uint32_t y0, uint32_t w)
     y += g_ch;
     if (draw_save(x0, y, w) != 0)
         return -1;
+    return 0;
+}
+
+static int draw_language(uint32_t x0, uint32_t y0, uint32_t w)
+{
+    const char *hint = tr(STR_LANG_HINT);
+    unsigned long hn = cw_strlen(hint);
+    uint32_t y = y0 + 2 * g_ch;
+    int i;
+
+    cw_text(x0, y, 0x00888888u, hint, hn);
+    y += 2 * g_ch;
+    for (i = 0; i < 2; i++)
+    {
+        cw_radio_t rr;
+
+        cw_radio_init(&rr, x0, y, w, g_ch, (uint8_t)g_cw, (uint8_t)g_ch);
+        rr.text = tr(i == 0 ? STR_LANG_EN : STR_LANG_ZH);
+        rr.checked = g_lang == i ? 1 : 0;
+        rr.focused = g_lang == i ? 1 : 0;
+        rr.bg = SET_BG;
+        cw_radio_paint(&rr);
+        y += g_ch;
+    }
     return 0;
 }
 
@@ -809,16 +1015,12 @@ static int draw_apply(uint32_t x0, uint32_t y0)
     g_apply_x1 = bx + bw;
     g_apply_y1 = y0 + bh;
     {
-        const char *t = "Apply";
-        unsigned long n = 0;
+        const char *t = tr(STR_APPLY);
+        unsigned long n = cw_strlen(t);
+        uint32_t tw = cw_disp_cells(t, n) * g_cw;
+        uint32_t tx = bx + (bw > tw ? (bw - tw) / 2 : 0);
 
-        while (t[n] != '\0')
-            n++;
-        {
-            uint32_t tx = bx + (bw > n * g_cw ? (bw - n * g_cw) / 2 : 0);
-
-            cw_text(tx, y0, 0x00FFFFFFu, t, n);
-        }
+        cw_text(tx, y0, 0x00FFFFFFu, t, n);
     }
     return 0;
 }
@@ -923,7 +1125,7 @@ int ui_do_apply(void)
     r = modeset(g_modes[g_sel][0], g_modes[g_sel][1]);
     if (r == 0)
     {
-        const char *m = "ok, rebuilding...";
+        const char *m = tr(STR_APPLY_OK);
         unsigned long i = 0;
 
         while (m[i] != '\0' && i + 1 < sizeof(g_status))
@@ -938,13 +1140,13 @@ int ui_do_apply(void)
         const char *m;
 
         if (errno == ENOMEM)
-            m = "too big for video memory";
+            m = tr(STR_ERR_ENOMEM);
         else if (errno == ENODEV)
-            m = "no modeset backend";
+            m = tr(STR_ERR_ENODEV);
         else if (errno == EIO)
-            m = "hardware refused";
+            m = tr(STR_ERR_EIO);
         else
-            m = "bad mode";
+            m = tr(STR_ERR_BADMODE);
         {
             unsigned long i = 0;
 
@@ -1006,10 +1208,19 @@ int full_redraw(void)
             goto done;
         }
     }
-    else
+    else if (g_section == 1)
     {
         g_nrows = 2 + NET_NFIELDS + 1;
         if (draw_network(x0, sb.pane_y, w) != 0)
+        {
+            rc = -1;
+            goto done;
+        }
+    }
+    else
+    {
+        g_nrows = 6;
+        if (draw_language(x0, sb.pane_y, w) != 0)
         {
             rc = -1;
             goto done;

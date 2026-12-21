@@ -4,6 +4,8 @@
 #include "cursor.h"
 #include "desktop_bg.h"
 #include "frame.h"
+#include "i18n.h"
+#include "menu.h"
 #include "widget.h"
 #include "tfont.h"
 #include <stdio.h>
@@ -61,6 +63,7 @@ static comp_rect_t g_render_dirty[RENDER_DIRTY_MAX];
 static int g_render_dirty_count;
 static int g_cursor_drawn;
 static comp_rect_t g_cursor_drawn_rect;
+static comp_rect_t g_menu_shown_rect;
 
 #define CLIP_RECTS_MAX 64
 
@@ -247,6 +250,10 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     /* 标记为脏帧触发后备缓冲区更新 */
     g_render_dirty_count = 0;
     g_cursor_drawn = 0;
+    g_menu_shown_rect.x = 0;
+    g_menu_shown_rect.y = 0;
+    g_menu_shown_rect.w = 0;
+    g_menu_shown_rect.h = 0;
     render_mark_dirty(0, 0, g_width, g_height);
     return 0;
 }
@@ -254,8 +261,11 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
 void present_frame()
 {
     /* 需要传输到设备/刷新到屏幕的矩形：场景脏区 + 旧光标区 + 新光标区 */
-    static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 2];
+    static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 4];
+    int flush_max = RENDER_DIRTY_MAX + 4;
     int nflush = 0;
+    comp_rect_t menu_rect;
+    int menu_vis;
     int i;
 
     if (!g_dirty)
@@ -271,8 +281,7 @@ void present_frame()
     {
         render_copy_rect(g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
                          g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
-        (void)rect_list_add(g_flush_rects, &nflush,
-                            RENDER_DIRTY_MAX + 2,
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max,
                             g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
                             g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
     }
@@ -281,15 +290,46 @@ void present_frame()
         comp_rect_t *r = &g_render_dirty[i];
 
         render_copy_rect(r->x, r->y, r->w, r->h);
-        (void)rect_list_add(g_flush_rects, &nflush, RENDER_DIRTY_MAX + 2,
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max,
                             r->x, r->y, r->w, r->h);
     }
     g_render_dirty_count = 0;
+    /* 弹出菜单位于场景之上、光标之下：先从场景恢复旧/新菜单区域，
+     * 再把缓存的菜单层叠加到前台；菜单缓冲区始终不含菜单像素 */
+    menu_vis = menu_bounds(&menu_rect);
+    if (g_menu_shown_rect.w != 0 && g_menu_shown_rect.h != 0)
+    {
+        comp_rect_t u = g_menu_shown_rect;
+
+        if (menu_vis)
+            rect_union(&u, &menu_rect);
+        render_copy_rect(u.x, u.y, u.w, u.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, u.x, u.y, u.w,
+                            u.h);
+    }
+    else if (menu_vis)
+    {
+        render_copy_rect(menu_rect.x, menu_rect.y, menu_rect.w, menu_rect.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, menu_rect.x,
+                            menu_rect.y, menu_rect.w, menu_rect.h);
+    }
+    if (menu_vis)
+    {
+        menu_draw_overlay(g_front, g_stride, g_width, g_height);
+        g_menu_shown_rect = menu_rect;
+    }
+    else
+    {
+        g_menu_shown_rect.x = 0;
+        g_menu_shown_rect.y = 0;
+        g_menu_shown_rect.w = 0;
+        g_menu_shown_rect.h = 0;
+    }
     /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
     cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
     cursor_current_rect(&g_cursor_drawn_rect);
     g_cursor_drawn = 1;
-    (void)rect_list_add(g_flush_rects, &nflush, RENDER_DIRTY_MAX + 2,
+    (void)rect_list_add(g_flush_rects, &nflush, flush_max,
                         g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
                         g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
 
@@ -403,6 +443,7 @@ int display_poll_reinit()
         log_failure("COMP", "fb changed during reinit, retry\n");
         return 0;
     }
+    menu_close();
     if (render_init(px, info.pitch / 4, info.width, info.height,
                     info.phys_w_mm) != 0)
         return -1;
@@ -1469,7 +1510,8 @@ void paint_taskbar(void)
         winbtn_rect(n, &r);
         if (r.w == 0)
             break;
-        cs_button_init(&b, &r, BTN_ICON_TEXT, w->title, BTN_STYLE_TASKBAR);
+        cs_button_init(&b, &r, BTN_ICON_TEXT, comp_window_title(w->title),
+                       BTN_STYLE_TASKBAR);
         if (w->focused)
         {
             b.base = 0x00383838u;
@@ -1519,7 +1561,7 @@ void repaint_taskbar(void)
 }
 
 static const cs_desk_icon_style_t g_desk_icon_style = {
-    .cell_w = 72,
+    .cell_w = 88,
     .cell_h = 68,
     .glyph_w = 64,
     .glyph_h = 48,
@@ -1642,7 +1684,10 @@ static void paint_icon_label(const cs_desk_icon_t *icon,
                              const comp_rect_t *card, uint32_t s, int sel,
                              const comp_rect_t *clip)
 {
-    uint32_t len = 0;
+    const char *label;
+    unsigned long len = 0;
+    unsigned long bi = 0;
+    uint32_t cells = 0;
     uint32_t maxc;
     uint32_t font_w = g_desk_icon_style.font_w * s;
     uint32_t label_y = card->y +
@@ -1651,32 +1696,55 @@ static void paint_icon_label(const cs_desk_icon_t *icon,
                            s;
     uint32_t text_w;
     uint32_t lx;
-    uint32_t i;
     uint32_t fg = sel ? g_desk_icon_style.label_sel_fg
                       : g_desk_icon_style.label_fg;
 
-    if (icon == NULL || icon->label == NULL || font_w == 0)
+    if (icon == NULL || font_w == 0)
         return;
-    while (icon->label[len] != '\0')
+    label = comp_tr(icon->label_id);
+    if (label == NULL || label[0] == '\0')
+        return;
+    while (label[len] != '\0')
         len++;
-    if (len == 0)
-        return;
     maxc = card->w / font_w;
-    if (len > maxc)
-        len = maxc;
-    if (len == 0)
+    while (bi < len)
+    {
+        uint32_t cp;
+        unsigned long nb;
+        int c = 1;
+
+        if (tfont_utf8((const uint8_t *)label + bi, len - bi, &cp, &nb) !=
+            0)
+        {
+            cp = '?';
+            nb = 1;
+        }
+        if (tfont_glyph_cp(cp, g_scale, &c) == NULL)
+        {
+            log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
+            comp_fatal("font: glyph unavailable");
+        }
+        if (c < 1)
+            c = 1;
+        if (c > 2)
+            c = 2;
+        if (cells + (uint32_t)c > maxc)
+            break;
+        cells += (uint32_t)c;
+        bi += nb;
+    }
+    if (bi == 0 || cells == 0)
         return;
-    text_w = len * font_w;
+    text_w = cells * font_w;
     lx = card->x + (card->w > text_w ? (card->w - text_w) / 2 : 0);
-    for (i = 0; i < len; i++)
-        comp_glyph_clip(lx + i * font_w, label_y, icon->label[i], fg, clip);
+    comp_text_clip(lx, label_y, label, bi, fg, clip);
 }
 
 /* 序号与 comp.h 的 DESK_ICON_* 一一对应，顺序即从上到下的排列 */
 static const cs_desk_icon_t g_desk_icons[] = {
-    {"explorer", "Explorer"},
-    {"terminal", "Terminal"},
-    {"notepad", "Notepad"},
+    {"explorer", STR_APP_EXPLORER},
+    {"terminal", STR_APP_TERMINAL},
+    {"notepad", STR_APP_NOTEPAD},
 };
 
 int desktop_icon_count(void)

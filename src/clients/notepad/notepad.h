@@ -12,6 +12,41 @@
 #include <comp_ipc.h>
 #include <input.h>
 #include <cwidget.h>
+#include <lang.h>
+
+/* ---- 界面文本映射（English / 简体中文） ---- */
+enum
+{
+    NPSTR_BTN_NEW = 0,
+    NPSTR_BTN_OPEN,
+    NPSTR_BTN_SAVE,
+    NPSTR_BTN_SAVEAS,
+    NPSTR_PROMPT_OPEN,
+    NPSTR_PROMPT_SAVEAS,
+    NPSTR_HINT,
+    NPSTR_LN,
+    NPSTR_COL,
+    NPSTR_NEW_FILE,
+    NPSTR_OPENED,
+    NPSTR_SAVED,
+    NPSTR_FILE_TOO_LARGE,
+    NPSTR_EMPTY_FILENAME,
+    NPSTR_CANCELED,
+    NPSTR_BUFFER_FULL,
+    NPSTR_OP_OPEN,
+    NPSTR_OP_READ,
+    NPSTR_OP_SAVE,
+    NPSTR_ERR_NOT_FOUND,
+    NPSTR_ERR_PERM,
+    NPSTR_ERR_ISDIR,
+    NPSTR_ERR_NOSPC,
+    NPSTR_ERR_NAME_LONG,
+    NPSTR_ERR_FAILED,
+    NPSTR_COUNT
+};
+
+extern int g_lang;
+const char *notepad_tr(int id);
 
 #define NP_BG 0x001F1F1Fu
 #define NP_FG 0x00F3F3F3u

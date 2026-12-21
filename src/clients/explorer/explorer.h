@@ -13,6 +13,46 @@
 #include <dirent.h>
 #include <parts.h>
 #include <cwidget.h>
+#include <lang.h>
+
+/* ---- 界面文本映射（English / 简体中文） ---- */
+enum
+{
+    EXSTR_THIS_PC = 0,
+    EXSTR_NAME,
+    EXSTR_SIZE,
+    EXSTR_ITEMS,
+    EXSTR_OP_MKDIR,
+    EXSTR_OP_RENAME,
+    EXSTR_OP_RMDIR,
+    EXSTR_OP_RM,
+    EXSTR_PROMPT_MKDIR,
+    EXSTR_PROMPT_RENAME,
+    EXSTR_PROMPT_DELETE_PREFIX,
+    EXSTR_PROMPT_DELETE_SUFFIX,
+    EXSTR_MKDIR_TOO_LONG,
+    EXSTR_RENAME_TOO_LONG,
+    EXSTR_CREATED,
+    EXSTR_RENAMED,
+    EXSTR_DELETED,
+    EXSTR_SELECT_ITEM,
+    EXSTR_NOT_MOUNTED,
+    EXSTR_CANNOT_LIST,
+    EXSTR_NOT_A_DIR,
+    EXSTR_NO_PARTS,
+    EXSTR_ERR_EXISTS,
+    EXSTR_ERR_NOT_FOUND,
+    EXSTR_ERR_NOT_EMPTY,
+    EXSTR_ERR_IS_DIR,
+    EXSTR_ERR_ROFS,
+    EXSTR_ERR_NOSPC,
+    EXSTR_ERR_BUSY,
+    EXSTR_ERR_FAILED,
+    EXSTR_COUNT
+};
+
+extern int g_lang;
+const char *explorer_tr(int id);
 
 #define EXPLORER_BG 0x001F1F1Fu
 #define EXPLORER_FG 0x00F3F3F3u

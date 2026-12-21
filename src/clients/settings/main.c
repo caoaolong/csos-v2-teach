@@ -35,12 +35,17 @@ static void sync_cursor(void)
             if (ui_apply_at(ux, uy) || ui_row_at(uy) >= 1)
                 shape = COMP_CURSOR_HAND;
         }
-        else if (ui_save_at(ux, uy))
+        else if (g_section == 1)
+        {
+            if (ui_save_at(ux, uy))
+                shape = COMP_CURSOR_HAND;
+            else if (ui_net_row_at(uy) == 0 || ui_net_row_at(uy) == 1)
+                shape = COMP_CURSOR_HAND;
+            else if (ui_net_input_at(ux, uy) >= 0)
+                shape = COMP_CURSOR_IBEAM;
+        }
+        else if (ui_lang_at(uy) >= 0)
             shape = COMP_CURSOR_HAND;
-        else if (ui_net_row_at(uy) == 0 || ui_net_row_at(uy) == 1)
-            shape = COMP_CURSOR_HAND;
-        else if (ui_net_input_at(ux, uy) >= 0)
-            shape = COMP_CURSOR_IBEAM;
     }
     if (shape == g_cursor_shape)
         return;
@@ -96,7 +101,7 @@ static int click_at(int cx, int cy)
             }
         }
     }
-    else
+    else if (g_section == 1)
     {
         /* 网络页：点单选行即选中该模式；点输入行聚焦；点 Save 保存 */
         if (ui_save_at((int)ux, (int)uy))
@@ -116,18 +121,23 @@ static int click_at(int cx, int cy)
                 dirty = 1;
                 g_status[0] = '\0';
             }
-            else if (fr >= 2 && fr <= 6)
+            else if (fr >= 2 && fr <= 7)
             {
                 g_net_focus = fr;
                 dirty = 1;
                 g_status[0] = '\0';
             }
-            else if (fr == 7)
-            {
-                g_net_focus = 7;
+        }
+    }
+    else
+    {
+        /* 语言页：点单选行立即切换并写入 /etc/system.cfg */
+        long lr = ui_lang_at((int)uy);
+
+        if (lr >= 0)
+        {
+            if (ui_lang_select((int)lr))
                 dirty = 1;
-                g_status[0] = '\0';
-            }
         }
     }
 done:
@@ -146,12 +156,39 @@ static int on_key_press(uint16_t code)
 
     if (code == INPUT_KEY_TAB)
     {
-        /* Tab 在 Display/Network 分区之间切换（键盘可达性） */
-        g_section = g_section == 0 ? 1 : 0;
+        /* Tab 在 Display/Network/Language 分区之间切换（键盘可达性） */
+        g_section = (g_section + 1) % SET_NSECTIONS;
         g_status[0] = '\0';
         if (full_redraw() != 0)
             return -1;
         g_frame_inflight = 1;
+        return 0;
+    }
+    if (g_section == 2)
+    {
+        if (code == INPUT_KEY_UP || code == INPUT_KEY_LEFT ||
+            code == INPUT_KEY_DOWN || code == INPUT_KEY_RIGHT)
+        {
+            int want = (code == INPUT_KEY_UP || code == INPUT_KEY_LEFT) ? 0
+                                                                        : 1;
+
+            if (ui_lang_select(want))
+                dirty = 1;
+        }
+        else if (code == INPUT_KEY_ENTER || code == INPUT_KEY_SPACE)
+        {
+            return 0;
+        }
+        else
+        {
+            return 0;
+        }
+        if (dirty)
+        {
+            if (full_redraw() != 0)
+                return -1;
+            g_frame_inflight = 1;
+        }
         return 0;
     }
     if (g_section == 1)
@@ -253,6 +290,7 @@ int main()
         exit(1);
     }
     ui_net_load();
+    ui_lang_load();
     if (full_redraw() != 0)
         exit(1);
     g_frame_inflight = 1;
@@ -277,6 +315,23 @@ int main()
                     g_focused = payload[0] | ((uint32_t)payload[1] << 8) |
                                 ((uint32_t)payload[2] << 16) |
                                 ((uint32_t)payload[3] << 24);
+                continue;
+            }
+            if (h->type == COMP_MSG_LOCALE)
+            {
+                if (h->len >= 1 && payload[0] <= 1 &&
+                    (int)payload[0] != g_lang)
+                {
+                    ui_lang_set_remote(payload[0]);
+                    if (g_frame_inflight)
+                        g_expose_pending = 1;
+                    else
+                    {
+                        if (full_redraw() != 0)
+                            goto reconnect;
+                        g_frame_inflight = 1;
+                    }
+                }
                 continue;
             }
             if (h->type == COMP_MSG_EXPOSE)
