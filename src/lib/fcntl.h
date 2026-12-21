@@ -38,6 +38,26 @@ extern "C" {
 #define F_WRLCK 1
 #define F_UNLCK 2
 
+/* 记录锁描述（单写者桩：内核无记录锁，libc 层按规则应答） */
+struct flock
+{
+    short l_type;
+    short l_whence;
+    off_t l_start;
+    off_t l_len;
+    pid_t l_pid;
+};
+
+#ifndef SEEK_SET
+#define SEEK_SET 0
+#endif
+#ifndef SEEK_CUR
+#define SEEK_CUR 1
+#endif
+#ifndef SEEK_END
+#define SEEK_END 2
+#endif
+
 #ifndef AT_FDCWD
 #define AT_FDCWD (-100)
 #endif

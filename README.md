@@ -60,6 +60,10 @@ make clean      # 清理 build/
 make install            # 重建并安装全部应用/字体/TinyCC，并安装 sysroot 与启动盘文件
 make install ls         # 只重建并安装一个应用（也支持 make install APP=ls）
 make install tinycc     # 只构建并安装 TinyCC
+make install cpm        # 构建并安装 cpm 包管理器，同时同步 packages/ 到镜像 /packages
+make package-sqlite3    # 构建 SQLite 并把 ELF 发布到 packages/ 包仓库
+make package-binutils   # 把 build/toolchain 中的 as/ld/ar/nm 发布为 binutils 包
+make package-gcc        # 把 build/toolchain/gcc-deploy 中的自举 GCC 发布为 gcc 包
 make install-sysroot    # 只安装标准头文件与 crt0.o/libc.a 到 /usr/{include,lib}
 ```
 
@@ -76,7 +80,28 @@ TinyCC 源码位于 `third_party/tinycc`，`make install tinycc` 会交叉构建
 - `/usr/lib/libtcc.a`
 - `/usr/include/libtcc.h`
 
-单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc font cjk sysroot`。
+SQLite（3.55.0 amalgamation）源码位于 `third_party/sqlite`，原样编译官方 `sqlite3.c` 与 `shell.c`，复用 SQLite 内置的 unix VFS（单线程、无 WAL/mmap/扩展），不新增 VFS 源文件。所需 POSIX 接口由 libc 补齐（`ulib.c` 中的 `fchown/utimes/utime/ioctl/gethostname/getpwuid/getrusage/popen/pclose` 及 `fcntl` 记录锁桩，`fcntl.h` 的 `struct flock`，以及 `pwd.h`、`utime.h`、`sys/ioctl.h`、`sys/resource.h`）。sysroot 额外包含 `/usr/include/sqlite3.h` 与 `/usr/lib/libsqlite3.a`。
+
+软件包仓库位于 `packages/`（格式见 `packages/README.md`）：`tools/mkpkg.sh` 支持单文件和目录树两种发布方式。
+
+- `make package-sqlite3`：发布单文件包 `sqlite3`（`packages/sqlite3/3.55.0/sqlite3.elf` → `/bin/sqlite3`）；
+- `make package-binutils`：把已构建的 `build/toolchain/binutils-build` 产物打包为 `binutils`（`/usr/bin/{ar,nm,as,ld}`）；
+- `make package-gcc`：把已构建的 `build/toolchain/gcc-deploy/usr` 中的 `gcc/cpp/cc1/collect2/lto-wrapper/libgcc/crtbegin/crtend` 与 GCC 内部头文件打包为 `gcc`（安装到 `/usr/bin`、`/usr/libexec/gcc/...`、`/usr/lib/gcc/...`，并包含 `/usr/bin/cc` 可执行副本）。
+
+CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）从镜像内的 `/packages` 本地仓库安装软件包：
+
+```sh
+cpm update             # 刷新索引缓存
+cpm list               # 查看可用包
+cpm info sqlite3       # 查看包详情
+cpm install sqlite3    # 校验并安装到 /bin/sqlite3
+sqlite3                # 直接运行
+cpm install binutils gcc   # 安装工具链（/usr/bin/{as,ld,ar,nm,gcc,cc,cpp}）
+cpm installed          # 查看已安装包
+cpm remove sqlite3     # 卸载
+```
+
+单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm font cjk sysroot`。
 
 #### 4.3 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
 

@@ -76,6 +76,8 @@ int symlink(const char *target, const char *linkpath);
 int fsync(int fd);
 void sync(void);
 int chown(const char *path, uid_t owner, gid_t group);
+int fchown(int fd, uid_t owner, gid_t group);
+int gethostname(char *name, size_t len);
 
 #define F_OK 0
 #define X_OK 1

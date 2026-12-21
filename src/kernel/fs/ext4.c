@@ -766,15 +766,51 @@ static int ext4_free_inode(ext4_sb_t *sb, uint32_t ino, int is_dir)
 
 /* ---- 块位图分配与释放 ---- */
 
+static void ext4_bitmap_longest_run(const uint8_t *blk, uint32_t valid,
+                                    uint32_t *out_b, uint32_t *out_len)
+{
+    uint32_t b = 0;
+    uint32_t best_b = 0;
+    uint32_t best_len = 0;
+
+    while (b < valid)
+    {
+        uint32_t run = 0;
+
+        while (b + run < valid && run < EXT4_EE_MAX_LEN &&
+               !ext4_bm_test(blk, b + run))
+            run++;
+        if (run > best_len)
+        {
+            best_len = run;
+            best_b = b;
+        }
+        if (run == 0)
+            b++;
+        else
+            b += run;
+        if (best_len >= EXT4_EE_MAX_LEN)
+            break;
+    }
+    *out_b = best_b;
+    *out_len = best_len;
+}
+
 static int ext4_alloc_blocks(ext4_sb_t *sb, uint32_t want, uint64_t *start_out,
                              uint32_t *count_out)
 {
+    const uint32_t prefer_run = 16384; /* 优先使用 >=64MiB 的连续空闲区，避免碎片化文件产生过多 extent */
     uint8_t *blk;
+    uint8_t *best_blk;
     uint32_t first;
     uint64_t total;
     uint64_t hint;
     uint32_t start_group;
     uint32_t k;
+    uint32_t best_group = 0;
+    uint32_t best_b = 0;
+    uint32_t best_len = 0;
+    int have_best_blk = 0;
     int rc = VFS_ERR_NOSPC;
 
     if (!sb || !start_out || !count_out || want == 0)
@@ -782,8 +818,15 @@ static int ext4_alloc_blocks(ext4_sb_t *sb, uint32_t want, uint64_t *start_out,
     if (want > EXT4_EE_MAX_LEN)
         want = EXT4_EE_MAX_LEN;
     blk = (uint8_t *)kmalloc(sb->bs);
-    if (!blk)
+    best_blk = (uint8_t *)kmalloc(sb->bs);
+    if (!blk || !best_blk)
+    {
+        if (blk)
+            kfree(blk);
+        if (best_blk)
+            kfree(best_blk);
         return VFS_ERR_NOMEM;
+    }
     first = sb->first_data_block;
     total = sb->total_blocks;
     hint = sb->alloc_hint;
@@ -800,6 +843,8 @@ static int ext4_alloc_blocks(ext4_sb_t *sb, uint32_t want, uint64_t *start_out,
         uint32_t valid;
         uint32_t start_bit = 0;
         uint64_t bmap;
+        uint32_t bb = 0;
+        uint32_t bl = 0;
 
         if (gfirst >= total)
             continue;
@@ -819,75 +864,111 @@ static int ext4_alloc_blocks(ext4_sb_t *sb, uint32_t want, uint64_t *start_out,
         rc = ext4_read_fs_blocks(sb, bmap, 1, blk);
         if (rc != 0)
             break;
+
+        /* 当前分配提示位置若能延续足够长的空闲区，直接从这里分配，保持与前一个 extent 连续 */
+        if (k == 0 && start_bit < valid)
         {
-            int pass;
-            uint32_t b = start_bit;
-            uint32_t limit = valid;
+            uint32_t run = 0;
 
-            for (pass = 0; pass < 2; pass++)
+            while (start_bit + run < valid && run < want &&
+                   !ext4_bm_test(blk, start_bit + run))
+                run++;
+            if (run == want)
             {
-                if (pass == 1)
-                {
-                    b = 0;
-                    limit = start_bit;
-                }
-                while (b < limit)
-                {
-                    uint32_t run = 0;
-                    uint32_t i;
-                    uint32_t old_free;
+                uint32_t probe = run;
 
-                    if (ext4_bm_test(blk, b))
-                    {
-                        b++;
-                        continue;
-                    }
-                    while (b + run < limit && run < want &&
-                           !ext4_bm_test(blk, b + run))
-                        run++;
-                    if (run == 0)
-                    {
-                        b++;
-                        continue;
-                    }
-                    for (i = 0; i < run; i++)
-                        ext4_bm_set(blk, b + i, 1);
-                    rc = ext4_write_fs_blocks(sb, bmap, 1, blk);
-                    if (rc != 0)
-                        goto out;
-                    old_free = ext4_gd_free_blocks(sb, g);
-                    ext4_gd_set_free_blocks(sb, g,
-                                            old_free >= run ? old_free - run
-                                                            : 0);
-                    rc = ext4_flush_gd(sb);
-                    if (rc != 0)
-                        goto out;
-                    if (sb->free_blocks >= run)
-                        sb->free_blocks -= run;
-                    else
-                        sb->free_blocks = 0;
-                    rc = ext4_write_sb(sb);
-                    if (rc != 0)
-                        goto out;
-                    *start_out = gfirst + b;
-                    *count_out = run;
-                    sb->alloc_hint = *start_out + run;
-                    if (sb->alloc_hint >= total ||
-                        sb->alloc_hint < first)
-                        sb->alloc_hint = first;
-                    kfree(blk);
-                    return VFS_OK;
+                while (start_bit + probe < valid &&
+                       probe < EXT4_EE_MAX_LEN &&
+                       !ext4_bm_test(blk, start_bit + probe))
+                    probe++;
+                if (probe >= prefer_run)
+                {
+                    best_group = g;
+                    best_b = start_bit;
+                    best_len = probe;
+                    have_best_blk = 0;
+                    break;
                 }
             }
         }
+
+        ext4_bitmap_longest_run(blk, valid, &bb, &bl);
+        if (bl > best_len)
+        {
+            best_len = bl;
+            best_b = bb;
+            best_group = g;
+            kernel_memcpy(best_blk, blk, sb->bs);
+            have_best_blk = 1;
+        }
+        if (best_len >= prefer_run)
+            break;
     }
-    rc = VFS_ERR_NOSPC;
+
+    if (best_len < want)
+    {
+        /* 没有满足本次请求长度的连续区，取能找到的最长连续区 */
+        if (best_len == 0)
+            goto out;
+    }
+    else
+    {
+        best_len = want;
+    }
+
+    {
+        uint64_t gfirst = (uint64_t)best_group * sb->blocks_per_group + first;
+        uint32_t valid = (uint32_t)(total - gfirst);
+        uint64_t bmap;
+        uint32_t old_free;
+        int i;
+
+        if (valid > sb->blocks_per_group)
+            valid = sb->blocks_per_group;
+        bmap = ext4_gd_block_bitmap(sb, best_group);
+        if (!(have_best_blk && best_b + best_len <= sb->blocks_per_group))
+        {
+            rc = ext4_read_fs_blocks(sb, bmap, 1, blk);
+            if (rc != 0)
+                goto out;
+        }
+        else
+        {
+            kernel_memcpy(blk, best_blk, sb->bs);
+        }
+        for (i = 0; i < (int)best_len; i++)
+            ext4_bm_set(blk, best_b + (uint32_t)i, 1);
+        rc = ext4_write_fs_blocks(sb, bmap, 1, blk);
+        if (rc != 0)
+            goto out;
+        old_free = ext4_gd_free_blocks(sb, best_group);
+        ext4_gd_set_free_blocks(sb, best_group,
+                                old_free >= best_len ? old_free - best_len : 0);
+        rc = ext4_flush_gd(sb);
+        if (rc != 0)
+            goto out;
+        if (sb->free_blocks >= best_len)
+            sb->free_blocks -= best_len;
+        else
+            sb->free_blocks = 0;
+        rc = ext4_write_sb(sb);
+        if (rc != 0)
+            goto out;
+        *start_out = gfirst + best_b;
+        *count_out = best_len;
+        sb->alloc_hint = *start_out + best_len;
+        if (sb->alloc_hint >= total || sb->alloc_hint < first)
+            sb->alloc_hint = first;
+        kfree(blk);
+        kfree(best_blk);
+        return VFS_OK;
+    }
 
 out:
     kfree(blk);
+    kfree(best_blk);
     return rc;
 }
-
 static int ext4_free_blocks(ext4_sb_t *sb, uint64_t start, uint32_t count)
 {
     uint8_t *blk;

@@ -91,6 +91,27 @@ TCC_INCDIR_DST    = /usr/lib/tcc/include
 TCC_LIBTCC_A_DST  = /usr/lib/libtcc.a
 TCC_LIBTCC_H_DST  = /usr/include/libtcc.h
 
+# ---- SQLite 交叉构建（csos 用户态） ----
+# 复用 SQLite 自带的 unix VFS，不修改 third_party/sqlite，不新增 VFS 源码；
+# 依赖的少量 POSIX 接口由 src/lib/ulib.c 与 src/inc 提供。
+SQLITE_SRC        = third_party/sqlite
+SQLITE_BUILD      = $(BUILD_DIR)/sqlite
+SQLITE_A          = $(BUILD_DIR)/lib/libsqlite3.a
+SQLITE3_ELF       = $(BUILD_DIR)/sqlite3.elf
+SQLITE_CFLAGS     = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O2 \
+                    -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR) -I$(SQLITE_SRC) \
+                    -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_WAL=1 -DSQLITE_OMIT_LOAD_EXTENSION=1 \
+                    -DSQLITE_OMIT_SHARED_CACHE=1 -DSQLITE_MAX_MMAP_SIZE=0 \
+                    -DSQLITE_OMIT_POPEN=1 -DSQLITE_TEMP_STORE=2 $(PREFIX_MAP)
+SQLITE_OBJS       = $(SQLITE_BUILD)/sqlite3.o
+SQLITE_SHELL_OBJ  = $(SQLITE_BUILD)/shell.o
+SQLITE_DEPS       = $(SQLITE_OBJS:.o=.d) $(SQLITE_SHELL_OBJ:.o=.d)
+
+# ---- 包仓库（packages/）与 cpm 安装位置 ----
+PACKAGES_DIR      = packages
+CPM_DST           = /bin/cpm
+PACKAGES_DST      = /packages
+
 ROOT_MIXED := $(shell cygpath -m "$(CURDIR)" 2>/dev/null || printf %s "$(CURDIR)")
 PREFIX_MAP = -fdebug-prefix-map=$(ROOT_MIXED)=/csos
 CFLAGS = -ffreestanding -mno-red-zone -g -O0 -mcmodel=large -fno-asynchronous-unwind-tables -I$(INC_DIR) -MMD -MP $(PREFIX_MAP)
@@ -108,9 +129,9 @@ USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(NOTEPAD_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) \
             $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) \
             $(PING_ELF) $(NSLOOKUP_ELF) $(DIG_ELF) $(WGET_ELF) $(IFCONFIG_ELF) \
-            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF)
+            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF)
 
-APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc
+APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm
 INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons desktop sysroot
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
@@ -134,6 +155,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
 -include $(LIB_DEPS)
 -include $(WIDGET_DEPS)
 -include $(CMD_DEPS)
+-include $(SQLITE_DEPS)
 
 .PHONY: all kernel clean qemu install install-all install-sysroot install-tinycc sysroot vbox tinycc \
         install-init install-compositor install-explorer install-terminal \
@@ -141,8 +163,8 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-font install-cjk install-icons install-desktop install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
-        install-route install-netstat install-hosts install-resolvconf \
-        tinycc-objects $(APP_NAMES) font cjk icons desktop
+        install-route install-netstat install-hosts install-resolvconf install-cpm \
+        tinycc-objects sqlite3 package-sqlite3 package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
 
 all: kernel
 kernel: $(KERNEL)
@@ -191,7 +213,7 @@ endif
 
 # 位置参数形式 `make install ls` 中的 ls 还需是一个合法目标，这里给已知应用名占位。
 # sysroot 和 tinycc 有真实目标，不列入占位。
-$(filter-out sysroot tinycc,$(INSTALL_SELECTABLE)):
+$(filter-out sysroot tinycc cpm,$(INSTALL_SELECTABLE)):
 	@:
 
 install: $(INSTALL_TARGETS)
@@ -245,17 +267,80 @@ install-tinycc: tinycc
 	$(CSFS) $(INIT_IMG) cp $(TINYCC_SRC)/libtcc.h $(TCC_LIBTCC_H_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	cp -f $(TINYCC_ELF) qemu/hda-contents/tcc.elf
 
+# ---- SQLite ----
+$(SQLITE_OBJS): $(SQLITE_SRC)/sqlite3.c
+	mkdir -p $(dir $@)
+	$(CC) $(SQLITE_CFLAGS) -c -o $@ $<
+
+$(SQLITE_SHELL_OBJ): $(SQLITE_SRC)/shell.c
+	mkdir -p $(dir $@)
+	$(CC) $(SQLITE_CFLAGS) -c -o $@ $<
+
+$(SQLITE_A): $(SQLITE_OBJS)
+	mkdir -p $(dir $@)
+	$(AR) rcs $@ $(SQLITE_OBJS)
+
+sqlite3: $(SQLITE3_ELF)
+
+$(SQLITE3_ELF): $(SQLITE_SHELL_OBJ) $(SQLITE_A) $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(SQLITE_SHELL_OBJ) -lsqlite3 -T $(USER_LD)
+
+# 把编译好的 ELF 发布到 packages/ 包仓库（生成 meta 并刷新 index）
+package-sqlite3: $(SQLITE3_ELF)
+	sh tools/mkpkg.sh sqlite3 3.55.0 $(SQLITE3_ELF) /bin/sqlite3 "SQLite 3.55.0 command-line shell"
+
+# ---- 自举工具链软件包（来自 build/toolchain 已构建产物） ----
+BINUTILS_PKG_STAGE = build/toolchain/pkg-binutils
+GCC_PKG_STAGE      = build/toolchain/pkg-gcc
+
+package-binutils:
+	mkdir -p $(BINUTILS_PKG_STAGE)/usr/bin
+	cp -f build/toolchain/binutils-build/binutils/ar $(BINUTILS_PKG_STAGE)/usr/bin/ar
+	cp -f build/toolchain/binutils-build/binutils/nm-new $(BINUTILS_PKG_STAGE)/usr/bin/nm
+	cp -f build/toolchain/binutils-build/gas/as-new $(BINUTILS_PKG_STAGE)/usr/bin/as
+	cp -f build/toolchain/binutils-build/ld/ld-new $(BINUTILS_PKG_STAGE)/usr/bin/ld
+	sh tools/mkpkg.sh binutils 2.42 $(BINUTILS_PKG_STAGE) / "GNU Binutils 2.42 (as, ld, ar, nm) for CSOS"
+
+package-gcc:
+	rm -rf $(GCC_PKG_STAGE)
+	mkdir -p $(GCC_PKG_STAGE)/usr/bin \
+		$(GCC_PKG_STAGE)/usr/libexec/gcc/x86_64-csos/13.2.0 \
+		$(GCC_PKG_STAGE)/usr/lib/gcc/x86_64-csos/13.2.0
+	cp -f build/toolchain/gcc-deploy/usr/bin/gcc $(GCC_PKG_STAGE)/usr/bin/gcc
+	cp -f build/toolchain/gcc-deploy/usr/bin/cpp $(GCC_PKG_STAGE)/usr/bin/cpp
+	cp -f build/toolchain/gcc-deploy/usr/libexec/gcc/x86_64-csos/13.2.0/cc1 $(GCC_PKG_STAGE)/usr/libexec/gcc/x86_64-csos/13.2.0/cc1
+	cp -f build/toolchain/gcc-deploy/usr/libexec/gcc/x86_64-csos/13.2.0/collect2 $(GCC_PKG_STAGE)/usr/libexec/gcc/x86_64-csos/13.2.0/collect2
+	cp -f build/toolchain/gcc-deploy/usr/libexec/gcc/x86_64-csos/13.2.0/lto-wrapper $(GCC_PKG_STAGE)/usr/libexec/gcc/x86_64-csos/13.2.0/lto-wrapper
+	cp -f build/toolchain/gcc-deploy/usr/lib/gcc/x86_64-csos/13.2.0/crtbegin.o $(GCC_PKG_STAGE)/usr/lib/gcc/x86_64-csos/13.2.0/crtbegin.o
+	cp -f build/toolchain/gcc-deploy/usr/lib/gcc/x86_64-csos/13.2.0/crtend.o $(GCC_PKG_STAGE)/usr/lib/gcc/x86_64-csos/13.2.0/crtend.o
+	cp -f build/toolchain/gcc-deploy/usr/lib/gcc/x86_64-csos/13.2.0/libgcc.a $(GCC_PKG_STAGE)/usr/lib/gcc/x86_64-csos/13.2.0/libgcc.a
+	cp -f build/toolchain/gcc-deploy/usr/lib/gcc/x86_64-csos/13.2.0/libgcov.a $(GCC_PKG_STAGE)/usr/lib/gcc/x86_64-csos/13.2.0/libgcov.a
+	cp -R build/toolchain/gcc-deploy/usr/lib/gcc/x86_64-csos/13.2.0/include $(GCC_PKG_STAGE)/usr/lib/gcc/x86_64-csos/13.2.0/include
+	cp -f build/toolchain/gcc-deploy/usr/bin/gcc $(GCC_PKG_STAGE)/usr/bin/cc
+	sh tools/mkpkg.sh gcc 13.2.0 $(GCC_PKG_STAGE) / "GCC 13.2.0 C compiler (gcc/cc, cpp, cc1, libgcc) for CSOS"
+
+# ---- cpm 包管理器 ----
+cpm: $(CPM_ELF)
+
+install-cpm: $(CPM_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(CPM_ELF) $(CPM_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(PACKAGES_DIR) $(PACKAGES_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	cp -f $(CPM_ELF) qemu/hda-contents/cpm.elf
+
 # ---- sysroot ----
 sysroot: $(SYSROOT_STAMP)
 
-$(SYSROOT_STAMP): $(SYSROOT_HEADER_SRCS) $(CXX_HEADER_SRCS) $(CXX_BITS_HEADER_SRCS) $(CRT0) $(CRTI) $(CRTN) $(LIBC_A) $(LIBSTDCXX_A) $(LIBM_A)
+$(SYSROOT_STAMP): $(SYSROOT_HEADER_SRCS) $(CXX_HEADER_SRCS) $(CXX_BITS_HEADER_SRCS) $(CRT0) $(CRTI) $(CRTN) $(LIBC_A) $(LIBSTDCXX_A) $(LIBM_A) $(SQLITE_A) $(SQLITE_SRC)/sqlite3.h
 	mkdir -p $(SYSROOT_INC)/sys $(SYSROOT_INC)/bits $(SYSROOT_LIB)
 	cp -f $(LIB_HEADER_SRCS) $(SYSROOT_INC)/
 	cp -f $(INC_HEADER_SRCS) $(SYSROOT_INC)/
 	cp -f $(SYS_HEADER_SRCS) $(SYSROOT_INC)/sys/
+	cp -f $(SQLITE_SRC)/sqlite3.h $(SYSROOT_INC)/
 	cp -f $(CXX_HEADER_SRCS) $(SYSROOT_INC)/
 	cp -f $(CXX_BITS_HEADER_SRCS) $(SYSROOT_INC)/bits/
-	cp -f $(CRT0) $(LIBC_A) $(LIBSTDCXX_A) $(LIBM_A) $(SYSROOT_LIB)/
+	cp -f $(CRT0) $(LIBC_A) $(LIBSTDCXX_A) $(LIBM_A) $(SQLITE_A) $(SYSROOT_LIB)/
 	cp -f $(CRT0) $(SYSROOT_LIB)/crt1.o
 	cp -f $(CRTI) $(SYSROOT_LIB)/crti.o
 	cp -f $(CRTN) $(SYSROOT_LIB)/crtn.o
@@ -274,7 +359,7 @@ install-all: $(KERNEL) $(USER_ELFS) tinycc \
 	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-desktop .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
-	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf \
+	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf .WAIT install-cpm \
 	.WAIT install-sysroot .WAIT install-tinycc
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f $(OVMF_NEW) OVMF.fd

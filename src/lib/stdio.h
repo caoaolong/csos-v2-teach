@@ -86,6 +86,9 @@ void perror(const char *s);
 int remove(const char *path);
 int rename(const char *oldpath, const char *newpath);
 
+FILE *popen(const char *command, const char *type);
+int pclose(FILE *stream);
+
 int log_success(const char *mod, const char *fmt, ...);
 int log_failure(const char *mod, const char *fmt, ...);
 

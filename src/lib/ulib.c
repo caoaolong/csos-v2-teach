@@ -7,6 +7,13 @@
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
+#include "stdarg.h"
+#include "fcntl.h"
+#include "sys/time.h"
+#include "sys/ioctl.h"
+#include "sys/resource.h"
+#include "pwd.h"
+#include "utime.h"
 
 int errno;
 
@@ -1024,9 +1031,126 @@ int chown(const char *path, uid_t owner, gid_t group)
     return -1;
 }
 
-int fcntl(int fd, int cmd, ...)
+int fchown(int fd, uid_t owner, gid_t group)
 {
     (void)fd;
+    (void)owner;
+    (void)group;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int gethostname(char *name, size_t len)
+{
+    static const char host[] = "csos";
+
+    if (name == NULL || len == 0)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    if (len <= sizeof(host) - 1)
+    {
+        memcpy(name, host, len - 1);
+        name[len - 1] = '\0';
+    }
+    else
+    {
+        memcpy(name, host, sizeof(host));
+    }
+    return 0;
+}
+
+int utimes(const char *path, const struct timeval times[2])
+{
+    struct timespec ts[2];
+
+    if (times != NULL)
+    {
+        ts[0].tv_sec = times[0].tv_sec;
+        ts[0].tv_nsec = times[0].tv_usec * 1000;
+        ts[1].tv_sec = times[1].tv_sec;
+        ts[1].tv_nsec = times[1].tv_usec * 1000;
+        return utimensat(AT_FDCWD, path, ts, 0);
+    }
+    return utimensat(AT_FDCWD, path, NULL, 0);
+}
+
+int utime(const char *path, const struct utimbuf *times)
+{
+    struct timespec ts[2];
+
+    if (times != NULL)
+    {
+        ts[0].tv_sec = times->actime;
+        ts[0].tv_nsec = 0;
+        ts[1].tv_sec = times->modtime;
+        ts[1].tv_nsec = 0;
+        return utimensat(AT_FDCWD, path, ts, 0);
+    }
+    return utimensat(AT_FDCWD, path, NULL, 0);
+}
+
+int ioctl(int fd, unsigned long request, ...)
+{
+    (void)fd;
+    (void)request;
+    errno = ENOTTY;
+    return -1;
+}
+
+int getrusage(int who, struct rusage *usage)
+{
+    (void)who;
+    if (usage != NULL)
+        memset(usage, 0, sizeof(*usage));
+    return 0;
+}
+
+struct passwd *getpwuid(uid_t uid)
+{
+    static struct passwd pw;
+    static char name[] = "csos";
+    static char passwd[] = "";
+    static char gecos[] = "csos user";
+    static char shell[] = "/bin/sh";
+    static char rootdir[] = "/";
+    char *home = getenv("HOME");
+
+    pw.pw_name = name;
+    pw.pw_passwd = passwd;
+    pw.pw_uid = uid;
+    pw.pw_gid = uid;
+    pw.pw_gecos = gecos;
+    pw.pw_dir = (home != NULL && home[0] != '\0') ? home : rootdir;
+    pw.pw_shell = shell;
+    return &pw;
+}
+
+FILE *popen(const char *command, const char *type)
+{
+    (void)command;
+    (void)type;
+    errno = ENOSYS;
+    return NULL;
+}
+
+int pclose(FILE *stream)
+{
+    (void)stream;
+    errno = ENOSYS;
+    return -1;
+}
+
+int fcntl(int fd, int cmd, ...)
+{
+    va_list ap;
+    void *arg;
+
+    (void)fd;
+    va_start(ap, cmd);
+    arg = va_arg(ap, void *);
+    va_end(ap);
     switch (cmd)
     {
     case F_GETFD:
@@ -1036,6 +1160,22 @@ int fcntl(int fd, int cmd, ...)
         return 0;
     case F_GETFL:
         return O_RDWR;
+    case F_GETLK:
+    {
+        /* 单写者桩：始终报告没有其他进程持锁 */
+        struct flock *lk = (struct flock *)arg;
+
+        if (lk != NULL)
+        {
+            lk->l_type = F_UNLCK;
+            lk->l_pid = 0;
+        }
+        return 0;
+    }
+    case F_SETLK:
+    case F_SETLKW:
+        /* 内核无记录锁；单进程下锁请求直接视为成功 */
+        return 0;
     default:
         errno = EINVAL;
         return -1;
