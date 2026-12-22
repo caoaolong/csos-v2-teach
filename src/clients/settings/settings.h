@@ -31,7 +31,7 @@ extern long g_section;
 extern char g_status[128];
 extern int g_nrows;
 
-#define SET_NSECTIONS 3
+#define SET_NSECTIONS 4
 
 long ui_sidebar_hit(uint32_t x, uint32_t y);
 long ui_net_row_at(int cy);
@@ -56,6 +56,13 @@ void ui_lang_load(void);
 void ui_lang_set_remote(int lang);
 long ui_lang_at(int cy);
 int ui_lang_select(int lang);
+
+/* 时区页（ui.c）：加载 /etc/system.cfg、编辑并保存 timezone=+08:00 */
+void ui_tz_load(void);
+int ui_tz_input_at(int cx, int cy);
+int ui_tz_type(uint16_t code);
+int ui_tz_text_cp(uint32_t cp);
+int ui_tz_do_save(void);
 
 /* ---- 绘制（ui.c） ---- */
 int send_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);

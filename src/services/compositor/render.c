@@ -19,7 +19,7 @@
 #include <unistd.h>
 
 #define COMP_TITLE_H 32
-#define TASKBAR_H 36
+#define TASKBAR_H 44
 #define DESK_STRIPE 0x001A1A1Au
 #define TASKBAR_BG 0x001C1C1Cu
 #define TASKBAR_BORDER 0x00303030u
@@ -1584,7 +1584,7 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
 
 static uint32_t taskbar_clock_w(void)
 {
-    return (uint32_t)(5 * COMP_FONT_W + 8) * g_scale;
+    return (uint32_t)(10 * COMP_FONT_W + 12) * g_scale;
 }
 
 static uint32_t taskbar_lang_w(void)
@@ -1781,13 +1781,43 @@ int winbtn_at(uint32_t x, uint32_t y)
     }
 }
 
-static uint32_t taskbar_minutes(void)
+#include <timezone.h>
+
+static int g_tz_minutes = 0x7fffffff;
+
+void comp_set_timezone(int minutes)
+{
+    if (minutes < CSOS_TZ_MIN_MINUTES)
+        minutes = CSOS_TZ_MIN_MINUTES;
+    if (minutes > CSOS_TZ_MAX_MINUTES)
+        minutes = CSOS_TZ_MAX_MINUTES;
+    g_tz_minutes = minutes;
+    repaint_taskbar();
+}
+
+static int taskbar_tz_minutes(void)
+{
+    if (g_tz_minutes == 0x7fffffff)
+        g_tz_minutes = csos_timezone_load();
+    return g_tz_minutes;
+}
+
+static long taskbar_local_seconds(void)
 {
     long t = wall_time();
 
     if (t <= 0)
         t = 0;
-    return (uint32_t)((t % 86400) / 60);
+    return t + (long)taskbar_tz_minutes() * 60L;
+}
+
+static uint32_t taskbar_minutes(void)
+{
+    long local = taskbar_local_seconds();
+
+    if (local < 0)
+        local += 86400L * 365L;
+    return (uint32_t)((local % 86400L) / 60L);
 }
 
 static void taskbar_time_str(uint32_t mins, char out[6])
@@ -1801,6 +1831,38 @@ static void taskbar_time_str(uint32_t mins, char out[6])
     out[3] = (char)('0' + mm / 10u);
     out[4] = (char)('0' + mm % 10u);
     out[5] = '\0';
+}
+
+static void taskbar_date_str(long local_secs, char out[11])
+{
+    long days = local_secs / 86400L;
+    long z = days + 719468L;
+    long era = (z >= 0 ? z : z - 146096L) / 146097L;
+    unsigned long doe = (unsigned long)(z - era * 146097L);
+    unsigned long yoe =
+        (doe - doe / 1460UL + doe / 36524UL - doe / 146096UL) / 365UL;
+    long year = (long)yoe + era * 400L;
+    unsigned long doy = doe - (365UL * yoe + yoe / 4UL - yoe / 100UL);
+    unsigned long mp = (5UL * doy + 2UL) / 153UL;
+    unsigned long day = doy - (153UL * mp + 2UL) / 5UL + 1UL;
+    int month = (int)mp + ((int)mp < 10 ? 3 : -9);
+
+    year += month <= 2 ? 1 : 0;
+    if (year < 0)
+        year = 0;
+    if (year > 9999)
+        year = 9999;
+    out[0] = (char)('0' + (year / 1000) % 10);
+    out[1] = (char)('0' + (year / 100) % 10);
+    out[2] = (char)('0' + (year / 10) % 10);
+    out[3] = (char)('0' + year % 10);
+    out[4] = '/';
+    out[5] = (char)('0' + month / 10);
+    out[6] = (char)('0' + month % 10);
+    out[7] = '/';
+    out[8] = (char)('0' + day / 10);
+    out[9] = (char)('0' + day % 10);
+    out[10] = '\0';
 }
 
 void taskbar_tick(void)
@@ -1898,6 +1960,7 @@ void paint_taskbar(void)
         comp_rect_t lr;
         comp_rect_t cr;
         char tbuf[6];
+        char dbuf[11];
         uint32_t m = taskbar_minutes();
         uint32_t fh = COMP_FONT_H * g_scale;
         int ty = (int)(g_height - sbh) +
@@ -1905,6 +1968,7 @@ void paint_taskbar(void)
 
         taskbar_tray_rects(&ir, &lr, &cr);
         taskbar_time_str(m, tbuf);
+        taskbar_date_str(taskbar_local_seconds(), dbuf);
         if (ir.w != 0)
         {
             uint32_t s = g_scale < 1 ? 1 : g_scale;
@@ -1936,9 +2000,15 @@ void paint_taskbar(void)
         if (cr.w != 0)
         {
             uint32_t tw = comp_text_width(tbuf, 5);
+            uint32_t dw = comp_text_width(dbuf, 10);
+            uint32_t line_h = COMP_FONT_H * g_scale;
+            uint32_t total_h = line_h * 2u;
+            uint32_t cy0 = cr.y + (cr.h > total_h ? (cr.h - total_h) / 2u : 0u);
 
             comp_text_clip(cr.x + (cr.w > tw ? (cr.w - tw) / 2u : 0u),
-                           (uint32_t)ty, tbuf, 5, 0x00E0E0E0u, &clip);
+                           cy0, tbuf, 5, 0x00E8E8E8u, &clip);
+            comp_text_clip(cr.x + (cr.w > dw ? (cr.w - dw) / 2u : 0u),
+                           cy0 + line_h, dbuf, 10, 0x00C8C8C8u, &clip);
         }
         (void)sbh2;
     }

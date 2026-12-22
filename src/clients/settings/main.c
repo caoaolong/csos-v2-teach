@@ -44,8 +44,18 @@ static void sync_cursor(void)
             else if (ui_net_input_at(ux, uy) >= 0)
                 shape = COMP_CURSOR_IBEAM;
         }
-        else if (ui_lang_at(uy) >= 0)
-            shape = COMP_CURSOR_HAND;
+        else if (g_section == 2)
+        {
+            if (ui_lang_at(uy) >= 0)
+                shape = COMP_CURSOR_HAND;
+        }
+        else if (g_section == 3)
+        {
+            if (ui_save_at(ux, uy))
+                shape = COMP_CURSOR_HAND;
+            else if (ui_tz_input_at(ux, uy))
+                shape = COMP_CURSOR_IBEAM;
+        }
     }
     if (shape == g_cursor_shape)
         return;
@@ -129,7 +139,7 @@ static int click_at(int cx, int cy)
             }
         }
     }
-    else
+    else if (g_section == 2)
     {
         /* 语言页：点单选行立即切换并写入 /etc/system.cfg */
         long lr = ui_lang_at((int)uy);
@@ -138,6 +148,15 @@ static int click_at(int cx, int cy)
         {
             if (ui_lang_select((int)lr))
                 dirty = 1;
+        }
+    }
+    else
+    {
+        /* 时间页：点击 Save 保存时区 */
+        if (g_section == 3 && ui_save_at((int)ux, (int)uy))
+        {
+            ui_tz_do_save();
+            dirty = 1;
         }
     }
 done:
@@ -178,6 +197,29 @@ static int on_key_press(uint16_t code)
         else if (code == INPUT_KEY_ENTER || code == INPUT_KEY_SPACE)
         {
             return 0;
+        }
+        else
+        {
+            return 0;
+        }
+        if (dirty)
+        {
+            if (full_redraw() != 0)
+                return -1;
+            g_frame_inflight = 1;
+        }
+        return 0;
+    }
+    if (g_section == 3)
+    {
+        if (code == INPUT_KEY_ENTER)
+        {
+            if (ui_tz_do_save() == 0)
+                dirty = 1;
+        }
+        else if (ui_tz_type(code))
+        {
+            dirty = 1;
         }
         else
         {
@@ -291,6 +333,7 @@ int main()
     }
     ui_net_load();
     ui_lang_load();
+    ui_tz_load();
     if (full_redraw() != 0)
         exit(1);
     g_frame_inflight = 1;
@@ -476,7 +519,13 @@ int main()
                     }
                     else if (evs[k].type == INPUT_EV_TEXT)
                     {
-                        if (ui_net_text_cp((uint32_t)evs[k].value) != 0)
+                        int handled = 0;
+
+                        if (g_section == 3)
+                            handled = ui_tz_text_cp((uint32_t)evs[k].value);
+                        else if (g_section == 1)
+                            handled = ui_net_text_cp((uint32_t)evs[k].value);
+                        if (handled != 0)
                         {
                             if (full_redraw() != 0)
                                 goto reconnect;

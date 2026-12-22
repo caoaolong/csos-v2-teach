@@ -35,6 +35,8 @@ static uint64_t g_title_last_ms;
 static comp_rect_t g_drag_orig_rect;
 static int g_kbd_alt;
 static int g_kbd_shift;
+static int g_kbd_shift_bits;
+static int g_kbd_shift_tap;
 static int g_kbd_ctrl;
 
 #define WIN_DBL_MS 500u
@@ -759,7 +761,38 @@ int poll_keyboard(int kfd)
             int kv = kevs[i].value;
 
             if (kc == INPUT_KEY_LEFTSHIFT || kc == INPUT_KEY_RIGHTSHIFT)
-                g_kbd_shift = kv ? 1 : 0;
+            {
+                int bit = kc == INPUT_KEY_LEFTSHIFT ? 1 : 2;
+
+                if (kv == INPUT_KEY_PRESS)
+                {
+                    if (g_kbd_shift_bits == 0)
+                        g_kbd_shift_tap = 1;
+                    g_kbd_shift_bits |= bit;
+                    g_kbd_shift = 1;
+                }
+                else if (kv == INPUT_KEY_RELEASE)
+                {
+                    g_kbd_shift_bits &= ~bit;
+                    if (g_kbd_shift_bits == 0)
+                    {
+                        g_kbd_shift = 0;
+                        /* Shift 单击（期间未按其他键）切换中英文输入法 */
+                        if (g_kbd_shift_tap && !g_kbd_ctrl && !g_kbd_alt &&
+                            !switcher_active())
+                        {
+                            ime_toggle();
+                            repaint_taskbar();
+                        }
+                        g_kbd_shift_tap = 0;
+                    }
+                }
+            }
+            else if (kv == INPUT_KEY_PRESS)
+            {
+                /* Shift 与其他键组合时视为修饰键，不触发切换 */
+                g_kbd_shift_tap = 0;
+            }
             if (kc == INPUT_KEY_LEFTCTRL || kc == INPUT_KEY_RIGHTCTRL)
                 g_kbd_ctrl = kv ? 1 : 0;
             if (kc == INPUT_KEY_LEFTALT || kc == INPUT_KEY_RIGHTALT)

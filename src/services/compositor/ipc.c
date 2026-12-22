@@ -798,6 +798,18 @@ int ipc_poll_privates()
                 if (h->len >= 1 && payload[0] <= 1)
                     comp_set_language((int)payload[0]);
             }
+            else if (h->type == COMP_MSG_SET_TIMEZONE)
+            {
+                if (h->len >= 4)
+                {
+                    int minutes = (int)((uint32_t)payload[0] |
+                                        ((uint32_t)payload[1] << 8) |
+                                        ((uint32_t)payload[2] << 16) |
+                                        ((uint32_t)payload[3] << 24));
+
+                    comp_set_timezone(minutes);
+                }
+            }
             else if (h->type == COMP_MSG_MOVE_REQ)
             {
                 if (h->len >= 8)

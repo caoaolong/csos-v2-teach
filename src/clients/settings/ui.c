@@ -4,6 +4,7 @@
 #include <netcfg.h>
 #include <system_defs.h>
 #include <lang.h>
+#include <timezone.h>
 #include <widgets/utf8.h>
 
 
@@ -56,7 +57,13 @@ enum
     STR_LANG_EN,
     STR_LANG_ZH,
     STR_LANG_SAVED,
-    STR_LANG_SAVE_FAILED
+    STR_LANG_SAVE_FAILED,
+    STR_TIME,
+    STR_TZ_HINT,
+    STR_TZ_LABEL,
+    STR_TZ_BAD,
+    STR_TZ_SAVED,
+    STR_TZ_SAVE_FAILED
 };
 
 /* 每项：{English, 简体中文} */
@@ -93,9 +100,19 @@ static const char *const g_i18n[][2] = {
     {"简体中文", "简体中文"},
     {"Language saved", "语言设置已保存"},
     {"Failed to save language", "语言设置保存失败"},
+    {"Time", "时间"},
+    {"Enter UTC offset, e.g. +8, -5, +5:30", "输入 UTC 偏移量，例如 +8、-5、+5:30"},
+    {"UTC offset", "UTC 偏移"},
+    {"Invalid timezone offset", "时区偏移格式错误"},
+    {"Timezone saved", "时区设置已保存"},
+    {"Failed to save timezone", "时区设置保存失败"},
 };
 
 int g_lang = 0; /* 0=English 1=简体中文 */
+static int g_tz_minutes = CSOS_TZ_DEFAULT_MINUTES;
+static char g_tz_buf[16] = "+08:00";
+static cw_input_t g_tz_in;
+static int g_tz_inited = 0;
 
 static const char *tr(int id)
 {
@@ -108,15 +125,18 @@ static const char *const g_sections_en[SET_NSECTIONS] = {
     "Display",
     "Network",
     "Language",
+    "Time",
 };
 static const char *const g_sections_zh[SET_NSECTIONS] = {
     "显示",
     "网络",
     "语言",
+    "时间",
 };
 static const char *const *g_sections = g_sections_en;
 static const uint8_t g_sec_icons[SET_NSECTIONS] = {
     CW_ICON_PC,
+    CW_ICON_NONE,
     CW_ICON_NONE,
     CW_ICON_NONE,
 };
@@ -544,25 +564,51 @@ static int net_write_all(int fd, const char *s)
     return 0;
 }
 
-/* ---- 语言配置：/etc/system.cfg 中的 language=en|zh ---- */
-static int lang_save_cfg(void)
+/* ---- 系统配置：/etc/system.cfg 同时保存 language 与 timezone ---- */
+static int system_cfg_save(int lang, int tz_minutes)
 {
     char line[32];
+    char tz[16];
     unsigned long n = 0;
     int fd;
-    static const char prefix[] = "language=";
 
     (void)mkdir("/etc", 0755);
     fd = open(CSOS_SYSTEM_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0)
         return -1;
-    while (prefix[n] != '\0')
+    line[n++] = 'l';
+    line[n++] = 'a';
+    line[n++] = 'n';
+    line[n++] = 'g';
+    line[n++] = 'u';
+    line[n++] = 'a';
+    line[n++] = 'g';
+    line[n++] = 'e';
+    line[n++] = '=';
+    line[n++] = lang ? 'z' : 'e';
+    line[n++] = lang ? 'h' : 'n';
+    line[n++] = '\n';
+    line[n] = '\0';
+    if (net_write_all(fd, line) != 0)
     {
-        line[n] = prefix[n];
-        n++;
+        close(fd);
+        return -1;
     }
-    line[n++] = g_lang ? 'z' : 'e';
-    line[n++] = g_lang ? 'h' : 'n';
+    csos_timezone_format(tz_minutes, tz, sizeof(tz));
+    n = 0;
+    {
+        static const char prefix[] = "timezone=";
+        unsigned long k = 0;
+
+        while (prefix[k] != '\0')
+            line[n++] = prefix[k++];
+    }
+    {
+        unsigned long k = 0;
+
+        while (tz[k] != '\0' && n + 1 < sizeof(line))
+            line[n++] = tz[k++];
+    }
     line[n++] = '\n';
     line[n] = '\0';
     if (net_write_all(fd, line) != 0)
@@ -605,7 +651,7 @@ int ui_lang_select(int lang)
         return 0;
     g_lang = lang;
     lang_apply();
-    if (lang_save_cfg() == 0)
+    if (system_cfg_save(g_lang, g_tz_minutes) == 0)
         net_status(tr(STR_LANG_SAVED));
     else
         net_status(tr(STR_LANG_SAVE_FAILED));
@@ -628,6 +674,106 @@ long ui_lang_at(int cy)
     if (r < 0 || r > 1)
         return -1;
     return r;
+}
+
+/* ---- 时区设置 ---- */
+static void tz_input_ensure(void)
+{
+    if (g_tz_inited)
+        return;
+    g_tz_inited = 1;
+    cw_input_init(&g_tz_in, 0, 0, 0, 0, g_tz_buf, sizeof(g_tz_buf),
+                  (uint8_t)g_cw, (uint8_t)g_ch);
+    g_tz_in.focused = 1;
+}
+
+static int tz_char_ok(char c)
+{
+    return (c >= '0' && c <= '9') || c == ':' || c == '+' || c == '-';
+}
+
+int ui_tz_type(uint16_t code)
+{
+    char ch;
+
+    if (g_section != 3)
+        return 0;
+    tz_input_ensure();
+    if (code == INPUT_KEY_BACKSPACE)
+    {
+        cw_input_backspace(&g_tz_in);
+        return 1;
+    }
+    if (code == INPUT_KEY_DELETE)
+    {
+        cw_input_delete(&g_tz_in);
+        return 1;
+    }
+    if (code == INPUT_KEY_LEFT)
+    {
+        cw_input_move_left(&g_tz_in);
+        return 1;
+    }
+    if (code == INPUT_KEY_RIGHT)
+    {
+        cw_input_move_right(&g_tz_in);
+        return 1;
+    }
+    ch = input_key_to_ascii(code);
+    if (ch == 0 || !tz_char_ok(ch))
+        return 0;
+    return cw_input_putc(&g_tz_in, ch) != 0;
+}
+
+int ui_tz_text_cp(uint32_t cp)
+{
+    if (g_section != 3 || cp >= 0x80u || !tz_char_ok((char)cp))
+        return 0;
+    tz_input_ensure();
+    return cw_input_putc(&g_tz_in, (char)cp) != 0;
+}
+
+int ui_tz_input_at(int cx, int cy)
+{
+    if (cx < 0 || cy < 0)
+        return 0;
+    tz_input_ensure();
+    return cw_input_hit(&g_tz_in, (uint32_t)cx, (uint32_t)cy);
+}
+
+void ui_tz_load(void)
+{
+    g_tz_minutes = csos_timezone_load();
+    if (g_tz_minutes < CSOS_TZ_MIN_MINUTES)
+        g_tz_minutes = CSOS_TZ_MIN_MINUTES;
+    if (g_tz_minutes > CSOS_TZ_MAX_MINUTES)
+        g_tz_minutes = CSOS_TZ_MAX_MINUTES;
+    csos_timezone_format(g_tz_minutes, g_tz_buf, sizeof(g_tz_buf));
+    g_tz_inited = 0;
+    tz_input_ensure();
+}
+
+int ui_tz_do_save(void)
+{
+    int parsed;
+
+    if (csos_timezone_parse(g_tz_buf, &parsed) != 0)
+    {
+        net_status(tr(STR_TZ_BAD));
+        return 0;
+    }
+    if (system_cfg_save(g_lang, parsed) != 0)
+    {
+        net_status(tr(STR_TZ_SAVE_FAILED));
+        return 0;
+    }
+    g_tz_minutes = parsed;
+    csos_timezone_format(g_tz_minutes, g_tz_buf, sizeof(g_tz_buf));
+    g_tz_inited = 0;
+    tz_input_ensure();
+    net_status(tr(STR_TZ_SAVED));
+    (void)comp_send_timezone(g_cmdfd, g_tz_minutes);
+    return 0;
 }
 
 /* 大端序 IPv4 <-> "a.b.c.d"；quad 已由 net_is_quad 校验 */
@@ -1020,6 +1166,34 @@ static int draw_language(uint32_t x0, uint32_t y0, uint32_t w)
     return 0;
 }
 
+static int draw_timezone(uint32_t x0, uint32_t y0, uint32_t w)
+{
+    const char *hint = tr(STR_TZ_HINT);
+    const char *lab = tr(STR_TZ_LABEL);
+    uint32_t y = y0 + 2 * g_ch;
+    uint32_t ix;
+    uint32_t iw;
+
+    cw_text(x0, y, 0x00888888u, hint, cw_strlen(hint));
+    y += 2 * g_ch;
+    cw_text(x0, y, 0x00E8E8E8u, lab, cw_strlen(lab));
+    ix = x0 + 14 * g_cw;
+    if (ix + 4 * g_cw > x0 + w)
+        ix = x0 + 9 * g_cw;
+    if (ix + 4 * g_cw > x0 + w)
+        ix = x0;
+    iw = x0 + w > ix + 4 * g_cw ? x0 + w - ix : 4 * g_cw;
+    tz_input_ensure();
+    cw_input_init(&g_tz_in, ix, y, iw, g_ch, g_tz_buf, sizeof(g_tz_buf),
+                  (uint8_t)g_cw, (uint8_t)g_ch);
+    g_tz_in.focused = 1;
+    cw_input_paint(&g_tz_in);
+    y += 2 * g_ch;
+    if (draw_save(x0, y, w) != 0)
+        return -1;
+    return 0;
+}
+
 static int draw_apply(uint32_t x0, uint32_t y0)
 {
     cw_panel_t p;
@@ -1242,10 +1416,19 @@ int full_redraw(void)
             goto done;
         }
     }
-    else
+    else if (g_section == 2)
     {
         g_nrows = 6;
         if (draw_language(x0, sb.pane_y, w) != 0)
+        {
+            rc = -1;
+            goto done;
+        }
+    }
+    else
+    {
+        g_nrows = 7;
+        if (draw_timezone(x0, sb.pane_y, w) != 0)
         {
             rc = -1;
             goto done;
