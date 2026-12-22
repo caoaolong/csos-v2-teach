@@ -10,7 +10,7 @@
 #define UDP_HDR_LEN 8u
 #define UDP_IP_PROTO 17u
 #define UDP_PCB_MAX 8
-#define UDP_RX_SLOTS 4
+#define UDP_RX_SLOTS 8
 #define UDP_MAX_PAYLOAD 1400u
 #define UDP_EPHEMERAL_MIN 40000u
 #define UDP_EPHEMERAL_MAX 60000u

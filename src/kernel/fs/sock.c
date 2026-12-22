@@ -234,7 +234,9 @@ static int sock_poll(vfs_file_t *f, int events)
 
     if (e == NULL)
         return POLLERR;
-    if (e->tcp != NULL || e->udp != NULL)
+    if (e->tcp != NULL)
+        return tcp_poll_ready(e->tcp, events);
+    if (e->udp != NULL)
     {
         if ((events & POLLOUT) != 0)
             rev |= POLLOUT;
