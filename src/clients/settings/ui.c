@@ -421,6 +421,9 @@ int ui_net_type(uint16_t code)
 
     if (fi < 0 || fi >= (int)NET_NFIELDS)
         return 0;
+    /* DHCP 模式下 IP/掩码/网关由租约决定，禁止手改，避免保存后又被租约覆盖 */
+    if (g_net_dhcp && fi < 3)
+        return 0;
     if (code == INPUT_KEY_BACKSPACE)
     {
         cw_input_backspace(&g_net_in[fi]);
@@ -465,6 +468,8 @@ int ui_net_text_cp(uint32_t cp)
     char ch;
 
     if (fi < 0 || fi >= (int)NET_NFIELDS)
+        return 0;
+    if (g_net_dhcp && fi < 3)
         return 0;
     if (cp < 0x20u || cp >= 0x80u || cp == 0x7Fu)
         return 0;
@@ -946,8 +951,6 @@ int ui_net_do_save(void)
     close(fd);
     if (net_apply_runtime())
     {
-        if (g_net_dhcp)
-            net_show_runtime();
         net_status(tr(g_net_dhcp ? STR_NET_SAVED_DHCP : STR_NET_SAVED));
     }
     else
@@ -997,6 +1000,11 @@ void ui_net_load(void)
     }
     close(fd);
     buf[n] = '\0';
+    if (n == 0)
+    {
+        net_show_runtime();
+        return;
+    }
     /* 逐行 k=v 解析；只认已知键 */
     while (i < n)
     {
@@ -1059,7 +1067,6 @@ void ui_net_load(void)
         }
         i = le + 1;
     }
-    net_show_runtime();
 }
 
 static int draw_save(uint32_t x0, uint32_t y0, uint32_t w)

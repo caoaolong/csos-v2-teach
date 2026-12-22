@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include "netutil.h"
+#include "tls.h"
 
 #define WGET_READER_BUF 1024u
 #define WGET_BODY_BUF 2048u
@@ -19,6 +20,7 @@
 typedef struct http_reader
 {
     int fd;
+    tls_conn_t *tls;
     int timeout_ms;
     uint8_t buf[WGET_READER_BUF];
     size_t pos;
@@ -76,7 +78,18 @@ static int hr_fill(http_reader_t *r)
 
     for (;;)
     {
-        ssize_t n = recv(r->fd, r->buf, sizeof(r->buf), 0);
+        ssize_t n;
+
+        if (r->tls != NULL)
+        {
+            n = tls_read(r->tls, r->buf, sizeof(r->buf));
+            if (n < 0 && errno == EINTR)
+                continue;
+        }
+        else
+        {
+            n = recv(r->fd, r->buf, sizeof(r->buf), 0);
+        }
 
         if (n > 0)
         {
@@ -220,20 +233,32 @@ static int send_all(int fd, const void *buf, size_t len)
 }
 
 static int parse_url(const char *url, char *host, size_t host_cap,
-                     uint16_t *port, char *path, size_t path_cap)
+                     uint16_t *port, char *path, size_t path_cap,
+                     int *use_tls)
 {
     const char *p = url;
     const char *hs;
     size_t hlen;
-    unsigned long port_v = 80;
+    unsigned long port_v;
     size_t plen;
 
-    if (strncmp(p, "http://", 7) != 0)
+    if (strncmp(p, "http://", 7) == 0)
     {
-        fprintf(stderr, "wget: only http:// URLs are supported\n");
+        *use_tls = 0;
+        port_v = 80;
+        p += 7;
+    }
+    else if (strncmp(p, "https://", 8) == 0)
+    {
+        *use_tls = 1;
+        port_v = 443;
+        p += 8;
+    }
+    else
+    {
+        fprintf(stderr, "wget: only http:// and https:// URLs are supported\n");
         return -1;
     }
-    p += 7;
     hs = p;
     while (*p != '\0' && *p != '/' && *p != ':' && *p != '?')
         p++;
@@ -461,31 +486,35 @@ static int read_body(http_reader_t *r, int chunked, long content_length,
 }
 
 static int apply_redirect(char *host, size_t host_cap, uint16_t *port,
-                          char *path, size_t path_cap, const char *loc)
+                          char *path, size_t path_cap, int *use_tls,
+                          const char *loc)
 {
     char new_url[1024];
     char nh[256];
     char np[512];
     uint16_t nport = 80;
+    int ntls = 0;
 
-    if (strncmp(loc, "http://", 7) == 0)
+    if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0)
     {
-        if (parse_url(loc, nh, sizeof(nh), &nport, np, sizeof(np)) != 0)
+        if (parse_url(loc, nh, sizeof(nh), &nport, np, sizeof(np), &ntls) != 0)
             return -1;
         if (strlen(nh) >= host_cap || strlen(np) >= path_cap)
             return -1;
         strcpy(host, nh);
         strcpy(path, np);
         *port = nport;
+        *use_tls = ntls;
         return 0;
     }
     if (loc[0] == '/' && loc[1] == '/')
     {
-        if (snprintf(new_url, sizeof(new_url), "http:%s", loc) >=
+        if (snprintf(new_url, sizeof(new_url), "%s:%s",
+                     *use_tls ? "https" : "http", loc) >=
             (int)sizeof(new_url))
             return -1;
         return apply_redirect(host, host_cap, port, path, path_cap,
-                              new_url);
+                              use_tls, new_url);
     }
     if (loc[0] == '/')
     {
@@ -521,10 +550,19 @@ static int apply_redirect(char *host, size_t host_cap, uint16_t *port,
     }
 }
 
+static void close_conn(int fd, tls_conn_t *tls)
+{
+    if (tls != NULL)
+        tls_close(tls);
+    if (fd >= 0)
+        close(fd);
+}
+
 /* 返回 0=已获取响应并写 body，1=需要跟随重定向，-1=可重试失败，-2=致命失败 */
-static int http_fetch_once(const char *host, uint16_t port, const char *path,
-                           int timeout_ms, const char *out_path,
-                           char *loc, size_t loc_cap, int *status_out)
+static int http_fetch_once(const char *host, uint16_t port, int use_tls,
+                           const char *path, int timeout_ms,
+                           const char *out_path, char *loc, size_t loc_cap,
+                           int *status_out)
 {
     char host_hdr[300];
     char req[1536];
@@ -532,6 +570,7 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
     struct addrinfo *ai = NULL;
     struct addrinfo *p;
     int fd = -1;
+    tls_conn_t *tls = NULL;
     int rc;
     int status = 0;
     int chunked = 0;
@@ -545,7 +584,7 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
 
     if (loc != NULL && loc_cap > 0)
         loc[0] = '\0';
-    if (port == 80)
+    if ((!use_tls && port == 80) || (use_tls && port == 443))
         snprintf(host_hdr, sizeof(host_hdr), "%s", host);
     else
         snprintf(host_hdr, sizeof(host_hdr), "%s:%u", host,
@@ -591,6 +630,23 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
         return -1;
     }
 
+    if (use_tls)
+    {
+        int e;
+
+        fprintf(stderr, "wget: TLS handshake with %s:%u\n", host,
+                (unsigned)port);
+        tls = tls_connect(fd, host, timeout_ms);
+        if (tls == NULL)
+        {
+            e = errno;
+            fprintf(stderr, "wget: TLS handshake failed errno=%d\n", e);
+            close(fd);
+            errno = e;
+            return -2;
+        }
+    }
+
     req_len = snprintf(req, sizeof(req),
                        "GET %s HTTP/1.1\r\n"
                        "Host: %s\r\n"
@@ -602,20 +658,23 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
     if (req_len <= 0 || (size_t)req_len >= sizeof(req))
     {
         fprintf(stderr, "wget: request too long\n");
-        close(fd);
+        close_conn(fd, tls);
         return -2;
     }
-    if (send_all(fd, req, (size_t)req_len) != 0)
+    if ((tls != NULL &&
+         tls_write(tls, req, (size_t)req_len) != (ssize_t)req_len) ||
+        (tls == NULL && send_all(fd, req, (size_t)req_len) != 0))
     {
         int e = errno;
 
-        close(fd);
+        close_conn(fd, tls);
         errno = e;
         return -1;
     }
 
     memset(&reader, 0, sizeof(reader));
     reader.fd = fd;
+    reader.tls = tls;
     reader.timeout_ms = timeout_ms;
     rc = hr_getline(&reader, line, sizeof(line));
     if (rc <= 0)
@@ -623,7 +682,7 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
         int e = errno != 0 ? errno : ETIMEDOUT;
 
         fprintf(stderr, "wget: empty response\n");
-        close(fd);
+        close_conn(fd, tls);
         errno = e;
         return -1;
     }
@@ -631,7 +690,7 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
     if (status < 0)
     {
         fprintf(stderr, "wget: bad HTTP response\n");
-        close(fd);
+        close_conn(fd, tls);
         return -1;
     }
     fprintf(stderr, "wget: %s\n", line);
@@ -642,7 +701,7 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
         if (rc < 0)
         {
             fprintf(stderr, "wget: bad response headers\n");
-            close(fd);
+            close_conn(fd, tls);
             return -1;
         }
         if (rc == 0 || line[0] == '\0')
@@ -679,7 +738,7 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
 
     if (is_redirect_status(status) && loc != NULL && loc[0] != '\0')
     {
-        close(fd);
+        close_conn(fd, tls);
         return 1;
     }
 
@@ -690,7 +749,7 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
         {
             fprintf(stderr, "wget: cannot open %s errno=%d\n", out_path,
                     errno);
-            close(fd);
+            close_conn(fd, tls);
             return -2;
         }
         out_is_file = 1;
@@ -701,12 +760,12 @@ static int http_fetch_once(const char *host, uint16_t port, const char *path,
         fprintf(stderr, "wget: body read failed errno=%d\n", errno);
         if (out_is_file)
             close(out_fd);
-        close(fd);
+        close_conn(fd, tls);
         return -1;
     }
     if (out_is_file)
         close(out_fd);
-    close(fd);
+    close_conn(fd, tls);
     *status_out = status;
     return 0;
 }
@@ -715,7 +774,7 @@ static void usage(void)
 {
     fprintf(stderr,
             "usage: wget [-O file] [-T timeout_sec] [-t tries] "
-            "http://host[:port][/path]\n");
+            "http(s)://host[:port][/path]\n");
 }
 
 int main(int argc, char *argv[])
@@ -726,6 +785,8 @@ int main(int argc, char *argv[])
     char next_path[512];
     uint16_t port = 80;
     uint16_t next_port = 80;
+    int use_tls = 0;
+    int next_tls = 0;
     const char *url = NULL;
     const char *out_path = NULL;
     int timeout_ms = WGET_DEFAULT_TIMEOUT_MS;
@@ -795,7 +856,8 @@ int main(int argc, char *argv[])
         usage();
         exit(1);
     }
-    if (parse_url(url, host, sizeof(host), &port, path, sizeof(path)) != 0)
+    if (parse_url(url, host, sizeof(host), &port, path, sizeof(path),
+                  &use_tls) != 0)
         exit(1);
 
     for (;;)
@@ -807,8 +869,8 @@ int main(int argc, char *argv[])
 
         for (attempt = 1; attempt <= tries; attempt++)
         {
-            result = http_fetch_once(host, port, path, timeout_ms, out_path,
-                                     loc, sizeof(loc), &status);
+            result = http_fetch_once(host, port, use_tls, path, timeout_ms,
+                                     out_path, loc, sizeof(loc), &status);
             if (result == 0)
                 break;
             if (result == 1 || result == -2)
@@ -835,8 +897,10 @@ int main(int argc, char *argv[])
             strcpy(next_host, host);
             strcpy(next_path, path);
             next_port = port;
+            next_tls = use_tls;
             if (apply_redirect(next_host, sizeof(next_host), &next_port,
-                               next_path, sizeof(next_path), loc) != 0)
+                               next_path, sizeof(next_path), &next_tls,
+                               loc) != 0)
             {
                 fprintf(stderr, "wget: bad redirect '%s'\n", loc);
                 exit(1);
@@ -844,8 +908,10 @@ int main(int argc, char *argv[])
             strcpy(host, next_host);
             strcpy(path, next_path);
             port = next_port;
-            fprintf(stderr, "wget: redirect %d -> http://%s:%u%s\n",
-                    redirects, host, (unsigned)port, path);
+            use_tls = next_tls;
+            fprintf(stderr, "wget: redirect %d -> %s://%s:%u%s\n",
+                    redirects, use_tls ? "https" : "http", host,
+                    (unsigned)port, path);
             continue;
         }
         exit((status >= 200 && status < 300) ? 0 : 1);

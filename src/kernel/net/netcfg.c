@@ -13,7 +13,7 @@
 
 static csos_netcfg_t g_netcfg = {
     NETCFG_DEFAULT_IP, NETCFG_DEFAULT_MASK, NETCFG_DEFAULT_GW,
-    0, 0, 0, {0, 0, 0}};
+    0, 0, 1, {0, 0, 0}};
 static spinlock_t g_netcfg_lock = SPINLOCK_INIT;
 
 static void netcfg_defaults(csos_netcfg_t *c)
@@ -22,7 +22,7 @@ static void netcfg_defaults(csos_netcfg_t *c)
     c->ip = NETCFG_DEFAULT_IP;
     c->mask = NETCFG_DEFAULT_MASK;
     c->gw = NETCFG_DEFAULT_GW;
-    c->dhcp = 0;
+    c->dhcp = 1;
 }
 
 /* 掩码必须非零且高位连续（如 255.255.255.0）。 */

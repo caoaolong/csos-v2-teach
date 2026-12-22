@@ -11,8 +11,11 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-/* 1:1 映射宿主位移：整数倍加速会让奇数坐标/边缘像素永远到不了 */
-#define MOUSE_SPEED 1
+/* 指针加速取 3/2：1:1 时宿主鼠标到达屏幕边缘后 guest 常差最后几像素，
+ * 2 倍等整数加速又会因奇偶性永远到不了奇数坐标（如最右/最下角像素）。
+ * 用分数累加保持总位移为 1.5 倍，同时保留奇数步进，四个角都能到达。 */
+#define MOUSE_SPEED_NUM 3
+#define MOUSE_SPEED_DEN 2
 
 static input_event_t g_mevs[32];
 static input_event_t g_kevs[32];
@@ -153,6 +156,8 @@ int poll_mouse(int mfd)
     static int mdx;
     static int mdy;
     static int mhave;
+    static int mx_acc;
+    static int my_acc;
     long nev;
     unsigned long gen0 = g_layout_gen;
     int need_move = 0;
@@ -601,8 +606,25 @@ int poll_mouse(int mfd)
         /* 同步帧结束标志 */
         else if (mevs[i].type == INPUT_EV_SYN && mhave)
         {
-            int nx = (int)g_cx + mdx * MOUSE_SPEED;
-            int ny = (int)g_cy + mdy * MOUSE_SPEED;
+            int sx = 0;
+            int sy = 0;
+            int nx;
+            int ny;
+
+            if (mdx != 0)
+            {
+                mx_acc += mdx * MOUSE_SPEED_NUM;
+                sx = mx_acc / MOUSE_SPEED_DEN;
+                mx_acc -= sx * MOUSE_SPEED_DEN;
+            }
+            if (mdy != 0)
+            {
+                my_acc += mdy * MOUSE_SPEED_NUM;
+                sy = my_acc / MOUSE_SPEED_DEN;
+                my_acc -= sy * MOUSE_SPEED_DEN;
+            }
+            nx = (int)g_cx + sx;
+            ny = (int)g_cy + sy;
 
             g_cx = clamp_u32(nx, g_max_x);
             g_cy = clamp_u32(ny, g_max_y);

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <netcfg.h>
 
-/* 无 /etc/network.conf 或配置非法时的回退值：192.168.70.2/24，网关 .1 */
+/* 无 /etc/network.conf 或配置非法时的回退值：DHCP 自动获取，静态地址为 192.168.70.2/24，网关 .1 */
 #define NETCFG_DEFAULT_IP ((uint32_t)0xC0A84602u)
 #define NETCFG_DEFAULT_MASK ((uint32_t)0xFFFFFF00u)
 #define NETCFG_DEFAULT_GW ((uint32_t)0xC0A84601u)
