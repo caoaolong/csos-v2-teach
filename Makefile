@@ -505,18 +505,22 @@ install-resolvconf: $(RESOLVCONF_ELF)
 	cp -f $(RESOLVCONF_ELF) qemu/hda-contents/resolvconf.elf
 
 # ---- 虚拟网卡 ----
-NET              ?= 1
+NET              ?= user
 NET_MODEL        ?= e1000
 NET_MAC          ?= 52:54:00:12:34:56
 NETDEV_ID        ?= n0
 NET_DEV_OPTS     ?= romfile=
 NET_TAP_IF       ?= TAP-CSOS
+NET_USER_OPTS    ?= ipv6=off
 
-ifeq ($(NET),0)
-NET_ARGS = -net none
-else
+ifeq ($(NET),user)
+NET_ARGS  = -netdev user,id=$(NETDEV_ID),$(NET_USER_OPTS) \
+            -device $(NET_MODEL),netdev=$(NETDEV_ID),mac=$(NET_MAC),$(NET_DEV_OPTS)
+else ifeq ($(NET),tap)
 NET_ARGS  = -netdev tap,id=$(NETDEV_ID),ifname="$(NET_TAP_IF)" \
             -device $(NET_MODEL),netdev=$(NETDEV_ID),mac=$(NET_MAC),$(NET_DEV_OPTS)
+else
+$(error NET 必须是 user 或 tap，当前为 '$(NET)')
 endif
 
 # ---- VirtualBox 镜像 ----

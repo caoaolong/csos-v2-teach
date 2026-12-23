@@ -88,7 +88,7 @@ SQLite（3.55.0 amalgamation）源码位于 `third_party/sqlite`，原样编译�
 - `make package-binutils`：把已构建的 `build/toolchain/binutils-build` 产物打包为 `binutils`（`/usr/bin/{ar,nm,as,ld}`）；
 - `make package-gcc`：把已构建的 `build/toolchain/gcc-deploy/usr` 中的 `gcc/cpp/cc1/collect2/lto-wrapper/libgcc/crtbegin/crtend` 与 GCC 内部头文件打包为 `gcc`（安装到 `/usr/bin`、`/usr/libexec/gcc/...`、`/usr/lib/gcc/...`，并包含 `/usr/bin/cc` 可执行副本）。
 
-CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）从镜像内的 `/packages` 本地仓库安装软件包：
+CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）从镜像内的 `/packages` 本地仓库或 HTTP(S) 远程仓库安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
 ```sh
 cpm update             # 刷新索引缓存

@@ -421,8 +421,8 @@ int ui_net_type(uint16_t code)
 
     if (fi < 0 || fi >= (int)NET_NFIELDS)
         return 0;
-    /* DHCP 模式下 IP/掩码/网关由租约决定，禁止手改，避免保存后又被租约覆盖 */
-    if (g_net_dhcp && fi < 3)
+    /* DHCP 模式下所有字段都由租约决定，禁止手改，避免保存后又被租约覆盖 */
+    if (g_net_dhcp)
         return 0;
     if (code == INPUT_KEY_BACKSPACE)
     {
@@ -469,7 +469,7 @@ int ui_net_text_cp(uint32_t cp)
 
     if (fi < 0 || fi >= (int)NET_NFIELDS)
         return 0;
-    if (g_net_dhcp && fi < 3)
+    if (g_net_dhcp)
         return 0;
     if (cp < 0x20u || cp >= 0x80u || cp == 0x7Fu)
         return 0;
@@ -951,6 +951,8 @@ int ui_net_do_save(void)
     close(fd);
     if (net_apply_runtime())
     {
+        if (g_net_dhcp)
+            net_show_runtime();
         net_status(tr(g_net_dhcp ? STR_NET_SAVED_DHCP : STR_NET_SAVED));
     }
     else
@@ -972,6 +974,14 @@ static void net_show_runtime(void)
     net_quad_text(c.ip, g_net_bufs[0]);
     net_quad_text(c.mask, g_net_bufs[1]);
     net_quad_text(c.gw, g_net_bufs[2]);
+    if (c.dns1 != 0)
+        net_quad_text(c.dns1, g_net_bufs[3]);
+    else
+        g_net_bufs[3][0] = '\0';
+    if (c.dns2 != 0)
+        net_quad_text(c.dns2, g_net_bufs[4]);
+    else
+        g_net_bufs[4][0] = '\0';
     g_net_dhcp = c.dhcp ? 1 : 0;
 }
 
@@ -1067,6 +1077,9 @@ void ui_net_load(void)
         }
         i = le + 1;
     }
+    /* DHCP 模式下显示内核实际获得的租约信息（含 DNS） */
+    if (g_net_dhcp)
+        net_show_runtime();
 }
 
 static int draw_save(uint32_t x0, uint32_t y0, uint32_t w)
@@ -1139,7 +1152,7 @@ static int draw_network(uint32_t x0, uint32_t y0, uint32_t w)
                       sizeof(g_net_bufs[i]), (uint8_t)g_cw, (uint8_t)g_ch);
         /* init 会重读 buf 内容；保留光标 */
         g_net_in[i].focused = g_net_focus == (long)(2 + i) ? 1 : 0;
-        g_net_in[i].muted = (g_net_dhcp && i < 3) ? 1 : 0;
+        g_net_in[i].muted = g_net_dhcp ? 1 : 0;
         cw_input_paint(&g_net_in[i]);
         y += g_ch;
     }

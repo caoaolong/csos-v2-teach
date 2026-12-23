@@ -1,9 +1,9 @@
 /*
  * cpm - CSOS Package Manager
  *
- * 从本地包仓库目录（默认 /packages，可用环境变量 CPM_REPO 覆盖，或通过
- * /etc/cpm.conf 的 repo=<路径> 配置）读取包索引 index，校验后安装到目标
- * 路径，并在 /var/lib/cpm/installed 记录已安装的文件/链接。
+ * 从本地包仓库目录或 HTTP(S) 仓库（默认 /packages，可用环境变量 CPM_REPO
+ * 覆盖，或通过 /etc/cpm.conf 的 repo=<路径或URL> 配置）读取包索引 index，
+ * 校验后安装到目标路径，并在 /var/lib/cpm/installed 记录已安装的文件/链接。
  *
  * 支持两种 index stanza（空行分隔）：
  *
@@ -35,8 +35,10 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include "http.h"
 
 #define CPM_REPO_DEFAULT "/packages"
+#define CPM_HTTP_ATTEMPTS 3
 #define CPM_CONFIG_FILE  "/etc/cpm.conf"
 #define CPM_STATE_DIR    "/var/lib/cpm"
 #define CPM_CACHE_FILE   "/var/lib/cpm/index"
@@ -92,7 +94,7 @@ static const char *usage_text =
     "  installed              list installed packages\n"
     "  help                   show this help\n"
     "\n"
-    "repository: $CPM_REPO, /etc/cpm.conf (repo=...), default " CPM_REPO_DEFAULT "\n";
+    "repository: $CPM_REPO, /etc/cpm.conf (repo=<dir|http(s)://...>), default " CPM_REPO_DEFAULT "\n";
 
 /* ======================= SHA-256 ======================= */
 
@@ -547,6 +549,271 @@ static const char *get_repo_dir(void)
     return CPM_REPO_DEFAULT;
 }
 
+/* ======================= HTTP(S) 仓库 ======================= */
+
+static int repo_is_remote(const char *repo)
+{
+    return repo != NULL &&
+           (strncmp(repo, "http://", 7) == 0 ||
+            strncmp(repo, "https://", 8) == 0);
+}
+
+static int repo_join(const char *repo, const char *rel, char *out,
+                     size_t cap)
+{
+    size_t n = strlen(repo);
+    int slash = (n > 0 && repo[n - 1] != '/') ? 1 : 0;
+    int m;
+
+    if (slash)
+        m = snprintf(out, cap, "%s/%s", repo, rel);
+    else
+        m = snprintf(out, cap, "%s%s", repo, rel);
+    if (m < 0 || (size_t)m >= cap)
+    {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return 0;
+}
+
+static void cpm_http_log(void *ctx, const char *msg)
+{
+    (void)ctx;
+    fprintf(stderr, "cpm: %s\n", msg);
+}
+
+typedef struct mem_sink
+{
+    char *buf;
+    size_t len;
+    size_t cap;
+    int status;
+    const char *url;
+} mem_sink_t;
+
+static int mem_reserve(mem_sink_t *s, size_t extra)
+{
+    size_t need;
+    size_t ncap;
+    char *nb;
+
+    if (extra > (size_t)-1 - s->len - 1)
+    {
+        errno = ENOMEM;
+        return -1;
+    }
+    need = s->len + extra;
+    if (s->buf != NULL && need + 1 <= s->cap)
+        return 0;
+    ncap = s->cap > 0 ? s->cap : 4096;
+    while (ncap < need + 1)
+    {
+        if (ncap > (size_t)-1 / 2)
+        {
+            errno = ENOMEM;
+            return -1;
+        }
+        ncap *= 2;
+    }
+    nb = (char *)realloc(s->buf, ncap);
+    if (nb == NULL)
+    {
+        errno = ENOMEM;
+        return -1;
+    }
+    s->buf = nb;
+    s->cap = ncap;
+    return 0;
+}
+
+static int mem_on_headers(void *ctx, const http_response_t *resp)
+{
+    mem_sink_t *s = (mem_sink_t *)ctx;
+
+    s->status = resp->status;
+    if (resp->status < 200 || resp->status >= 300)
+    {
+        fprintf(stderr, "cpm: HTTP status %d for %s\n", resp->status,
+                s->url);
+        errno = EIO;
+        return -1;
+    }
+    s->len = 0;
+    return 0;
+}
+
+static int mem_on_body(void *ctx, const uint8_t *data, size_t len)
+{
+    mem_sink_t *s = (mem_sink_t *)ctx;
+
+    if (len == 0)
+        return 0;
+    if (mem_reserve(s, len) != 0)
+        return -1;
+    memcpy(s->buf + s->len, data, len);
+    s->len += len;
+    return 0;
+}
+
+static char *fetch_url_to_memory(const char *url, size_t *out_len)
+{
+    mem_sink_t sink;
+    http_request_t req;
+    http_response_t resp;
+    int rc;
+
+    memset(&sink, 0, sizeof(sink));
+    sink.url = url;
+    memset(&req, 0, sizeof(req));
+    req.url = url;
+    req.timeout_ms = HTTP_DEFAULT_TIMEOUT_MS;
+    req.attempts = CPM_HTTP_ATTEMPTS;
+    req.max_redirects = HTTP_DEFAULT_MAX_REDIRECTS;
+    req.retry_delay_ms = HTTP_DEFAULT_RETRY_DELAY_MS;
+    req.ctx = &sink;
+    req.on_log = cpm_http_log;
+    req.on_headers = mem_on_headers;
+    req.on_body = mem_on_body;
+
+    rc = http_get(&req, &resp);
+    if (rc != 0)
+    {
+        free(sink.buf);
+        errno = EIO;
+        return NULL;
+    }
+    if (sink.buf == NULL)
+    {
+        sink.buf = (char *)malloc(1);
+        if (sink.buf == NULL)
+        {
+            errno = ENOMEM;
+            return NULL;
+        }
+        sink.cap = 1;
+    }
+    sink.buf[sink.len] = '\0';
+    if (out_len != NULL)
+        *out_len = sink.len;
+    return sink.buf;
+}
+
+static int write_all_fd(int fd, const void *buf, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t off = 0;
+
+    while (off < len)
+    {
+        ssize_t n = write(fd, p + off, len - off);
+
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (n == 0)
+        {
+            errno = EIO;
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+typedef struct file_sink
+{
+    const char *url;
+    const char *path;
+    int fd;
+    int status;
+    sha256_ctx_t sha;
+    unsigned long long total;
+} file_sink_t;
+
+static int file_on_headers(void *ctx, const http_response_t *resp)
+{
+    file_sink_t *s = (file_sink_t *)ctx;
+
+    s->status = resp->status;
+    if (s->fd >= 0)
+    {
+        close(s->fd);
+        s->fd = -1;
+    }
+    if (resp->status < 200 || resp->status >= 300)
+    {
+        fprintf(stderr, "cpm: HTTP status %d for %s\n", resp->status,
+                s->url);
+        errno = EIO;
+        return -1;
+    }
+    s->fd = open(s->path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    if (s->fd < 0)
+    {
+        fprintf(stderr, "cpm: cannot create %s: %s\n", s->path,
+                strerror(errno));
+        return -1;
+    }
+    sha256_init(&s->sha);
+    s->total = 0;
+    return 0;
+}
+
+static int file_on_body(void *ctx, const uint8_t *data, size_t len)
+{
+    file_sink_t *s = (file_sink_t *)ctx;
+
+    sha256_update(&s->sha, data, len);
+    s->total += (unsigned long long)len;
+    return write_all_fd(s->fd, data, len);
+}
+
+static int download_and_hash(const char *url, const char *dst,
+                             char hex_out[65], unsigned long long *size_out)
+{
+    file_sink_t sink;
+    http_request_t req;
+    http_response_t resp;
+    int rc;
+    uint8_t hash[32];
+
+    memset(&sink, 0, sizeof(sink));
+    sink.fd = -1;
+    sink.url = url;
+    sink.path = dst;
+    memset(&req, 0, sizeof(req));
+    req.url = url;
+    req.timeout_ms = HTTP_DEFAULT_TIMEOUT_MS;
+    req.attempts = CPM_HTTP_ATTEMPTS;
+    req.max_redirects = HTTP_DEFAULT_MAX_REDIRECTS;
+    req.retry_delay_ms = HTTP_DEFAULT_RETRY_DELAY_MS;
+    req.ctx = &sink;
+    req.on_log = cpm_http_log;
+    req.on_headers = file_on_headers;
+    req.on_body = file_on_body;
+
+    rc = http_get(&req, &resp);
+    if (sink.fd >= 0)
+    {
+        if (close(sink.fd) != 0 && rc == 0)
+            rc = -1;
+        sink.fd = -1;
+    }
+    if (rc != 0)
+    {
+        errno = EIO;
+        return -1;
+    }
+    sha256_final(&sink.sha, hash);
+    sha256_hex(hash, hex_out);
+    *size_out = sink.total;
+    return 0;
+}
+
 /* ======================= 索引解析 ======================= */
 
 static void pkg_reset(pkg_t *p)
@@ -873,6 +1140,31 @@ static int load_index_file(const char *path, int verbose)
     return rc;
 }
 
+static int load_index_remote(const char *repo, int verbose)
+{
+    char url[640];
+    char *text;
+    int rc;
+
+    if (repo_join(repo, "index", url, sizeof(url)) != 0)
+    {
+        if (verbose)
+            fprintf(stderr, "cpm: repository URL too long\n");
+        return -1;
+    }
+    text = fetch_url_to_memory(url, NULL);
+    if (text == NULL)
+    {
+        if (verbose)
+            fprintf(stderr, "cpm: cannot download repository index %s: %s\n",
+                    url, strerror(errno));
+        return -1;
+    }
+    rc = parse_index(text, NULL, NULL);
+    free(text);
+    return rc;
+}
+
 static int load_available(int verbose)
 {
     const char *repo = get_repo_dir();
@@ -885,7 +1177,14 @@ static int load_available(int verbose)
         if (verbose)
             fprintf(stderr, "cpm: cache invalid, falling back to repository\n");
     }
-    snprintf(path, sizeof(path), "%s/index", repo);
+    if (repo_is_remote(repo))
+        return load_index_remote(repo, verbose);
+    if (repo_join(repo, "index", path, sizeof(path)) != 0)
+    {
+        if (verbose)
+            fprintf(stderr, "cpm: repository path too long\n");
+        return -1;
+    }
     return load_index_file(path, verbose);
 }
 
@@ -1108,13 +1407,30 @@ static int cmd_update(void)
     char *text;
     int n = 0, bad = 0;
 
-    snprintf(path, sizeof(path), "%s/index", repo);
-    text = read_whole_file(path, NULL);
-    if (text == NULL)
+    if (repo_join(repo, "index", path, sizeof(path)) != 0)
     {
-        fprintf(stderr, "cpm: cannot read repository index %s: %s\n", path,
-                strerror(errno));
+        fprintf(stderr, "cpm: repository index path too long\n");
         return 1;
+    }
+    if (repo_is_remote(repo))
+    {
+        text = fetch_url_to_memory(path, NULL);
+        if (text == NULL)
+        {
+            fprintf(stderr, "cpm: cannot download repository index %s: %s\n",
+                    path, strerror(errno));
+            return 1;
+        }
+    }
+    else
+    {
+        text = read_whole_file(path, NULL);
+        if (text == NULL)
+        {
+            fprintf(stderr, "cpm: cannot read repository index %s: %s\n",
+                    path, strerror(errno));
+            return 1;
+        }
     }
     if (parse_index(text, &n, &bad) != 0)
     {
@@ -1301,6 +1617,7 @@ static int install_one(const char *name)
     unsigned long long total = 0;
     int i, single;
     int old_cnt;
+    int remote = repo_is_remote(repo);
 
     p = find_pkg(name);
     if (p == NULL)
@@ -1354,8 +1671,13 @@ static int install_one(const char *name)
 
         if (f->is_link)
             continue;
-        snprintf(src, sizeof(src), "%s/%s", repo, f->file);
-        if (!path_exists(src))
+        if (repo_join(repo, f->file, src, sizeof(src)) != 0)
+        {
+            fprintf(stderr, "cpm: package URL too long for %s\n", f->target);
+            unlink_staged(p, i);
+            return 1;
+        }
+        if (!remote && !path_exists(src))
         {
             fprintf(stderr, "cpm: package file missing: %s\n", src);
             unlink_staged(p, i);
@@ -1375,7 +1697,17 @@ static int install_one(const char *name)
             return 1;
         }
         snprintf(tmp, sizeof(tmp), "%s.cpm-new", f->target);
-        if (copy_and_hash(src, tmp, hex, &size) != 0)
+        if (remote)
+        {
+            if (download_and_hash(src, tmp, hex, &size) != 0)
+            {
+                fprintf(stderr, "cpm: download failed for %s (%s): %s\n",
+                        f->target, src, strerror(errno));
+                unlink_staged(p, i + 1);
+                return 1;
+            }
+        }
+        else if (copy_and_hash(src, tmp, hex, &size) != 0)
         {
             fprintf(stderr, "cpm: copy failed for %s (%s): %s\n", f->target,
                     g_copy_stage, strerror(errno));
