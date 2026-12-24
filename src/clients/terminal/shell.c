@@ -6,6 +6,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <sys/wait.h>
+#include "pty.h"
 
 char g_line[SHELL_MAX_LINE + 1];
 unsigned long g_line_len;
@@ -34,6 +36,9 @@ char g_comp_dir[256];
 csos_dirent_t g_comp_ents[64];
 
 int g_last_exit;
+
+static int g_child_pid = -1;
+static int g_child_master = -1;
 
 #define SHELL_DEFAULT_PATH \
     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -957,20 +962,47 @@ static void shell_exec_external_cmd(const char *cmd)
     }
 }
 
+static int shell_child_send(const void *buf, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t off = 0;
+
+    if (g_child_master < 0)
+        return 0;
+    while (off < len)
+    {
+        ssize_t n = write(g_child_master, p + off, len - off);
+
+        if (n < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            if (errno == EAGAIN)
+            {
+                (void)sched_yield();
+                continue;
+            }
+            return -1;
+        }
+        if (n == 0)
+            return -1;
+        off += (size_t)n;
+    }
+    return 0;
+}
+
 static int shell_run_external(int argc)
 {
     int fds[2];
     int in_fd = -1;
     int out_fd = -1;
     long pid;
-    long n;
-    unsigned long k;
-    int st = 0;
+    int fd;
 
     (void)argc;
-    if (pipe(fds) != 0)
+    if (pty_open(fds) != 0)
     {
-        if (terminal_puts("pipe failed\n") != 0)
+        if (terminal_puts("pty failed\n") != 0)
             return -1;
         return shell_prompt();
     }
@@ -1018,18 +1050,21 @@ static int shell_run_external(int argc)
     }
     if (pid == 0)
     {
-        int fd;
-
         close(fds[0]);
-        if (out_fd >= 0)
-            dup2(out_fd, STDOUT_FILENO);
-        else
-            dup2(fds[1], STDOUT_FILENO);
-        dup2(fds[1], STDERR_FILENO);
         if (in_fd >= 0)
             dup2(in_fd, STDIN_FILENO);
-        if (fds[1] != STDOUT_FILENO && fds[1] != STDERR_FILENO)
-            close(fds[1]);
+        else
+            dup2(fds[1], STDIN_FILENO);
+        if (out_fd >= 0)
+        {
+            dup2(out_fd, STDOUT_FILENO);
+            dup2(out_fd, STDERR_FILENO);
+        }
+        else
+        {
+            dup2(fds[1], STDOUT_FILENO);
+            dup2(fds[1], STDERR_FILENO);
+        }
         for (fd = 3; fd < 256; fd++)
             close(fd);
         shell_exec_external_cmd(g_argv[0]);
@@ -1041,42 +1076,76 @@ static int shell_run_external(int argc)
         close(in_fd);
     if (out_fd >= 0)
         close(out_fd);
+    g_child_master = fds[0];
+    g_child_pid = (int)pid;
+    return 0;
+}
+
+int shell_child_fd(void)
+{
+    return g_child_master;
+}
+
+int shell_child_tick(void)
+{
+    int eof = 0;
+
+    if (g_child_master < 0)
+        return 0;
     for (;;)
     {
-        n = read(fds[0], g_cap, sizeof(g_cap));
-        if (n == 0)
-            break;
-        if (n < 0)
-            break;
-        if (terminal_batch_begin() != 0)
+        ssize_t n = read(g_child_master, g_cap, sizeof(g_cap));
+
+        if (n > 0)
         {
-            close(fds[0]);
-            wait(&st);
-            return -1;
-        }
-        for (k = 0; k < (unsigned long)n; k++)
-        {
-            if (terminal_putc((char)g_cap[k]) != 0)
-            {
-                (void)terminal_batch_end();
-                close(fds[0]);
-                wait(&st);
+            unsigned long k;
+
+            if (terminal_batch_begin() != 0)
                 return -1;
+            for (k = 0; k < (unsigned long)n; k++)
+            {
+                if (terminal_putc((char)g_cap[k]) != 0)
+                {
+                    (void)terminal_batch_end();
+                    return -1;
+                }
             }
+            if (terminal_batch_end() != 0)
+                return -1;
+            continue;
         }
-        if (terminal_batch_end() != 0)
+        if (n == 0)
         {
-            close(fds[0]);
-            wait(&st);
-            return -1;
+            eof = 1;
+            break;
         }
+        if (errno == EINTR)
+            continue;
+        if (errno == EAGAIN)
+            break;
+        eof = 1;
+        break;
     }
-    close(fds[0]);
-    wait(&st);
-    g_last_exit = st;
-    if (terminal_putc('\n') != 0)
-        return -1;
-    return shell_prompt();
+    if (eof)
+    {
+        int st = 0;
+
+        if (g_child_master >= 0)
+        {
+            close(g_child_master);
+            g_child_master = -1;
+        }
+        if (g_child_pid > 0)
+        {
+            waitpid(g_child_pid, &st, 0);
+            g_child_pid = -1;
+        }
+        g_last_exit = st;
+        if (terminal_putc('\n') != 0)
+            return -1;
+        return shell_prompt();
+    }
+    return 0;
 }
 
 static int shell_valid_env_name(const char *s, unsigned long len)
@@ -1420,13 +1489,70 @@ int shell_on_evts(const input_event_t *evs, long nev)
                 g_shift = evs[i].value ? 1 : 0;
                 continue;
             }
-            if (code == INPUT_KEY_LEFTCTRL)
+            if (code == INPUT_KEY_LEFTCTRL ||
+                code == INPUT_KEY_RIGHTCTRL)
             {
                 g_ctrl = evs[i].value ? 1 : 0;
                 continue;
             }
             if (evs[i].value != INPUT_KEY_PRESS)
                 continue;
+            if (g_child_master >= 0)
+            {
+                const char *seq = NULL;
+                size_t seq_len = 0;
+                char one[2];
+                char ch;
+
+                if (code == INPUT_KEY_UP)
+                {
+                    seq = "\x1b[A";
+                    seq_len = 3;
+                }
+                else if (code == INPUT_KEY_DOWN)
+                {
+                    seq = "\x1b[B";
+                    seq_len = 3;
+                }
+                else if (code == INPUT_KEY_RIGHT)
+                {
+                    seq = "\x1b[C";
+                    seq_len = 3;
+                }
+                else if (code == INPUT_KEY_LEFT)
+                {
+                    seq = "\x1b[D";
+                    seq_len = 3;
+                }
+                else if (code == INPUT_KEY_DELETE)
+                {
+                    seq = "\x1b[3~";
+                    seq_len = 4;
+                }
+                if (seq == NULL)
+                {
+                    ch = input_key_to_ascii_shift((uint16_t)code,
+                                                  g_shift);
+                    if (g_ctrl)
+                    {
+                        if (ch >= 'a' && ch <= 'z')
+                            ch = (char)(ch - 'a' + 1);
+                        else if (ch >= 'A' && ch <= 'Z')
+                            ch = (char)(ch - 'A' + 1);
+                        else
+                            ch = 0;
+                    }
+                    if (ch == 0)
+                        continue;
+                    one[0] = ch;
+                    one[1] = '\0';
+                    seq = one;
+                    seq_len = 1;
+                }
+                if (shell_child_send(seq, seq_len) != 0)
+                    return -1;
+                continue;
+            }
             if (code == INPUT_KEY_UP)
             {
                 if (hist_nav(-1) != 0)
@@ -1498,6 +1624,12 @@ int shell_on_evts(const input_event_t *evs, long nev)
             if (cp < 0x20u || cp > 0x10FFFFu)
                 continue;
             nb = input_utf8_encode(cp, tmp);
+            if (g_child_master >= 0)
+            {
+                if (shell_child_send(tmp, nb) != 0)
+                    return -1;
+                continue;
+            }
             for (k = 0; k < nb; k++)
             {
                 if (shell_on_key(tmp[k]) != 0)

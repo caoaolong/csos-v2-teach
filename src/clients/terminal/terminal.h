@@ -108,6 +108,8 @@ extern int g_last_exit;
 int shell_prompt(void);
 int shell_reanchor(void);
 int shell_redraw(void);
+int shell_child_fd(void);
+int shell_child_tick(void);
 int hist_nav(int dir);
 int shell_complete(void);
 int shell_on_key(char ch);

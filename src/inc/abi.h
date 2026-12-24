@@ -75,6 +75,8 @@ extern "C" {
 #define SYS_POLL 64
 #define SYS_WALLTIME 65
 #define SYS_POWER 66
+#define SYS_OPENPTY 67
+#define SYS_ISATTY 68
 
 #define POLLIN 0x0001
 #define POLLOUT 0x0004

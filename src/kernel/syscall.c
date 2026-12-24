@@ -20,6 +20,7 @@
 #include <kernel/cpu.h>
 #include <kernel/string.h>
 #include <kernel/fs/pipe.h>
+#include <kernel/fs/pty.h>
 #include <kernel/memory/heap.h>
 #include <kernel/memory/vmm.h>
 #include <kernel/net/arp.h>
@@ -192,6 +193,65 @@ static void do_sys_pipe(exception_frame_t *frame)
         }
     }
     frame->rax = 0;
+}
+
+static void do_sys_openpty(exception_frame_t *frame)
+{
+    uint64_t uaddr = frame->rdi;
+    vfs_file_t *mf = NULL;
+    vfs_file_t *sf = NULL;
+    int fds[2];
+    int rfd;
+    int sfd;
+
+    if (!user_range_ok(uaddr, sizeof(int) * 2))
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    if (pty_create(&mf, &sf) != VFS_OK)
+    {
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    rfd = fd_install(mf);
+    if (rfd < 0)
+    {
+        vfs_close(mf);
+        vfs_close(sf);
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    sfd = fd_install(sf);
+    if (sfd < 0)
+    {
+        fd_close(rfd);
+        vfs_close(sf);
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+    fds[0] = rfd;
+    fds[1] = sfd;
+    if (copy_to_user(uaddr, fds, sizeof(fds)) != 0)
+    {
+        fd_close(rfd);
+        fd_close(sfd);
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static void do_sys_isatty(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    frame->rax = vfs_file_is_tty(f) ? 1u : 0u;
 }
 
 static void do_sys_mkfifo(exception_frame_t *frame)
@@ -2546,7 +2606,7 @@ static void do_sys_power(exception_frame_t *frame)
         __asm__ volatile("hlt");
 }
 
-static const sys_fn_t g_sys_table[SYS_POWER + 1] = {
+static const sys_fn_t g_sys_table[SYS_ISATTY + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2612,6 +2672,8 @@ static const sys_fn_t g_sys_table[SYS_POWER + 1] = {
     [SYS_POLL] = do_sys_poll,
     [SYS_WALLTIME] = do_sys_walltime,
     [SYS_POWER] = do_sys_power,
+    [SYS_OPENPTY] = do_sys_openpty,
+    [SYS_ISATTY] = do_sys_isatty,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

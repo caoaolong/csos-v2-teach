@@ -115,6 +115,7 @@ typedef struct fs_driver
     int (*readdir)(vfs_dir_t *d, vfs_dirent_t *out);
     int (*closedir)(vfs_dir_t *d);
     int (*poll)(vfs_file_t *f, int events);
+    int (*is_tty)(vfs_file_t *f);
 } fs_driver_t;
 
 struct vfs_file
@@ -169,6 +170,7 @@ int vfs_sync(void);
 int vfs_stat(const char *path, uint64_t *size_out, uint32_t *is_dir_out);
 int vfs_stat_info(const char *path, vfs_stat_info_t *out);
 int vfs_fstat_info(vfs_file_t *f, vfs_stat_info_t *out);
+int vfs_file_is_tty(vfs_file_t *f);
 int vfs_chmod(const char *path, uint32_t mode);
 int vfs_fchmod(vfs_file_t *f, uint32_t mode);
 int vfs_utimens(const char *path, const vfs_timespec_t times[2], int flags);

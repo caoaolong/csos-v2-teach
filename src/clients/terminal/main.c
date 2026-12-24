@@ -180,10 +180,31 @@ int main()
                     goto reconnect;
             }
         }
+        if (shell_child_tick() != 0)
+            goto reconnect;
         if (screen_tick(key_active) != 0)
             goto reconnect;
         if (!key_active)
-            comp_wait_socket(g_evtfd, 500);
+        {
+            int cfd = shell_child_fd();
+
+            if (cfd < 0)
+            {
+                comp_wait_socket(g_evtfd, 500);
+            }
+            else
+            {
+                struct pollfd pfds[2];
+
+                pfds[0].fd = g_evtfd;
+                pfds[0].events = POLLIN;
+                pfds[0].revents = 0;
+                pfds[1].fd = cfd;
+                pfds[1].events = POLLIN;
+                pfds[1].revents = 0;
+                (void)poll(pfds, 2, 500);
+            }
+        }
         continue;
     reconnect:
         g_frame_inflight = 0;

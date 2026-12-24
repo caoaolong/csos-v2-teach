@@ -680,6 +680,13 @@ int vfs_fstat_info(vfs_file_t *f, vfs_stat_info_t *out)
     return rc;
 }
 
+int vfs_file_is_tty(vfs_file_t *f)
+{
+    if (!f || !f->drv || !f->drv->is_tty)
+        return 0;
+    return f->drv->is_tty(f) ? 1 : 0;
+}
+
 int vfs_chmod(const char *path, uint32_t mode)
 {
     char norm[VFS_PATH_MAX];

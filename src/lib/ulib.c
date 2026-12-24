@@ -434,6 +434,18 @@ int pipe(int fds[2])
     return 0;
 }
 
+int pty_open(int fds[2])
+{
+    long r = syscall1(SYS_OPENPTY, (long)fds);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
 int socketpair(int domain, int type, int protocol, int sv[2])
 {
     long r;
@@ -855,9 +867,19 @@ int access(const char *path, int mode)
 
 int isatty(int fd)
 {
-    (void)fd;
-    errno = ENOTTY;
-    return 0;
+    long r = syscall1(SYS_ISATTY, (long)fd);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return 0;
+    }
+    if (r == 0)
+    {
+        errno = ENOTTY;
+        return 0;
+    }
+    return 1;
 }
 
 char *mktemp(char *tmpl)
