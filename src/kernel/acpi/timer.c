@@ -4,6 +4,7 @@
 #include <kernel/timer.h>
 #include <kernel/apic.h>
 #include <kernel/sched.h>
+#include <kernel/signal.h>
 #include <kernel/gfx/console.h>
 #include <kernel/net/netdev.h>
 #include <kernel/net/net_stack.h>
@@ -19,7 +20,6 @@ void handler_spurious(exception_frame_t *frame)
 
 void handler_timer(exception_frame_t *frame)
 {
-    (void)frame;
     if (is_bsp())
     {
         uint32_t i;
@@ -37,6 +37,7 @@ void handler_timer(exception_frame_t *frame)
     }
     sched_wake_sleepers();
     lapic_eoi();
+    signal_deliver_current(frame, 0, 0);
 }
 
 void timer_set_hz(uint32_t hz)

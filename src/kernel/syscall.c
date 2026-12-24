@@ -11,6 +11,7 @@
 #include <kernel/fd.h>
 #include <kernel/part/part.h>
 #include <kernel/sched.h>
+#include <kernel/signal.h>
 #include <kernel/fs/vfs.h>
 #include <kernel/gfx/console.h>
 #include <kernel/gpu/display.h>
@@ -107,6 +108,11 @@ static void do_sys_write(exception_frame_t *frame)
         }
         for (;;)
         {
+            if (signal_pending_interrupt())
+            {
+                err = EINTR;
+                break;
+            }
             n = vfs_write(f, kb, chunk);
             if (n != VFS_ERR_AGAIN)
                 break;
@@ -252,6 +258,35 @@ static void do_sys_isatty(exception_frame_t *frame)
         return;
     }
     frame->rax = vfs_file_is_tty(f) ? 1u : 0u;
+}
+
+static void do_sys_kill(exception_frame_t *frame)
+{
+    int rc = signal_do_kill((int)frame->rdi, (int)frame->rsi);
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_sigaction(exception_frame_t *frame)
+{
+    int rc = signal_do_sigaction((int)frame->rdi, frame->rsi,
+                                 frame->rdx);
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_sigprocmask(exception_frame_t *frame)
+{
+    int rc = signal_do_sigprocmask((int)frame->rdi, frame->rsi,
+                                   frame->rdx);
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_sigreturn(exception_frame_t *frame)
+{
+    if (signal_do_sigreturn(frame) != 0)
+        task_exit_current_signal(SIGSEGV);
 }
 
 static void do_sys_mkfifo(exception_frame_t *frame)
@@ -1067,6 +1102,11 @@ static void do_sys_wait(exception_frame_t *frame)
         frame->rax = (uint64_t)-EFAULT;
         return;
     }
+    if (signal_pending_interrupt())
+    {
+        frame->rax = (uint64_t)-EINTR;
+        return;
+    }
     for (;;)
     {
         int r = sched_wait_reap(target_pid, &pid, &code, nohang);
@@ -1093,6 +1133,11 @@ static void do_sys_wait(exception_frame_t *frame)
             return;
         }
         yield();
+        if (signal_pending_interrupt())
+        {
+            frame->rax = (uint64_t)-EINTR;
+            return;
+        }
     }
 }
 
@@ -1114,7 +1159,27 @@ static void do_sys_getppid(exception_frame_t *frame)
 
 static void do_sys_sleep(exception_frame_t *frame)
 {
-    msleep(frame->rdi);
+    uint64_t total = frame->rdi;
+    uint64_t start = uptime_ms();
+
+    if (signal_pending_interrupt())
+    {
+        frame->rax = (uint64_t)-EINTR;
+        return;
+    }
+    while (total > 0)
+    {
+        uint64_t elapsed = uptime_ms() - start;
+
+        if (elapsed >= total)
+            break;
+        msleep(total - elapsed);
+        if (signal_pending_interrupt())
+        {
+            frame->rax = (uint64_t)-EINTR;
+            return;
+        }
+    }
     frame->rax = 0;
 }
 
@@ -1162,6 +1227,11 @@ static void do_sys_read(exception_frame_t *frame)
             chunk = bufsz;
         for (;;)
         {
+            if (signal_pending_interrupt())
+            {
+                err = EINTR;
+                break;
+            }
             n = vfs_read(f, kb, chunk);
             if (n != VFS_ERR_AGAIN)
                 break;
@@ -2496,8 +2566,18 @@ static void do_sys_poll(exception_frame_t *frame)
             }
             wait_ms = (int)((uint64_t)timeout_ms - elapsed);
         }
+        if (signal_pending_interrupt())
+        {
+            frame->rax = (uint64_t)-EINTR;
+            return;
+        }
         if (poll_wait_sleep(seq, timeout_ms < 0 ? -1 : wait_ms) == 1)
             continue;
+        if (signal_pending_interrupt())
+        {
+            frame->rax = (uint64_t)-EINTR;
+            return;
+        }
     }
 }
 
@@ -2606,7 +2686,7 @@ static void do_sys_power(exception_frame_t *frame)
         __asm__ volatile("hlt");
 }
 
-static const sys_fn_t g_sys_table[SYS_ISATTY + 1] = {
+static const sys_fn_t g_sys_table[SYS_SIGRETURN + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2674,6 +2754,10 @@ static const sys_fn_t g_sys_table[SYS_ISATTY + 1] = {
     [SYS_POWER] = do_sys_power,
     [SYS_OPENPTY] = do_sys_openpty,
     [SYS_ISATTY] = do_sys_isatty,
+    [SYS_KILL] = do_sys_kill,
+    [SYS_SIGACTION] = do_sys_sigaction,
+    [SYS_SIGPROCMASK] = do_sys_sigprocmask,
+    [SYS_SIGRETURN] = do_sys_sigreturn,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))
@@ -2760,6 +2844,7 @@ static void do_sys_execve(exception_frame_t *frame)
         return;
     }
     kfree(args);
+    signal_reset_on_exec(sched_current());
 
     frame->rip = entry;
     frame->rsp = rsp;
@@ -2770,15 +2855,19 @@ void handler_syscall(exception_frame_t *frame)
 {
     uint64_t num = frame->rax;
     sys_fn_t fn;
+    int interrupted;
 
     if (num >= (uint64_t)SYS_TABLE_N || g_sys_table[num] == NULL)
     {
         log_failure("SYSCALL", "unknown num=%llu\n",
                     (unsigned long long)num);
         frame->rax = (uint64_t)-1;
-        return;
     }
-
-    fn = g_sys_table[num];
-    fn(frame);
+    else
+    {
+        fn = g_sys_table[num];
+        fn(frame);
+    }
+    interrupted = frame->rax == (uint64_t)(int64_t)-EINTR;
+    signal_deliver_current(frame, num, interrupted);
 }

@@ -3,6 +3,7 @@
 #include <kernel/serial.h>
 #include <kernel/panic.h>
 #include <kernel/sched.h>
+#include <kernel/signal.h>
 #include <abi.h>
 
 idt_entry_t idt[IDT_SIZE];
@@ -87,7 +88,7 @@ static void exception_kill_user(exception_frame_t *frame, const char *name)
                 (int)EFAULT);
 
     /* noreturn：置 ZOMBIE 后靠 yield 切走，本任务的内核栈随回收释放 */
-    task_exit_current(-EFAULT);
+    task_exit_current_signal(SIGSEGV);
 }
 
 static void exception_halt(exception_frame_t *frame, const char *name)

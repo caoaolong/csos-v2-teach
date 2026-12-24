@@ -77,6 +77,10 @@ extern "C" {
 #define SYS_POWER 66
 #define SYS_OPENPTY 67
 #define SYS_ISATTY 68
+#define SYS_KILL 69
+#define SYS_SIGACTION 70
+#define SYS_SIGPROCMASK 71
+#define SYS_SIGRETURN 72
 
 #define POLLIN 0x0001
 #define POLLOUT 0x0004
@@ -123,6 +127,7 @@ typedef struct csos_pollfd
 
 #define EINTR 4
 #define ENOENT 2
+#define ESRCH 3
 #define EINVAL 22
 #define EFAULT 14
 #define ENOMEM 12
@@ -148,6 +153,7 @@ typedef struct csos_pollfd
 #define ENOTCONN 107
 #define ECONNRESET 104
 #define ECONNREFUSED 111
+#define ENOSYS 38
 
 #ifdef __cplusplus
 }

@@ -1,75 +1,107 @@
 #include "signal.h"
 #include "unistd.h"
 #include "errno.h"
+#include "string.h"
+#include <abi.h>
 
-static __sighandler_t g_handlers[32];
+extern void __csos_sigreturn_restorer(void);
+
+static long sig_syscall2(long num, long a, long b)
+{
+    long ret;
+
+    __asm__ volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(num), "D"(a), "S"(b)
+        : "memory");
+    return ret;
+}
+
+static long sig_syscall3(long num, long a, long b, long c)
+{
+    long ret;
+
+    __asm__ volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(num), "D"(a), "S"(b), "d"(c)
+        : "memory");
+    return ret;
+}
+
+static int sig_ret_errno(long r)
+{
+    int e = (int)-r;
+
+    if (e <= 0 || e > 133)
+        e = EIO;
+    return e;
+}
 
 __sighandler_t signal(int signum, __sighandler_t handler)
 {
-    __sighandler_t old;
+    struct sigaction act;
+    struct sigaction old;
 
-    if (signum <= 0 || signum >= 32)
-    {                                                                                                                   
+    if (signum <= 0 || signum >= CSOS_SIGNAL_NSIG || handler == SIG_ERR)
+    {
         errno = EINVAL;
         return SIG_ERR;
     }
-    old = g_handlers[signum] ? g_handlers[signum] : SIG_DFL;
-    g_handlers[signum] = handler;
-    return old;
+    memset(&act, 0, sizeof(act));
+    act.sa_handler = handler;
+    sigemptyset(&act.sa_mask);
+    act.sa_flags = SA_RESTART;
+    act.sa_restorer = __csos_sigreturn_restorer;
+    if (sigaction(signum, &act, &old) < 0)
+        return SIG_ERR;
+    return old.sa_handler;
 }
 
 int raise(int sig)
 {
-    __sighandler_t h;
-
-    if (sig <= 0 || sig >= 32)
-    {
-        errno = EINVAL;
-        return -1;
-    }
-    h = g_handlers[sig];
-    if (h == SIG_IGN)
-        return 0;
-    if (h != SIG_DFL && h != SIG_ERR && h != NULL)
-    {
-        h(sig);
-        return 0;
-    }
-    if (sig == SIGABRT)
-        _exit(128 + 6);
-    return 0;
+    return kill(getpid(), sig);
 }
 
 int kill(int pid, int sig)
 {
-    (void)pid;
-    if (sig < 0 || sig >= 32)
+    long r = sig_syscall2(SYS_KILL, (long)pid, (long)sig);
+
+    if (r < 0)
     {
-        errno = EINVAL;
+        errno = sig_ret_errno(r);
         return -1;
     }
-    errno = ENOSYS;
-    return -1;
+    return 0;
 }
 
 int sigaction(int signum, const struct sigaction *act,
               struct sigaction *oldact)
 {
-    if (signum <= 0 || signum >= 32)
+    struct sigaction local;
+    const struct sigaction *use = act;
+    long r;
+
+    if (signum <= 0 || signum >= CSOS_SIGNAL_NSIG)
     {
         errno = EINVAL;
         return -1;
     }
-    if (oldact != NULL)
+    if (act != NULL)
     {
-        oldact->sa_handler = g_handlers[signum];
-        oldact->sa_mask.__val[0] = 0;
-        oldact->sa_mask.__val[1] = 0;
-        oldact->sa_flags = 0;
-        oldact->sa_restorer = NULL;
+        local = *act;
+        if (local.sa_restorer == NULL)
+            local.sa_restorer = __csos_sigreturn_restorer;
+        use = &local;
     }
-    if (act != NULL && act->sa_handler != NULL)
-        g_handlers[signum] = act->sa_handler;
+    r = sig_syscall3(SYS_SIGACTION, (long)signum, (long)use,
+                     (long)oldact);
+    if (r < 0)
+    {
+        errno = sig_ret_errno(r);
+        return -1;
+    }
     return 0;
 }
 
@@ -111,9 +143,13 @@ int sigdelset(sigset_t *set, int signum)
 
 int sigprocmask(int how, const sigset_t *set, sigset_t *oldset)
 {
-    (void)how;
-    (void)set;
-    if (oldset != NULL)
-        sigemptyset(oldset);
+    long r = sig_syscall3(SYS_SIGPROCMASK, (long)how, (long)set,
+                          (long)oldset);
+
+    if (r < 0)
+    {
+        errno = sig_ret_errno(r);
+        return -1;
+    }
     return 0;
 }

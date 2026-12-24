@@ -1,4 +1,5 @@
 #include <kernel/sched.h>
+#include <kernel/signal.h>
 #include <kernel/user.h>
 #include <kernel/memory/heap.h>
 #include <kernel/memory/pmm.h>
@@ -11,6 +12,7 @@
 #include <kernel/apic.h>
 #include <kernel/timer.h>
 #include <kernel/spinlock.h>
+#include <abi.h>
 
 #define SCHED_MAX_CPUS 256
 
@@ -386,14 +388,10 @@ void sched_block()
     spin_unlock_irqrestore(&g_sched_lock, flags);
 }
 
-void sched_wake_task(task_t *t)
+static void wake_task_locked(task_t *t)
 {
-    uint64_t flags;
-
     if (t == NULL || t->is_idle)
         return;
-
-    flags = spin_lock_irqsave(&g_sched_lock);
     if (t->state == TASK_SLEEPING)
     {
         task_t **pp = &g_sleep_head;
@@ -415,7 +413,57 @@ void sched_wake_task(task_t *t)
         if (!t->on_cpu)
             ready_enqueue((unsigned)t->cpu, t);
     }
+}
+
+void sched_wake_task(task_t *t)
+{
+    uint64_t flags;
+
+    if (t == NULL || t->is_idle)
+        return;
+
+    flags = spin_lock_irqsave(&g_sched_lock);
+    wake_task_locked(t);
     spin_unlock_irqrestore(&g_sched_lock, flags);
+}
+
+int sched_signal_send(int pid, int sig)
+{
+    task_t *t = NULL;
+    uint64_t flags;
+    int rc = -ESRCH;
+
+    if (sig < 0 || sig >= CSOS_SIGNAL_NSIG)
+        return -EINVAL;
+    if (pid <= 0)
+        return -ESRCH;
+
+    flags = spin_lock_irqsave(&g_sched_lock);
+    for (t = g_all_tasks; t != NULL; t = t->all_next)
+    {
+        if (t->pid == pid)
+            break;
+    }
+    if (t != NULL && !t->is_idle && t->pgdir != NULL)
+    {
+        if (sig == 0)
+        {
+            rc = 0;
+        }
+        else if (t->sig == NULL)
+        {
+            rc = -ENOMEM;
+        }
+        else
+        {
+            (void)__sync_fetch_and_or(&t->sig->pending,
+                                      1ULL << (unsigned)(sig - 1));
+            wake_task_locked(t);
+            rc = 0;
+        }
+    }
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return rc;
 }
 
 void sched_unblock(task_t *t)
@@ -523,7 +571,7 @@ void yield()
 
 void handler_yield(exception_frame_t *frame)
 {
-    (void)frame;
+    signal_deliver_current(frame, 0, 0);
 }
 
 task_t *task_alloc_fork(exception_frame_t *frame)
@@ -546,6 +594,12 @@ task_t *task_alloc_fork(exception_frame_t *frame)
     }
     kernel_memset(kstack, 0, (uint32_t)USER_KSTACK_SIZE);
     kernel_memset(t, 0, sizeof(*t));
+    if (signal_fork_task(t, parent) != 0)
+    {
+        kfree(t);
+        free_pages((uint64_t)(uintptr_t)kstack, USER_KSTACK_PAGES);
+        return NULL;
+    }
     fpu_save(parent->fpu);
     kernel_memcpy(t->fpu, parent->fpu, FPU_STATE_SIZE);
     f = (exception_frame_t *)(kstack + USER_KSTACK_SIZE - sizeof(*f));
@@ -569,6 +623,7 @@ void task_abort_fork(task_t *t)
 {
     if (t == NULL)
         return;
+    signal_release_task(t);
     user_mmap_release(t);
     user_img_release(t);
     if (t->kstack_page != NULL)
@@ -594,6 +649,7 @@ void task_enqueue(task_t *t)
 
 static void task_destroy(task_t *z)
 {
+    signal_release_task(z);
     user_mmap_release(z);
     user_img_release(z);
     if (z->pgdir != NULL)
@@ -626,7 +682,10 @@ const char *sched_task_image_name(task_t *t)
     return base;
 }
 
-void task_exit_current(int code)
+static void task_exit_finish(int wait_status, int code, int sig)
+    __attribute__((noreturn));
+
+static void task_exit_finish(int wait_status, int code, int sig)
 {
     task_t *cur = sched_current();
     task_t *parent;
@@ -641,25 +700,34 @@ void task_exit_current(int code)
     cur->state = TASK_ZOMBIE;
     /* 统一为 Linux 风格 wait status：正常退出为 exit_code << 8；
      * 用户态异常杀死的负退出码按 SIGSEGV(11) 信号终止表示。 */
-    if (code < 0)
-        cur->exit_code = 11 & 0x7f;
-    else
-        cur->exit_code = (code & 0xff) << 8;
+    cur->exit_code = wait_status;
 
     for (it = g_all_tasks; it != NULL; it = it->all_next)
         if (it->parent == cur)
             it->parent = (cur == g_init_task) ? NULL : g_init_task;
     parent = cur->parent;
-    if (parent != NULL && parent->wait_child)
+    if (parent != NULL)
     {
-        parent->wait_child = 0;
-        wake = parent;
+        if (parent->wait_child)
+        {
+            parent->wait_child = 0;
+            wake = parent;
+        }
+        if (parent->sig != NULL)
+        {
+            (void)__sync_fetch_and_or(&parent->sig->pending,
+                                      1ULL << (unsigned)(SIGCHLD - 1));
+            wake = parent;
+        }
     }
     spin_unlock_irqrestore(&g_sched_lock, flags);
 
     fd_table_cleanup(cur);
 
-    if (code == 0)
+    if (sig != 0)
+        log_failure("USER", "task '%s' pid=%d killed by signal %d\n",
+                    sched_task_image_name(cur), cur->pid, sig);
+    else if (code == 0)
         log_success("USER", "task '%s' pid=%d exit(%d)\n",
                     sched_task_image_name(cur), cur->pid, code);
     else
@@ -669,6 +737,26 @@ void task_exit_current(int code)
         sched_wake_task(wake);
     for (;;)
         yield();
+}
+
+void task_exit_current(int code)
+{
+    int wait_status;
+
+    if (code < 0)
+        wait_status = 11 & 0x7f;
+    else
+        wait_status = (code & 0xff) << 8;
+    task_exit_finish(wait_status, code, 0);
+}
+
+void task_exit_current_signal(int sig)
+{
+    int s = sig & 0x7f;
+
+    if (s == 0)
+        s = SIGKILL;
+    task_exit_finish(s, -s, s);
 }
 
 static task_t *wait_take_zombie(task_t *cur, int target_pid, int *has_child_out)

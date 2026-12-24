@@ -4,8 +4,10 @@
 #include <kernel/fs/vfs.h>
 #include <kernel/memory/heap.h>
 #include <kernel/poll.h>
+#include <kernel/sched.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
+#include <signal_abi.h>
 
 #define PTY_BUF_SIZE 4096u
 #define PTY_LINE_MAX 1024u
@@ -24,6 +26,7 @@ typedef struct pty_shared
     uint8_t line[PTY_LINE_MAX];
     uint32_t line_len;
     int eof_pending;
+    int fg_pid;
     int master_open;
     int slave_open;
     int refs;
@@ -232,6 +235,7 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
     uint64_t flags;
     const uint8_t *p = (const uint8_t *)buf;
     uint64_t i;
+    int sig_pid = 0;
 
     if (e == NULL || !e->is_master || (buf == NULL && len != 0))
         return VFS_ERR_INVAL;
@@ -271,6 +275,8 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
             sh->in_head = sh->in_tail;
             sh->in_count = 0;
             sh->eof_pending = 0;
+            if (sh->fg_pid > 0)
+                sig_pid = sh->fg_pid;
             pty_out_str_locked(sh, "^C\n");
         }
         else if (ch == 0x04u)
@@ -309,6 +315,8 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
         }
     }
     spin_unlock_irqrestore(&sh->lock, flags);
+    if (sig_pid > 0)
+        (void)sched_signal_send(sig_pid, SIGINT);
     poll_notify();
     return (int64_t)len;
 }
@@ -317,6 +325,7 @@ static int64_t pty_slave_read(vfs_file_t *f, void *buf, uint64_t len)
 {
     pty_end_t *e = (pty_end_t *)f->priv;
     pty_shared_t *sh;
+    task_t *cur;
     uint64_t flags;
     uint64_t n = 0;
     uint8_t *p = (uint8_t *)buf;
@@ -326,7 +335,10 @@ static int64_t pty_slave_read(vfs_file_t *f, void *buf, uint64_t len)
     if (len == 0)
         return 0;
     sh = e->sh;
+    cur = sched_current();
     flags = spin_lock_irqsave(&sh->lock);
+    if (cur != NULL && !cur->is_idle)
+        sh->fg_pid = cur->pid;
     if (sh->in_count == 0)
     {
         if (sh->eof_pending)
@@ -359,6 +371,7 @@ static int64_t pty_slave_write(vfs_file_t *f, const void *buf, uint64_t len)
 {
     pty_end_t *e = (pty_end_t *)f->priv;
     pty_shared_t *sh;
+    task_t *cur;
     uint64_t flags;
     uint64_t n = 0;
     const uint8_t *p = (const uint8_t *)buf;
@@ -368,7 +381,10 @@ static int64_t pty_slave_write(vfs_file_t *f, const void *buf, uint64_t len)
     if (len == 0)
         return 0;
     sh = e->sh;
+    cur = sched_current();
     flags = spin_lock_irqsave(&sh->lock);
+    if (cur != NULL && !cur->is_idle)
+        sh->fg_pid = cur->pid;
     if (sh->master_open == 0)
     {
         spin_unlock_irqrestore(&sh->lock, flags);

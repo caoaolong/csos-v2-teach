@@ -19,6 +19,8 @@ typedef enum task_state
     TASK_ZOMBIE,
 } task_state_t;
 
+struct signal_state;
+
 typedef struct task
 {
     uint64_t rsp;            /* 指向栈上 exception_frame_t */
@@ -50,6 +52,7 @@ typedef struct task
     uint8_t is_idle;       /* per-CPU idle，不进就绪队列 */
     uint8_t pinned;        /* 绑定 CPU：不允许被其他核窃取（用户任务用） */
     uint8_t cpu;           /* 所属就绪队列的 apic_id（最后运行核） */
+    struct signal_state *sig;
     fd_entry_t *fds[FD_MAX]; /* 本任务 fd 表（NULL=空闲；共享描述引用计数） */
     /* FPU/SSE 现场：上下文切换时 fxsave/fxrstor；必须 16 字节对齐 */
     uint8_t fpu[FPU_STATE_SIZE] __attribute__((aligned(16)));
@@ -90,6 +93,8 @@ void sched_unblock(task_t *t);
 /* 事件唤醒：兼容睡链驻留（wait 限期驻留）与 BLOCKED 两种等待形态 */
 void sched_wake_task(task_t *t);
 
+int sched_signal_send(int pid, int sig);
+
 task_t *task_alloc_fork(exception_frame_t *frame);
 
 /* fork 中途失败回滚（未入队）：释放 kstack + task */
@@ -104,6 +109,8 @@ const char *sched_task_image_name(task_t *t);
 
 /* 当前任务退出为僵尸，唤醒等待的父任务，不返回 */
 void task_exit_current(int code) __attribute__((noreturn));
+
+void task_exit_current_signal(int sig) __attribute__((noreturn));
 
 /* 回收一个已退出子任务：>0=pid；0=有子但无僵尸（调用方 yield 重试）；-1=无子 */
 int sched_wait_reap(int target_pid, int *pid_out, int *code_out, int nohang);

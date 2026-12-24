@@ -8,6 +8,7 @@
 #include <kernel/string.h>
 #include <kernel/syscall.h>
 #include <kernel/sched.h>
+#include <kernel/signal.h>
 #include <kernel/tss.h>
 #include <kernel/gfx/console.h>
 #include <kernel/fs/vfs.h>
@@ -555,6 +556,8 @@ void user_enter_init(const char *init_path)
     if (pgdir == NULL)
         user_halt("FATAL: init addr space alloc failed\n");
     self->pgdir = pgdir;
+    if (signal_init_task(self) != 0)
+        user_halt("FATAL: init signal state alloc failed\n");
     sched_set_init_task(self);
     vmm_switch_active(pgdir);
 
