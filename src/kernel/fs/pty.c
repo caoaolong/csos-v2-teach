@@ -237,7 +237,8 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
     uint64_t flags;
     const uint8_t *p = (const uint8_t *)buf;
     uint64_t i;
-    int sig_pgrp = 0;
+    int sig_int_pgrp = 0;
+    int sig_tstp_pgrp = 0;
 
     if (e == NULL || !e->is_master || (buf == NULL && len != 0))
         return VFS_ERR_INVAL;
@@ -278,8 +279,18 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
             sh->in_count = 0;
             sh->eof_pending = 0;
             if (sh->fg_pgrp > 0)
-                sig_pgrp = sh->fg_pgrp;
+                sig_int_pgrp = sh->fg_pgrp;
             pty_out_str_locked(sh, "^C\n");
+        }
+        else if (ch == 0x1Au)
+        {
+            sh->line_len = 0;
+            sh->in_head = sh->in_tail;
+            sh->in_count = 0;
+            sh->eof_pending = 0;
+            if (sh->fg_pgrp > 0)
+                sig_tstp_pgrp = sh->fg_pgrp;
+            pty_out_str_locked(sh, "^Z\n");
         }
         else if (ch == 0x04u)
         {
@@ -317,8 +328,10 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
         }
     }
     spin_unlock_irqrestore(&sh->lock, flags);
-    if (sig_pgrp > 0)
-        (void)sched_signal_send_pgrp(sig_pgrp, SIGINT, 0, SI_KERNEL);
+    if (sig_int_pgrp > 0)
+        (void)sched_signal_send_pgrp(sig_int_pgrp, SIGINT, 0, SI_KERNEL);
+    if (sig_tstp_pgrp > 0)
+        (void)sched_signal_send_pgrp(sig_tstp_pgrp, SIGTSTP, 0, SI_KERNEL);
     poll_notify();
     return (int64_t)len;
 }

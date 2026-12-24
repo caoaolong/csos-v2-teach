@@ -209,7 +209,7 @@ int main()
                 pfds[1].fd = cfd;
                 pfds[1].events = POLLIN;
                 pfds[1].revents = 0;
-                (void)poll(pfds, 2, 500);
+                (void)poll(pfds, 2, 50);
             }
         }
         continue;

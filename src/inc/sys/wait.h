@@ -17,6 +17,7 @@ extern "C" {
 #define WTERMSIG(s) ((s) & 0x7f)
 #define WIFSTOPPED(s) (((s) & 0xff) == 0x7f)
 #define WSTOPSIG(s) (((s) >> 8) & 0xff)
+#define WIFCONTINUED(s) ((s) == 0xffff)
 
 pid_t waitpid(pid_t pid, int *status, int options);
 

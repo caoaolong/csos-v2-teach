@@ -13,6 +13,7 @@
 #include <kernel/timer.h>
 #include <kernel/spinlock.h>
 #include <abi.h>
+#include <sys/wait.h>
 
 #define SCHED_MAX_CPUS 256
 
@@ -440,6 +441,55 @@ static void signal_mark_locked(task_t *t, int sig, int sender_pid,
                               1ULL << (unsigned)(sig - 1));
 }
 
+static void signal_clear_stop_pending_locked(task_t *t)
+{
+    uint64_t stop_mask;
+
+    if (t == NULL || t->sig == NULL)
+        return;
+    stop_mask = (1ULL << (SIGSTOP - 1)) | (1ULL << (SIGTSTP - 1));
+    (void)__sync_fetch_and_and(&t->sig->pending, ~stop_mask);
+    t->sig->pending_pid[SIGSTOP] = 0;
+    t->sig->pending_code[SIGSTOP] = 0;
+    t->sig->pending_status[SIGSTOP] = 0;
+    t->sig->pending_pid[SIGTSTP] = 0;
+    t->sig->pending_code[SIGTSTP] = 0;
+    t->sig->pending_status[SIGTSTP] = 0;
+}
+
+static int signal_parent_allows_job_notify(task_t *child)
+{
+    task_t *parent = child != NULL ? child->parent : NULL;
+
+    if (parent == NULL || parent->sig == NULL)
+        return 0;
+    return (parent->sig->actions[SIGCHLD].flags & SA_NOCLDSTOP) == 0;
+}
+
+static void signal_notify_parent_job_locked(task_t *child, int code,
+                                            int status)
+{
+    task_t *parent;
+    int notify;
+
+    if (child == NULL)
+        return;
+    parent = child->parent;
+    if (parent == NULL)
+        return;
+    notify = signal_parent_allows_job_notify(child);
+    if (notify)
+        signal_mark_locked(parent, SIGCHLD, child->pid, code, status);
+    if (parent->wait_child)
+    {
+        parent->wait_child = 0;
+        if (notify || parent->sig != NULL)
+            wake_task_locked(parent);
+    }
+    else if (notify)
+        wake_task_locked(parent);
+}
+
 static int signal_send_one_locked(task_t *t, int sig, int sender_pid,
                                   int code, int status)
 {
@@ -449,6 +499,39 @@ static int signal_send_one_locked(task_t *t, int sig, int sender_pid,
         return 0;
     if (t->sig == NULL)
         return -ENOMEM;
+
+    if (sig == SIGCONT)
+    {
+        /* SIGCONT 丢弃尚未投递的停止信号，并恢复被停止的任务 */
+        signal_clear_stop_pending_locked(t);
+        signal_mark_locked(t, sig, sender_pid, code, status);
+        if (t->state == TASK_STOPPED)
+        {
+            t->state = TASK_READY;
+            t->stop_signal = 0;
+            t->stop_reported = 0;
+            t->continued_event = 1;
+            if (!t->on_cpu)
+                ready_enqueue((unsigned)t->cpu, t);
+            signal_notify_parent_job_locked(t, CLD_CONTINUED, SIGCONT);
+        }
+        else
+        {
+            wake_task_locked(t);
+        }
+        return 0;
+    }
+
+    if (sig == SIGKILL && t->state == TASK_STOPPED)
+    {
+        /* 停止态收到 SIGKILL 必须重新入队执行终止路径 */
+        t->state = TASK_READY;
+        t->stop_signal = 0;
+        t->stop_reported = 0;
+        if (!t->on_cpu)
+            ready_enqueue((unsigned)t->cpu, t);
+    }
+
     signal_mark_locked(t, sig, sender_pid, code, status);
     wake_task_locked(t);
     return 0;
@@ -715,6 +798,47 @@ int sched_getsid(int pid)
     rc = t != NULL ? t->sid : -ESRCH;
     spin_unlock_irqrestore(&g_sched_lock, flags);
     return rc;
+}
+
+void sched_stop_current(int sig)
+{
+    task_t *cur = sched_current();
+    task_t *parent;
+    task_t *wake = NULL;
+    uint64_t flags;
+    int notify;
+
+    if (cur == NULL || cur->is_idle || cur->pgdir == NULL)
+        return;
+    if (sig != SIGSTOP && sig != SIGTSTP)
+        sig = SIGSTOP;
+    flags = spin_lock_irqsave(&g_sched_lock);
+    if (cur->state == TASK_ZOMBIE)
+    {
+        spin_unlock_irqrestore(&g_sched_lock, flags);
+        return;
+    }
+    cur->state = TASK_STOPPED;
+    cur->stop_signal = sig;
+    cur->stop_reported = 0;
+    parent = cur->parent;
+    if (parent != NULL)
+    {
+        notify = signal_parent_allows_job_notify(cur);
+        if (notify)
+        {
+            signal_mark_locked(parent, SIGCHLD, cur->pid, CLD_STOPPED, sig);
+            wake = parent;
+        }
+        if (parent->wait_child)
+        {
+            parent->wait_child = 0;
+            wake = parent;
+        }
+    }
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    if (wake != NULL)
+        sched_wake_task(wake);
 }
 
 void sched_alarm_tick(void)
@@ -1034,6 +1158,19 @@ void task_exit_current_signal(int sig)
     task_exit_finish(s, -s, s);
 }
 
+static int wait_child_matches(task_t *cur, task_t *it, int target_pid)
+{
+    if (it == NULL || it->parent != cur)
+        return 0;
+    if (target_pid > 0)
+        return it->pid == target_pid;
+    if (target_pid == 0)
+        return it->pgid == cur->pgid;
+    if (target_pid == -1)
+        return 1;
+    return it->pgid == -target_pid;
+}
+
 static task_t *wait_take_zombie(task_t *cur, int target_pid, int *has_child_out)
 {
     task_t *prev = NULL;
@@ -1043,23 +1180,8 @@ static task_t *wait_take_zombie(task_t *cur, int target_pid, int *has_child_out)
 
     for (it = g_all_tasks; it != NULL; prev = it, it = it->all_next)
     {
-        if (it->parent != cur)
+        if (!wait_child_matches(cur, it, target_pid))
             continue;
-        if (target_pid > 0)
-        {
-            if (it->pid != target_pid)
-                continue;
-        }
-        else if (target_pid == 0)
-        {
-            if (it->pgid != cur->pgid)
-                continue;
-        }
-        else if (target_pid < -1)
-        {
-            if (it->pgid != -target_pid)
-                continue;
-        }
         has_child = 1;
         if (it->state == TASK_ZOMBIE)
         {
@@ -1077,17 +1199,62 @@ static task_t *wait_take_zombie(task_t *cur, int target_pid, int *has_child_out)
     return z;
 }
 
-int sched_wait_reap(int target_pid, int *pid_out, int *code_out, int nohang)
+int sched_wait_reap(int target_pid, int options, int *pid_out, int *code_out)
 {
     task_t *cur = sched_current();
     task_t *z;
+    task_t *it;
     int has_child = 0;
+    int nohang = (options & WNOHANG) != 0;
+    int untraced = (options & WUNTRACED) != 0;
+    int continued = (options & WCONTINUED) != 0;
     uint64_t flags;
 
     if (cur == NULL || pid_out == NULL || code_out == NULL)
         return -1;
     flags = spin_lock_irqsave(&g_sched_lock);
     z = wait_take_zombie(cur, target_pid, &has_child);
+    if (z != NULL)
+    {
+        cur->wait_child = 0;
+        spin_unlock_irqrestore(&g_sched_lock, flags);
+        *pid_out = z->pid;
+        *code_out = z->exit_code;
+        task_destroy(z);
+        return *pid_out;
+    }
+    if (untraced)
+    {
+        for (it = g_all_tasks; it != NULL; it = it->all_next)
+        {
+            if (!wait_child_matches(cur, it, target_pid))
+                continue;
+            if (it->state != TASK_STOPPED || it->stop_reported)
+                continue;
+            it->stop_reported = 1;
+            cur->wait_child = 0;
+            *pid_out = it->pid;
+            *code_out = ((it->stop_signal & 0xff) << 8) | 0x7f;
+            spin_unlock_irqrestore(&g_sched_lock, flags);
+            return *pid_out;
+        }
+    }
+    if (continued)
+    {
+        for (it = g_all_tasks; it != NULL; it = it->all_next)
+        {
+            if (!wait_child_matches(cur, it, target_pid))
+                continue;
+            if (!it->continued_event)
+                continue;
+            it->continued_event = 0;
+            cur->wait_child = 0;
+            *pid_out = it->pid;
+            *code_out = 0xffff;
+            spin_unlock_irqrestore(&g_sched_lock, flags);
+            return *pid_out;
+        }
+    }
     if (z == NULL)
     {
         if (!has_child)
@@ -1108,13 +1275,6 @@ int sched_wait_reap(int target_pid, int *pid_out, int *code_out, int nohang)
         spin_unlock_irqrestore(&g_sched_lock, flags);
         return 0;
     }
-    cur->wait_child = 0;
-    spin_unlock_irqrestore(&g_sched_lock, flags);
-
-    *pid_out = z->pid;
-    *code_out = z->exit_code;
-    task_destroy(z);
-    return *pid_out;
 }
 
 void sched_set_init_task(task_t *t)

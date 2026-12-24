@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
+#include <signal.h>
 #include "pty.h"
 
 char g_line[SHELL_MAX_LINE + 1];
@@ -41,11 +42,38 @@ int g_last_exit;
 static int g_child_pid = -1;
 static int g_child_master = -1;
 
+#define SHELL_MAX_JOBS 8
+
+typedef enum shell_job_state
+{
+    SHELL_JOB_FREE = 0,
+    SHELL_JOB_RUNNING,
+    SHELL_JOB_STOPPED
+} shell_job_state_t;
+
+typedef struct shell_job
+{
+    int used;
+    int id;
+    int pid;
+    int pgrp;
+    int master;
+    shell_job_state_t state;
+    int foreground;
+    int stop_status;
+    char cmd[SHELL_MAX_LINE + 1];
+} shell_job_t;
+
+static shell_job_t g_jobs[SHELL_MAX_JOBS];
+static int g_next_job_id = 1;
+static char g_cmd_text[SHELL_MAX_LINE + 1];
+
 #define SHELL_DEFAULT_PATH \
     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 static const char *const g_shell_builtins[] = {
-    "help", "echo", "clear", "pid", "pwd", "cd", "exit", "export", "unset"
+    "help", "echo", "clear", "pid", "pwd", "cd", "exit", "export", "unset",
+    "jobs", "fg", "bg"
 };
 #define SHELL_BUILTIN_COUNT \
     (sizeof(g_shell_builtins) / sizeof(g_shell_builtins[0]))
@@ -597,6 +625,132 @@ static int shell_put_int(long v, int out_fd)
     return shell_out_puts(out_fd, buf);
 }
 
+static int shell_job_free_slot(void)
+{
+    int i;
+
+    for (i = 0; i < SHELL_MAX_JOBS; i++)
+    {
+        if (!g_jobs[i].used)
+            return i;
+    }
+    return -1;
+}
+
+static shell_job_t *shell_job_alloc(void)
+{
+    int slot = shell_job_free_slot();
+    shell_job_t *j;
+
+    if (slot < 0)
+        return NULL;
+    j = &g_jobs[slot];
+    memset(j, 0, sizeof(*j));
+    j->used = 1;
+    j->master = -1;
+    j->id = g_next_job_id++;
+    return j;
+}
+
+static void shell_job_free(shell_job_t *j)
+{
+    if (j == NULL || !j->used)
+        return;
+    if (j->master >= 0)
+        close(j->master);
+    memset(j, 0, sizeof(*j));
+    j->master = -1;
+}
+
+static shell_job_t *shell_job_by_pid(int pid)
+{
+    int i;
+
+    for (i = 0; i < SHELL_MAX_JOBS; i++)
+    {
+        if (g_jobs[i].used && g_jobs[i].pid == pid)
+            return &g_jobs[i];
+    }
+    return NULL;
+}
+
+static shell_job_t *shell_job_by_id(int id)
+{
+    int i;
+
+    for (i = 0; i < SHELL_MAX_JOBS; i++)
+    {
+        if (g_jobs[i].used && g_jobs[i].id == id)
+            return &g_jobs[i];
+    }
+    return NULL;
+}
+
+static shell_job_t *shell_job_pick(const char *spec)
+{
+    int i;
+    int best = -1;
+    int id = 0;
+    const char *p = spec;
+
+    if (p == NULL || p[0] == '\0')
+        p = NULL;
+    if (p != NULL && p[0] == '%')
+        p++;
+    if (p != NULL && p[0] == '\0')
+        p = NULL;
+    if (p != NULL && (p[0] == '+' || p[0] == '-'))
+    {
+        if (p[0] == '+' && p[1] == '\0')
+            p = NULL;
+        else
+            return NULL;
+    }
+    if (p == NULL)
+    {
+        for (i = 0; i < SHELL_MAX_JOBS; i++)
+        {
+            if (g_jobs[i].used && g_jobs[i].id > best)
+                best = g_jobs[i].id;
+        }
+        return best > 0 ? shell_job_by_id(best) : NULL;
+    }
+    while (*p >= '0' && *p <= '9')
+    {
+        id = id * 10 + (*p - '0');
+        p++;
+    }
+    if (id <= 0 || *p != '\0')
+        return NULL;
+    return shell_job_by_id(id);
+}
+
+static void shell_job_print(const shell_job_t *j, const char *state, int out_fd)
+{
+    if (j == NULL)
+        return;
+    if (out_fd >= 0)
+    {
+        shell_out_puts(out_fd, "[");
+        shell_put_int(j->id, out_fd);
+        shell_out_puts(out_fd, "]+ ");
+        shell_out_puts(out_fd, state);
+        shell_out_puts(out_fd, "  ");
+        shell_out_puts(out_fd, j->cmd);
+        shell_out_putc(out_fd, '\n');
+    }
+    else
+    {
+        (void)terminal_puts("[");
+        (void)shell_put_int(j->id, -1);
+        (void)terminal_puts("]+ ");
+        (void)terminal_puts(state);
+        (void)terminal_puts("  ");
+        (void)terminal_puts(j->cmd);
+        (void)terminal_putc('\n');
+    }
+}
+
 static int shell_append_char(char *out, unsigned long cap,
                              unsigned long *len, char c)
 {
@@ -1001,6 +1155,12 @@ static int shell_run_external(int argc)
     int fd;
 
     (void)argc;
+    if (shell_job_free_slot() < 0)
+    {
+        if (terminal_puts("jobs: table full\n") != 0)
+            return -1;
+        return shell_prompt();
+    }
     if (pty_open(fds) != 0)
     {
         if (terminal_puts("pty failed\n") != 0)
@@ -1084,6 +1244,21 @@ static int shell_run_external(int argc)
 
         (void)ioctl(fds[0], TIOCSPGRP, &fg_pgrp);
     }
+    {
+        shell_job_t *j = shell_job_alloc();
+
+        if (j != NULL)
+        {
+            j->pid = (int)pid;
+            j->pgrp = (int)pid;
+            j->master = fds[0];
+            j->state = SHELL_JOB_RUNNING;
+            j->foreground = 1;
+            j->stop_status = 0;
+            memcpy(j->cmd, g_cmd_text, sizeof(j->cmd));
+            j->cmd[SHELL_MAX_LINE] = '\0';
+        }
+    }
     g_child_master = fds[0];
     g_child_pid = (int)pid;
     return 0;
@@ -1094,63 +1269,135 @@ int shell_child_fd(void)
     return g_child_master;
 }
 
-int shell_child_tick(void)
+static int shell_job_drain(shell_job_t *j, int show)
 {
-    int eof = 0;
-
-    if (g_child_master < 0)
-        return 0;
     for (;;)
     {
-        ssize_t n = read(g_child_master, g_cap, sizeof(g_cap));
+        ssize_t n = read(j->master, g_cap, sizeof(g_cap));
 
         if (n > 0)
         {
             unsigned long k;
 
-            if (terminal_batch_begin() != 0)
-                return -1;
-            for (k = 0; k < (unsigned long)n; k++)
+            if (show)
             {
-                if (terminal_putc((char)g_cap[k]) != 0)
-                {
-                    (void)terminal_batch_end();
+                if (terminal_batch_begin() != 0)
                     return -1;
+                for (k = 0; k < (unsigned long)n; k++)
+                {
+                    if (terminal_putc((char)g_cap[k]) != 0)
+                    {
+                        (void)terminal_batch_end();
+                        return -1;
+                    }
                 }
+                if (terminal_batch_end() != 0)
+                    return -1;
             }
-            if (terminal_batch_end() != 0)
-                return -1;
             continue;
         }
         if (n == 0)
-        {
-            eof = 1;
-            break;
-        }
+            return 1;
         if (errno == EINTR)
             continue;
         if (errno == EAGAIN)
-            break;
-        eof = 1;
-        break;
+            return 0;
+        return 1;
     }
-    if (eof)
-    {
-        int st = 0;
+}
 
-        if (g_child_master >= 0)
-        {
-            close(g_child_master);
-            g_child_master = -1;
-        }
-        if (g_child_pid > 0)
-        {
-            waitpid(g_child_pid, &st, 0);
-            g_child_pid = -1;
-        }
-        g_last_exit = st;
-        if (terminal_putc('\n') != 0)
+int shell_child_tick(void)
+{
+    int i;
+    int prompt = 0;
+    int fg_done = 0;
+    int fg_status = g_last_exit;
+
+    for (i = 0; i < SHELL_MAX_JOBS; i++)
+    {
+        shell_job_t *j = &g_jobs[i];
+        int eof;
+        int st = 0;
+        pid_t r;
+
+        if (!j->used || j->master < 0)
+            continue;
+        eof = shell_job_drain(j, j->foreground);
+        if (eof < 0)
             return -1;
+        r = waitpid(j->pid, &st, WNOHANG | WUNTRACED);
+        if (r == j->pid)
+        {
+            if (WIFSTOPPED(st))
+            {
+                if (j->foreground)
+                {
+                    int shell_pgrp = (int)getpgrp();
+
+                    if (shell_job_drain(j, 1) < 0)
+                        return -1;
+                    (void)ioctl(j->master, TIOCSPGRP, &shell_pgrp);
+                    j->foreground = 0;
+                    j->state = SHELL_JOB_STOPPED;
+                    j->stop_status = st;
+                    g_child_master = -1;
+                    g_child_pid = -1;
+                    shell_job_print(j, "Stopped", -1);
+                    prompt = 1;
+                }
+                else
+                {
+                    j->state = SHELL_JOB_STOPPED;
+                    j->stop_status = st;
+                }
+                continue;
+            }
+            if (j->foreground)
+            {
+                if (shell_job_drain(j, 1) < 0)
+                    return -1;
+                fg_done = 1;
+                fg_status = st;
+                g_child_master = -1;
+                g_child_pid = -1;
+                shell_job_free(j);
+                if (terminal_putc('\n') != 0)
+                    return -1;
+                prompt = 1;
+            }
+            else
+            {
+                shell_job_free(j);
+            }
+            continue;
+        }
+        if (eof && j->foreground)
+        {
+            pid_t w;
+
+            do
+            {
+                w = waitpid(j->pid, &st, 0);
+            } while (w < 0 && errno == EINTR);
+            if (w == j->pid)
+            {
+                fg_done = 1;
+                fg_status = st;
+            }
+            if (shell_job_drain(j, 1) < 0)
+                return -1;
+            g_child_master = -1;
+            g_child_pid = -1;
+            shell_job_free(j);
+            if (terminal_putc('\n') != 0)
+                return -1;
+            prompt = 1;
+        }
+    }
+    if (prompt)
+    {
+        if (fg_done)
+            g_last_exit = fg_status;
         return shell_prompt();
     }
     return 0;
@@ -1253,13 +1500,97 @@ static int shell_builtin_unset(int argc)
     return 0;
 }
 
+static int shell_builtin_jobs(int out_fd)
+{
+    int id;
+    int any = 0;
+
+    for (id = 1; id < g_next_job_id; id++)
+    {
+        shell_job_t *j = shell_job_by_id(id);
+
+        if (j == NULL)
+            continue;
+        shell_job_print(j, j->state == SHELL_JOB_STOPPED ? "Stopped"
+                                                         : "Running",
+                        out_fd);
+        any = 1;
+    }
+    if (!any)
+        return shell_out_puts(out_fd, "no jobs\n");
+    return 0;
+}
+
+static int shell_builtin_fg(int argc, int out_fd)
+{
+    shell_job_t *j = shell_job_pick(argc > 1 ? g_argv[1] : NULL);
+    int fg;
+    int i;
+
+    if (j == NULL)
+    {
+        if (shell_out_puts(out_fd, "fg: no such job\n") != 0)
+            return -1;
+        return 0;
+    }
+    for (i = 0; i < SHELL_MAX_JOBS; i++)
+    {
+        if (g_jobs[i].used)
+            g_jobs[i].foreground = 0;
+    }
+    fg = j->pgrp;
+    if (ioctl(j->master, TIOCSPGRP, &fg) != 0)
+    {
+        if (shell_out_puts(out_fd, "fg: cannot set foreground pgrp\n") != 0)
+            return -1;
+        return 0;
+    }
+    j->foreground = 1;
+    j->state = SHELL_JOB_RUNNING;
+    g_child_master = j->master;
+    g_child_pid = j->pid;
+    if (kill(-j->pgrp, SIGCONT) != 0)
+    {
+        if (shell_out_puts(out_fd, "fg: cannot continue job\n") != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int shell_builtin_bg(int argc, int out_fd)
+{
+    shell_job_t *j = shell_job_pick(argc > 1 ? g_argv[1] : NULL);
+
+    if (j == NULL || j->foreground)
+    {
+        if (shell_out_puts(out_fd, "bg: no such job\n") != 0)
+            return -1;
+        return 0;
+    }
+    if (kill(-j->pgrp, SIGCONT) != 0 && j->state != SHELL_JOB_RUNNING)
+    {
+        if (shell_out_puts(out_fd, "bg: cannot continue job\n") != 0)
+            return -1;
+        return 0;
+    }
+    j->state = SHELL_JOB_RUNNING;
+    if (shell_out_puts(out_fd, "[") != 0 ||
+        shell_put_int(j->id, out_fd) != 0 ||
+        shell_out_puts(out_fd, "]+ ") != 0 ||
+        shell_out_puts(out_fd, j->cmd) != 0 ||
+        shell_out_puts(out_fd, " &\n") != 0)
+        return -1;
+    return 0;
+}
+
 static int shell_run_line(void)
 {
     static const char help_text[] =
-        "builtins: help echo clear pid cd pwd exit export unset\n"
+        "builtins: help echo clear pid cd pwd exit export unset jobs fg bg\n"
         "run: PATH commands (e.g. gcc ls cat), or /abs/path\n"
         "redir: > file, >> file, < file; quotes: 'literal' \"$VAR\"\n"
         "env: export NAME=value, unset NAME, $NAME expansion\n"
+        "jobs: ctrl+z stops foreground job, fg/bg resumes it, jobs lists\n"
         "keys: up/down hist, left/right, ctrl+a/e/u, tab complete\n";
     int argc;
     int out_fd = -1;
@@ -1272,6 +1603,7 @@ static int shell_run_line(void)
     if (g_line_len == 0)
         return shell_prompt();
     g_line[g_line_len] = '\0';
+    memcpy(g_cmd_text, g_line, g_line_len + 1);
     hist_push();
     g_hist_idx = -1;
     argc = shell_parse();
@@ -1403,6 +1735,18 @@ static int shell_run_line(void)
     {
         rc = shell_builtin_unset(argc);
     }
+    else if (strcmp(g_argv[0], "jobs") == 0)
+    {
+        rc = shell_builtin_jobs(out_fd);
+    }
+    else if (strcmp(g_argv[0], "fg") == 0)
+    {
+        rc = shell_builtin_fg(argc, out_fd);
+    }
+    else if (strcmp(g_argv[0], "bg") == 0)
+    {
+        rc = shell_builtin_bg(argc, out_fd);
+    }
 
     if (out_fd >= 0)
     {
@@ -1411,6 +1755,8 @@ static int shell_run_line(void)
     }
     if (rc != 0)
         return -1;
+    if (g_child_master >= 0)
+        return 0;
     return shell_prompt();
 }
 

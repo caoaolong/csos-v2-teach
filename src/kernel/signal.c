@@ -234,8 +234,6 @@ static int signal_default_ignored(int sig)
     {
     case SIGCHLD:
     case SIGCONT:
-    case SIGSTOP:
-    case SIGTSTP:
         return 1;
     default:
         return 0;
@@ -413,6 +411,8 @@ int signal_deliver_current(exception_frame_t *frame, uint64_t syscall_num,
     cur = sched_current();
     if (cur == NULL || cur->is_idle || cur->pgdir == NULL || cur->sig == NULL)
         return 0;
+    if (cur->state == TASK_STOPPED)
+        return 0;
 
     for (;;)
     {
@@ -441,6 +441,11 @@ int signal_deliver_current(exception_frame_t *frame, uint64_t syscall_num,
         {
             if (signal_default_ignored(sig))
                 continue;
+            if (sig == SIGSTOP || sig == SIGTSTP)
+            {
+                sched_stop_current(sig);
+                return 0;
+            }
             task_exit_current_signal(sig);
         }
         if (signal_setup_handler(cur, frame, sig, &action, syscall_num,

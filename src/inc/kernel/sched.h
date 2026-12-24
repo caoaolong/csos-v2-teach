@@ -16,6 +16,7 @@ typedef enum task_state
     TASK_READY = 0,
     TASK_SLEEPING,
     TASK_BLOCKED,
+    TASK_STOPPED,
     TASK_ZOMBIE,
 } task_state_t;
 
@@ -33,20 +34,23 @@ typedef struct task
     int pid;          /* 0=idle，1=init 起 */
     struct task *parent;
     int pgid;
-    int sid;     /* fork 父任务；init/内核任务为 NULL */
-    uint64_t *pgdir;         /* 用户地址空间顶级表；内核任务为 NULL（用 master） */
+    int sid;         /* fork 父任务；init/内核任务为 NULL */
+    uint64_t *pgdir; /* 用户地址空间顶级表；内核任务为 NULL（用 master） */
     /* ---- 需求分页的映像资源（定义与管理函数见 kernel/user.h） ---- */
-    struct img_seg *img_segs; /* ELF LOAD 段表（执行期间常驻）；NULL=未装需求分页映像 */
-    uint32_t img_seg_count;   /* 段表项数 */
-    char *img_path;           /* 映像路径（kmalloc 副本）；缺页时据此懒打开句柄 */
-    struct vfs_file *img_file; /* 打开的映像句柄；fork 时不传子（子为 NULL，待自开） */
-    uint64_t heap_base;      /* 用户堆下界（映像+固定栈页之上，按页对齐，只增不减直到 exec） */
-    uint64_t heap_brk;       /* 用户堆当前顶；已映射 == [heap_base, ALIGN_UP(heap_brk)) */
+    struct img_seg *img_segs;         /* ELF LOAD 段表（执行期间常驻）；NULL=未装需求分页映像 */
+    uint32_t img_seg_count;           /* 段表项数 */
+    char *img_path;                   /* 映像路径（kmalloc 副本）；缺页时据此懒打开句柄 */
+    struct vfs_file *img_file;        /* 打开的映像句柄；fork 时不传子（子为 NULL，待自开） */
+    uint64_t heap_base;               /* 用户堆下界（映像+固定栈页之上，按页对齐，只增不减直到 exec） */
+    uint64_t heap_brk;                /* 用户堆当前顶；已映射 == [heap_base, ALIGN_UP(heap_brk)) */
     struct mmap_region *mmap_regions; /* mmap 区域链表（按 start 排序） */
-    void *kstack_page;       /* 用户任务的内核栈页（含 trap 帧） */
+    void *kstack_page;                /* 用户任务的内核栈页（含 trap 帧） */
     uint64_t kstack_top;
-    int exit_code;  /* ZOMBIE 时有效 */
-    int wait_child; /* wait 中阻塞，子退出时被唤醒 */
+    int exit_code;       /* ZOMBIE 时有效 */
+    int wait_child;      /* wait 中阻塞，子退出时被唤醒 */
+    int stop_signal;     /* TASK_STOPPED 时的停止信号 */
+    int stop_reported;   /* 停止事件是否已被父进程 wait 消费 */
+    int continued_event; /* SIGCONT 恢复后待消费的 WCONTINUED 事件 */
     uint64_t alarm_at_ms;
     task_state_t state;
     uint64_t wake_jiffies; /* state==SLEEPING 时的唤醒时刻 */
@@ -126,7 +130,8 @@ void task_exit_current(int code) __attribute__((noreturn));
 void task_exit_current_signal(int sig) __attribute__((noreturn));
 
 /* 回收一个已退出子任务：>0=pid；0=有子但无僵尸（调用方 yield 重试）；-1=无子 */
-int sched_wait_reap(int target_pid, int *pid_out, int *code_out, int nohang);
+void sched_stop_current(int sig);
+int sched_wait_reap(int target_pid, int options, int *pid_out, int *code_out);
 
 /* 标记 init 任务（pid 固定 1，孤儿的 reparent 目标） */
 void sched_set_init_task(task_t *t);

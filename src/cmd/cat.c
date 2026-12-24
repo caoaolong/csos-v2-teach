@@ -20,6 +20,8 @@ static int cat_fd(int fd)
             break;
         if (n < 0)
         {
+            if (errno == EINTR)
+                continue;
             printf("cat: read failed\n");
             return -1;
         }
@@ -29,7 +31,11 @@ static int cat_fd(int fd)
                            (unsigned long)n - off);
 
             if (w <= 0)
+            {
+                if (w < 0 && errno == EINTR)
+                    continue;
                 return -1;
+            }
             off += (unsigned long)w;
         }
     }

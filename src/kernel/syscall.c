@@ -1210,7 +1210,7 @@ static void do_sys_wait(exception_frame_t *frame)
     }
     for (;;)
     {
-        int r = sched_wait_reap(target_pid, &pid, &code, nohang);
+        int r = sched_wait_reap(target_pid, options, &pid, &code);
 
         if (r < 0)
         {
@@ -2983,4 +2983,7 @@ void handler_syscall(exception_frame_t *frame)
     }
     interrupted = frame->rax == (uint64_t)(int64_t)-EINTR;
     signal_deliver_current(frame, num, interrupted);
+    if (sched_current() != NULL &&
+        sched_current()->state == TASK_STOPPED)
+        yield();
 }
