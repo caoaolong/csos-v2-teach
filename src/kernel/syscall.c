@@ -3,6 +3,7 @@
 #include <kernel/kernel_layout.h>
 #include <kernel/serial.h>
 #include <kernel/syscall.h>
+#include <kernel/acpi.h>
 #include <kernel/timer.h>
 #include <abi.h>
 #include <dirent.h>
@@ -287,6 +288,15 @@ static void do_sys_sigreturn(exception_frame_t *frame)
 {
     if (signal_do_sigreturn(frame) != 0)
         task_exit_current_signal(SIGSEGV);
+}
+
+static void do_sys_hwinfo(exception_frame_t *frame)
+{
+    uint64_t caps = 0;
+
+    if (acpi_has_battery())
+        caps |= HWINFO_CAP_BATTERY;
+    frame->rax = caps;
 }
 
 static void do_sys_mkfifo(exception_frame_t *frame)
@@ -2686,7 +2696,7 @@ static void do_sys_power(exception_frame_t *frame)
         __asm__ volatile("hlt");
 }
 
-static const sys_fn_t g_sys_table[SYS_SIGRETURN + 1] = {
+static const sys_fn_t g_sys_table[SYS_HWINFO + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2758,6 +2768,7 @@ static const sys_fn_t g_sys_table[SYS_SIGRETURN + 1] = {
     [SYS_SIGACTION] = do_sys_sigaction,
     [SYS_SIGPROCMASK] = do_sys_sigprocmask,
     [SYS_SIGRETURN] = do_sys_sigreturn,
+    [SYS_HWINFO] = do_sys_hwinfo,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

@@ -237,6 +237,22 @@ void start_btn_rect(comp_rect_t *r);
 int start_btn_hit(uint32_t x, uint32_t y);
 void ime_btn_rect(comp_rect_t *r);
 int ime_btn_hit(uint32_t x, uint32_t y);
+void clock_btn_rect(comp_rect_t *r);
+int clock_btn_hit(uint32_t x, uint32_t y);
+long comp_local_wall_time(void);
+
+#define TRAY_BTN_CHEVRON 0
+#define TRAY_BTN_LANG 1
+#define TRAY_BTN_IME 2
+#define TRAY_BTN_WIFI 3
+#define TRAY_BTN_VOLUME 4
+#define TRAY_BTN_BATTERY 5
+#define TRAY_BTN_COUNT 6
+void tray_btn_rect(int id, comp_rect_t *r);
+int tray_btn_hit(int id, uint32_t x, uint32_t y);
+void tray_toggle_volume(void);
+int tray_volume_muted(void);
+
 void taskbar_tick(void);
 void comp_set_timezone(int minutes);
 extern cs_button_t g_settings_btn;

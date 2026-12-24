@@ -77,4 +77,7 @@ void init_acpi(boot_info_t *boot);
 
 const madt_info_t *acpi_madt();
 
+/* ACPI 命名空间/DSDT/SSDT 中是否存在电池设备（PNP0C0A） */
+int acpi_has_battery(void);
+
 #endif

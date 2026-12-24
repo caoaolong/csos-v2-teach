@@ -1,4 +1,5 @@
 #include "comp.h"
+#include "calendar.h"
 #include "cursor.h"
 #include "desktop.h"
 #include "frame.h"
@@ -212,6 +213,15 @@ int poll_mouse(int mfd)
                         mhave = 1;
                         continue;
                     }
+                    if (calendar_active())
+                    {
+                        (void)calendar_on_click(g_cx, g_cy);
+                        g_menu_capture_buttons |= 0x01u;
+                        repaint_taskbar();
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
                     if (startmenu_active())
                     {
                         (void)startmenu_on_click(g_cx, g_cy);
@@ -306,6 +316,41 @@ int poll_mouse(int mfd)
                     else if (ime_btn_hit(g_cx, g_cy))
                     {
                         ime_toggle();
+                        repaint_taskbar();
+                        g_menu_capture_buttons |= 0x01u;
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
+                    else if (tray_btn_hit(TRAY_BTN_VOLUME, g_cx, g_cy))
+                    {
+                        tray_toggle_volume();
+                        repaint_taskbar();
+                        g_menu_capture_buttons |= 0x01u;
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
+                    else if (tray_btn_hit(TRAY_BTN_CHEVRON, g_cx, g_cy))
+                    {
+                        menu_open_taskbar(g_cx, g_cy);
+                        g_menu_capture_buttons |= 0x01u;
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
+                    else if (tray_btn_hit(TRAY_BTN_WIFI, g_cx, g_cy) ||
+                             tray_btn_hit(TRAY_BTN_LANG, g_cx, g_cy) ||
+                             tray_btn_hit(TRAY_BTN_BATTERY, g_cx, g_cy))
+                    {
+                        g_menu_capture_buttons |= 0x01u;
+                        swallow_evs = 1;
+                        mhave = 1;
+                        continue;
+                    }
+                    else if (clock_btn_hit(g_cx, g_cy))
+                    {
+                        calendar_toggle();
                         repaint_taskbar();
                         g_menu_capture_buttons |= 0x01u;
                         swallow_evs = 1;
@@ -554,6 +599,11 @@ int poll_mouse(int mfd)
                         ime_cancel_composition();
                         repaint_taskbar();
                     }
+                    if (calendar_active())
+                    {
+                        calendar_close();
+                        repaint_taskbar();
+                    }
                     if (desktop_rename_active())
                     {
                         (void)desktop_rename_commit();
@@ -672,6 +722,11 @@ int poll_mouse(int mfd)
                 (void)startmenu_on_motion(g_cx, g_cy);
                 swallow_evs = 1;
             }
+            else if (calendar_active())
+            {
+                (void)calendar_on_motion(g_cx, g_cy);
+                swallow_evs = 1;
+            }
             else if (g_menu_capture_buttons != 0)
             {
                 swallow_evs = 1;
@@ -722,7 +777,8 @@ int poll_mouse(int mfd)
         }
     }
     if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
-        g_menu_capture_buttons == 0 && !g_desk_dragging && !g_desk_band_active)
+        !calendar_active() && g_menu_capture_buttons == 0 &&
+        !g_desk_dragging && !g_desk_band_active)
     {
         cs_window_t *hw = hit_top(g_cx, g_cy);
 
@@ -742,7 +798,8 @@ int poll_mouse(int mfd)
         }
     }
     if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
-        !g_desk_dragging && !g_desk_band_active && !desktop_rename_active())
+        !calendar_active() && !g_desk_dragging && !g_desk_band_active &&
+        !desktop_rename_active())
     {
         long sig = frame_hot_sig();
 
@@ -902,6 +959,19 @@ int poll_keyboard(int kfd)
                 swallow = 1;
                 continue;
             }
+        }
+        if (kevs[i].type == INPUT_EV_KEY && calendar_active())
+        {
+            if (kevs[i].value == INPUT_KEY_PRESS)
+                g_menu_captured_key = kevs[i].code;
+            else if (kevs[i].code == g_menu_captured_key)
+                g_menu_captured_key = 0;
+            (void)calendar_on_key(kevs[i].code, kevs[i].value);
+            if (!calendar_active())
+                ime_cancel_composition();
+            repaint_taskbar();
+            swallow = 1;
+            continue;
         }
         if (kevs[i].type == INPUT_EV_KEY && startmenu_active())
         {

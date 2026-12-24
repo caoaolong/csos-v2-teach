@@ -63,6 +63,7 @@ typedef struct madt_lapic_addr_override
 
 static madt_info_t g_madt;
 static int g_madt_ready;
+static int g_acpi_battery;
 
 const madt_info_t *acpi_madt()
 {
@@ -270,6 +271,99 @@ static void dump_madt()
     }
 }
 
+static int acpi_table_contains(const acpi_sdt_header_t *hdr,
+                               const char *needle, uint32_t nlen)
+{
+    const uint8_t *p = (const uint8_t *)hdr;
+    uint32_t len;
+    uint32_t i;
+    uint32_t j;
+
+    if (hdr == NULL || needle == NULL || nlen == 0)
+        return 0;
+    len = hdr->length;
+    if (len < sizeof(acpi_sdt_header_t) || len > 64u * 1024u * 1024u)
+        return 0;
+    for (i = (uint32_t)sizeof(acpi_sdt_header_t); i + nlen <= len; i++)
+    {
+        for (j = 0; j < nlen; j++)
+        {
+            if (p[i + j] != (uint8_t)needle[j])
+                break;
+        }
+        if (j == nlen)
+            return 1;
+    }
+    return 0;
+}
+
+static int acpi_scan_battery_tables(const acpi_sdt_header_t *root,
+                                    int use64)
+{
+    uint32_t n;
+    uint32_t i;
+    uint32_t hdr_len = (uint32_t)sizeof(acpi_sdt_header_t);
+
+    if (root == NULL || root->length < hdr_len)
+        return 0;
+    n = (root->length - hdr_len) / (use64 ? 8u : 4u);
+    for (i = 0; i < n; i++)
+    {
+        const acpi_sdt_header_t *hdr;
+
+        if (use64)
+        {
+            const uint64_t *entries =
+                (const uint64_t *)((const uint8_t *)root + hdr_len);
+
+            hdr = (const acpi_sdt_header_t *)(uintptr_t)entries[i];
+        }
+        else
+        {
+            const uint32_t *entries =
+                (const uint32_t *)((const uint8_t *)root + hdr_len);
+
+            hdr = (const acpi_sdt_header_t *)(uintptr_t)entries[i];
+        }
+        if (hdr == NULL)
+            continue;
+        if (sdt_sig_eq(hdr, "DSDT") || sdt_sig_eq(hdr, "SSDT"))
+        {
+            if (acpi_table_contains(hdr, "PNP0C0A", 7))
+                return 1;
+        }
+        else if (sdt_sig_eq(hdr, "FACP") && hdr->length >= 44u)
+        {
+            uint32_t dsdt = 0;
+
+            kernel_memcpy(&dsdt, (const uint8_t *)hdr + 40, sizeof(dsdt));
+            if (dsdt != 0 &&
+                acpi_table_contains(
+                    (const acpi_sdt_header_t *)(uintptr_t)dsdt,
+                    "PNP0C0A", 7))
+                return 1;
+            if (hdr->length >= 148u)
+            {
+                uint64_t xdsdt = 0;
+
+                kernel_memcpy(&xdsdt, (const uint8_t *)hdr + 140,
+                              sizeof(xdsdt));
+                if (xdsdt != 0 &&
+                    acpi_table_contains(
+                        (const acpi_sdt_header_t *)(uintptr_t)xdsdt,
+                        "PNP0C0A", 7))
+                    return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int acpi_has_battery(void)
+{
+    return g_acpi_battery;
+}
+
 void init_acpi(boot_info_t *boot)
 {
     const acpi_rsdp_t *rsdp;
@@ -326,5 +420,25 @@ void init_acpi(boot_info_t *boot)
 
     parse_madt_entries((const acpi_madt_t *)madt_hdr);
     g_madt_ready = 1;
+
+    g_acpi_battery = 0;
+    if (rsdp->revision >= 2 && rsdp->xsdt_address != 0)
+    {
+        const acpi_sdt_header_t *xsdt =
+            (const acpi_sdt_header_t *)(uintptr_t)rsdp->xsdt_address;
+
+        if (sdt_sig_eq(xsdt, "XSDT"))
+            g_acpi_battery = acpi_scan_battery_tables(xsdt, 1);
+    }
+    if (!g_acpi_battery && rsdp->rsdt_address != 0)
+    {
+        const acpi_sdt_header_t *rsdt =
+            (const acpi_sdt_header_t *)(uintptr_t)rsdp->rsdt_address;
+
+        if (sdt_sig_eq(rsdt, "RSDT"))
+            g_acpi_battery = acpi_scan_battery_tables(rsdt, 0);
+    }
+    log_success("ACPI", "battery %s\n",
+                g_acpi_battery ? "present" : "absent");
     dump_madt();
 }

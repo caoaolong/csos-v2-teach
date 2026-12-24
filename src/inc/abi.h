@@ -81,6 +81,9 @@ extern "C" {
 #define SYS_SIGACTION 70
 #define SYS_SIGPROCMASK 71
 #define SYS_SIGRETURN 72
+#define SYS_HWINFO 73
+
+#define HWINFO_CAP_BATTERY 0x01u
 
 #define POLLIN 0x0001
 #define POLLOUT 0x0004

@@ -1,5 +1,6 @@
 #include "comp.h"
 #include "app_icons.h"
+#include "calendar.h"
 #include "desktop.h"
 #include "desktop_bg.h"
 #include "i18n.h"
@@ -180,6 +181,8 @@ int main()
         busy |= ipc_poll_privates();
         /* 任务栏时钟分钟变化时重画任务栏 */
         taskbar_tick();
+        /* 日历跨日/专注计时更新 */
+        calendar_tick();
         /* 读取 spawn 响应 */
         spawn_poll_resp();
         /* 发送 socketpair 几何更新 */

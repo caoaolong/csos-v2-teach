@@ -1372,6 +1372,13 @@ long wall_time(void)
     return r < 0 ? 0 : r;
 }
 
+long hw_caps(void)
+{
+    long r = syscall1(SYS_HWINFO, 0);
+
+    return r < 0 ? 0 : r;
+}
+
 void power_off(void)
 {
     (void)syscall1(SYS_POWER, 0);

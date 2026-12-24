@@ -1,6 +1,7 @@
 #include "comp.h"
 #include "fatal.h"
 #include "app_icons.h"
+#include "calendar.h"
 #include "cursor.h"
 #include "desktop_bg.h"
 #include "desktop.h"
@@ -17,6 +18,7 @@
 #include <string.h>
 #include <fbinfo.h>
 #include <unistd.h>
+#include <abi.h>
 
 #define COMP_TITLE_H 32
 #define TASKBAR_H 44
@@ -71,6 +73,7 @@ static comp_rect_t g_menu_shown_rect;
 static comp_rect_t g_band_shown_rect;
 static comp_rect_t g_switcher_shown_rect;
 static comp_rect_t g_startmenu_shown_rect;
+static comp_rect_t g_calendar_shown_rect;
 static comp_rect_t g_ime_shown_rect;
 
 #define CLIP_RECTS_MAX 64
@@ -274,6 +277,10 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
     g_startmenu_shown_rect.y = 0;
     g_startmenu_shown_rect.w = 0;
     g_startmenu_shown_rect.h = 0;
+    g_calendar_shown_rect.x = 0;
+    g_calendar_shown_rect.y = 0;
+    g_calendar_shown_rect.w = 0;
+    g_calendar_shown_rect.h = 0;
     g_ime_shown_rect.x = 0;
     g_ime_shown_rect.y = 0;
     g_ime_shown_rect.w = 0;
@@ -331,11 +338,13 @@ void present_frame()
     comp_rect_t band_rect;
     comp_rect_t sw_rect;
     comp_rect_t sm_rect;
+    comp_rect_t cal_rect;
     comp_rect_t ime_rect;
     int menu_vis;
     int band_vis;
     int sw_vis;
     int sm_vis;
+    int cal_vis;
     int ime_vis;
     int i;
 
@@ -372,6 +381,7 @@ void present_frame()
     sw_vis = switcher_bounds(&sw_rect);
     sm_vis = startmenu_bounds(&sm_rect);
     ime_vis = ime_bounds(&ime_rect);
+    cal_vis = calendar_bounds(&cal_rect);
     if (g_menu_shown_rect.w != 0 && g_menu_shown_rect.h != 0)
     {
         comp_rect_t u = g_menu_shown_rect;
@@ -452,6 +462,22 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, ime_rect.x,
                             ime_rect.y, ime_rect.w, ime_rect.h);
     }
+    if (g_calendar_shown_rect.w != 0 && g_calendar_shown_rect.h != 0)
+    {
+        comp_rect_t u = g_calendar_shown_rect;
+
+        if (cal_vis)
+            rect_union(&u, &cal_rect);
+        render_copy_rect(u.x, u.y, u.w, u.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, u.x, u.y, u.w,
+                            u.h);
+    }
+    else if (cal_vis)
+    {
+        render_copy_rect(cal_rect.x, cal_rect.y, cal_rect.w, cal_rect.h);
+        (void)rect_list_add(g_flush_rects, &nflush, flush_max, cal_rect.x,
+                            cal_rect.y, cal_rect.w, cal_rect.h);
+    }
     if (band_vis)
     {
         band_draw_overlay(g_front, g_stride, &band_rect);
@@ -511,6 +537,18 @@ void present_frame()
         g_ime_shown_rect.y = 0;
         g_ime_shown_rect.w = 0;
         g_ime_shown_rect.h = 0;
+    }
+    if (cal_vis)
+    {
+        calendar_draw_overlay(g_front, g_stride, g_width, g_height);
+        g_calendar_shown_rect = cal_rect;
+    }
+    else
+    {
+        g_calendar_shown_rect.x = 0;
+        g_calendar_shown_rect.y = 0;
+        g_calendar_shown_rect.w = 0;
+        g_calendar_shown_rect.h = 0;
     }
     /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
     cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
@@ -1587,55 +1625,126 @@ static uint32_t taskbar_clock_w(void)
     return (uint32_t)(10 * COMP_FONT_W + 12) * g_scale;
 }
 
-static uint32_t taskbar_lang_w(void)
+#define TRAY_BTN_W 34u
+#define TRAY_BTN_GAP 2u
+
+static int g_tray_volume_muted;
+static int g_tray_battery_cached = -1;
+
+int tray_volume_muted(void)
 {
-    return (uint32_t)(2 * COMP_FONT_W + 12) * g_scale;
+    return g_tray_volume_muted;
 }
 
-static uint32_t taskbar_ime_w(void)
+void tray_toggle_volume(void)
 {
-    return (uint32_t)(2 * COMP_FONT_W + 12) * g_scale;
+    g_tray_volume_muted = !g_tray_volume_muted;
 }
 
-static void taskbar_tray_rects(comp_rect_t *ime, comp_rect_t *lang,
-                               comp_rect_t *clk)
+static int tray_battery_present(void)
+{
+    if (g_tray_battery_cached < 0)
+    {
+        long caps = hw_caps();
+
+        g_tray_battery_cached =
+            (caps > 0 && (caps & HWINFO_CAP_BATTERY) != 0) ? 1 : 0;
+    }
+    return g_tray_battery_cached;
+}
+
+static void taskbar_tray_layout(comp_rect_t *clk,
+                                comp_rect_t rects[TRAY_BTN_COUNT])
 {
     uint32_t s = g_scale < 1 ? 1 : g_scale;
     uint32_t bh = taskbar_h();
     uint32_t bh2 = bh > 8 * s ? bh - 8 * s : bh;
-    uint32_t gap = 4 * g_scale;
+    uint32_t gap = TRAY_BTN_GAP * s;
+    uint32_t clock_gap = 6 * s;
     uint32_t y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
-    uint32_t iw = taskbar_ime_w();
-    uint32_t lw = taskbar_lang_w();
     uint32_t cw = taskbar_clock_w();
-    uint32_t settings_x = g_width > 4 * s + bh2 ? g_width - 4 * s - bh2 : 0;
+    uint32_t bw = TRAY_BTN_W * s;
+    uint32_t x;
+    int order[TRAY_BTN_COUNT];
+    int n = 0;
+    int i;
 
-    clk->x = settings_x > gap + cw ? settings_x - gap - cw : 0;
-    clk->y = y;
-    clk->w = cw;
+    for (i = 0; i < TRAY_BTN_COUNT; i++)
+    {
+        rects[i].x = 0;
+        rects[i].y = 0;
+        rects[i].w = 0;
+        rects[i].h = 0;
+    }
+    clk->x = 0;
+    clk->y = 0;
+    clk->w = 0;
+    clk->h = 0;
+    if (g_height <= bh)
+        return;
+    clk->w = cw > g_width ? g_width : cw;
     clk->h = bh2;
-    lang->x = clk->x > gap + lw ? clk->x - gap - lw : 0;
-    lang->y = y;
-    lang->w = lw;
-    lang->h = bh2;
-    ime->x = lang->x > gap + iw ? lang->x - gap - iw : 0;
-    ime->y = y;
-    ime->w = iw;
-    ime->h = bh2;
+    clk->x = g_width > 8 * s + clk->w ? g_width - 8 * s - clk->w : 0;
+    clk->y = y;
+
+    if (tray_battery_present())
+        order[n++] = TRAY_BTN_BATTERY;
+    order[n++] = TRAY_BTN_VOLUME;
+    order[n++] = TRAY_BTN_WIFI;
+    order[n++] = TRAY_BTN_IME;
+    order[n++] = TRAY_BTN_LANG;
+    order[n++] = TRAY_BTN_CHEVRON;
+
+    x = clk->x > clock_gap ? clk->x - clock_gap : 0;
+    for (i = 0; i < n; i++)
+    {
+        int id = order[i];
+
+        rects[id].y = y;
+        rects[id].h = bh2;
+        rects[id].w = bw;
+        if (x >= bw)
+        {
+            rects[id].x = x - bw;
+            x = rects[id].x > gap ? rects[id].x - gap : 0;
+        }
+        else
+        {
+            rects[id].w = 0;
+            rects[id].h = 0;
+        }
+    }
 }
 
-void ime_btn_rect(comp_rect_t *r)
+void tray_btn_rect(int id, comp_rect_t *r)
 {
-    comp_rect_t lang;
     comp_rect_t clk;
+    comp_rect_t rects[TRAY_BTN_COUNT];
 
+    if (r == 0)
+        return;
     r->x = 0;
     r->y = 0;
     r->w = 0;
     r->h = 0;
-    if (g_height <= taskbar_h())
+    if (id < 0 || id >= TRAY_BTN_COUNT)
         return;
-    taskbar_tray_rects(r, &lang, &clk);
+    taskbar_tray_layout(&clk, rects);
+    *r = rects[id];
+}
+
+int tray_btn_hit(int id, uint32_t x, uint32_t y)
+{
+    comp_rect_t r;
+
+    tray_btn_rect(id, &r);
+    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
+           y < r.y + r.h;
+}
+
+void ime_btn_rect(comp_rect_t *r)
+{
+    tray_btn_rect(TRAY_BTN_IME, r);
 }
 
 int ime_btn_hit(uint32_t x, uint32_t y)
@@ -1643,6 +1752,24 @@ int ime_btn_hit(uint32_t x, uint32_t y)
     comp_rect_t r;
 
     ime_btn_rect(&r);
+    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
+           y < r.y + r.h;
+}
+
+void clock_btn_rect(comp_rect_t *r)
+{
+    comp_rect_t rects[TRAY_BTN_COUNT];
+
+    if (r == 0)
+        return;
+    taskbar_tray_layout(r, rects);
+}
+
+int clock_btn_hit(uint32_t x, uint32_t y)
+{
+    comp_rect_t r;
+
+    clock_btn_rect(&r);
     return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
            y < r.y + r.h;
 }
@@ -1701,13 +1828,11 @@ void winbtn_rect(int n, comp_rect_t *r)
     bw = defw;
     if (cnt > 0)
     {
-        comp_rect_t ime;
-        comp_rect_t lang;
-        comp_rect_t clk;
+        comp_rect_t tray_left;
         uint32_t right;
 
-        taskbar_tray_rects(&ime, &lang, &clk);
-        right = ime.x > gap ? ime.x - gap : 0;
+        tray_btn_rect(TRAY_BTN_CHEVRON, &tray_left);
+        right = tray_left.x > gap ? tray_left.x - gap : 0;
         {
             uint32_t avail = right > x0 ? right - x0 : 0;
 
@@ -1734,24 +1859,13 @@ void winbtn_rect(int n, comp_rect_t *r)
 
 void settings_btn_rect(comp_rect_t *r)
 {
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-    uint32_t bh = taskbar_h();
-    uint32_t bw;
-    uint32_t bh2;
-
+    /* 设置入口已收进开始菜单；任务栏最右侧留给时钟，托盘按钮左移 */
+    if (r == 0)
+        return;
     r->x = 0;
     r->y = 0;
     r->w = 0;
     r->h = 0;
-    if (g_height <= bh)
-        return;
-    bw = (uint32_t)(4 * COMP_FONT_W + 12) * s;
-    bh2 = bh > 8 * s ? bh - 8 * s : bh;
-    (void)bw;
-    r->w = bh2;
-    r->h = bh2;
-    r->x = g_width - 4 * s - r->w;
-    r->y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
 }
 
 static void settings_btn_build(cs_button_t *b)
@@ -1809,6 +1923,11 @@ static long taskbar_local_seconds(void)
     if (t <= 0)
         t = 0;
     return t + (long)taskbar_tz_minutes() * 60L;
+}
+
+long comp_local_wall_time(void)
+{
+    return taskbar_local_seconds();
 }
 
 static uint32_t taskbar_minutes(void)
@@ -1878,6 +1997,207 @@ void taskbar_tick(void)
     else if (last == 0xFFFFFFFFu)
     {
         last = m;
+    }
+}
+
+static const char *const g_tray_icon_chevron[16] = {
+    "................",
+    "................",
+    ".......##.......",
+    "......####......",
+    ".....######.....",
+    "....###..###....",
+    "...###....###...",
+    "..###......###..",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+};
+
+static const char *const g_tray_icon_wifi[16] = {
+    "................",
+    "................",
+    "...##########...",
+    "..###......###..",
+    ".##..........##.",
+    "................",
+    "....########....",
+    "...###....###...",
+    "..##........##..",
+    "................",
+    "......####......",
+    "......####......",
+    "................",
+    "................",
+    "................",
+    "................",
+};
+
+static const char *const g_tray_icon_volume[16] = {
+    "................",
+    "................",
+    ".......##.......",
+    "......###.......",
+    ".....####...#...",
+    "....#####..##...",
+    "....#####..#.#..",
+    "....#####..#..#.",
+    "....#####..#..#.",
+    "....#####..#.#..",
+    ".....####..##...",
+    "......###...#...",
+    ".......##.......",
+    "................",
+    "................",
+    "................",
+};
+
+static const char *const g_tray_icon_battery[16] = {
+    "................",
+    "................",
+    "................",
+    ".############...",
+    ".#..........#...",
+    ".#.GGGGGGGG.#...",
+    ".#.GGGGGGGG.#.##",
+    ".#.GGGGGGGG.#.##",
+    ".#.GGGGGGGG.#.##",
+    ".#.GGGGGGGG.#...",
+    ".#..........#...",
+    ".############...",
+    "................",
+    "................",
+    "................",
+    "................",
+};
+
+#define TRAY_ICON_SIZE 20u
+
+static void tray_draw_mask(const char *const rows[16], uint32_t x,
+                           uint32_t y, uint32_t fg, uint32_t fill,
+                           const comp_rect_t *clip)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t n = TRAY_ICON_SIZE * s;
+    uint32_t row;
+    uint32_t col;
+
+    for (row = 0; row < n; row++)
+    {
+        const char *line = rows[(row * 16u) / n];
+
+        for (col = 0; col < n; col++)
+        {
+            char ch = line[(col * 16u) / n];
+
+            if (ch == '#')
+                comp_fill_clip(x + col, y + row, 1u, 1u, fg, clip);
+            else if (ch == 'G' && fill != 0)
+                comp_fill_clip(x + col, y + row, 1u, 1u, fill, clip);
+        }
+    }
+}
+
+static void tray_paint_button_bg(const comp_rect_t *r, int hover,
+                                 const comp_rect_t *clip)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+
+    if (!hover || r->w == 0 || r->h == 0)
+        return;
+    comp_fill_round_clip(r->x, r->y, r->w, r->h, 4u * s, COMP_ROUND_ALL,
+                         0x00303030u, clip);
+}
+
+static void tray_paint_icons(const comp_rect_t *clip)
+{
+    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t mw = TRAY_ICON_SIZE * s;
+    comp_rect_t r;
+    int id;
+
+    for (id = 0; id < TRAY_BTN_COUNT; id++)
+    {
+        int hover;
+        uint32_t ix;
+        uint32_t iy;
+        uint32_t cx;
+        uint32_t cy;
+
+        tray_btn_rect(id, &r);
+        if (r.w == 0 || r.h == 0)
+            continue;
+        hover = tray_btn_hit(id, g_cx, g_cy);
+        tray_paint_button_bg(&r, hover, clip);
+        ix = r.x + (r.w > mw ? (r.w - mw) / 2u : 0u);
+        iy = r.y + (r.h > mw ? (r.h - mw) / 2u : 0u);
+        cx = r.x + r.w / 2u;
+        cy = r.y + r.h / 2u;
+        if (id == TRAY_BTN_CHEVRON)
+        {
+            tray_draw_mask(g_tray_icon_chevron, ix, iy, 0x00D0D0D0u, 0,
+                           clip);
+        }
+        else if (id == TRAY_BTN_LANG)
+        {
+            const char *lt = g_lang ? "\xE4\xB8\xAD" : "EN";
+            unsigned long ln = g_lang ? 3 : 2;
+            uint32_t tw = comp_text_width(lt, ln);
+            uint32_t fh = COMP_FONT_H * s;
+
+            comp_text_clip(r.x + (r.w > tw ? (r.w - tw) / 2u : 0u),
+                           r.y + (r.h > fh ? (r.h - fh) / 2u : 0u), lt, ln,
+                           0x00E0E0E0u, clip);
+        }
+        else if (id == TRAY_BTN_IME)
+        {
+            const char *it = ime_active() ? "\xE6\x8B\xBC" : "A";
+            unsigned long in = ime_active() ? 3 : 1;
+            uint32_t tw = comp_text_width(it, in);
+            uint32_t fh = COMP_FONT_H * s;
+            uint32_t d = 24u * s;
+
+            comp_fill_round_clip(cx - d / 2u, cy - d / 2u, d, d, d / 2u,
+                                 COMP_ROUND_ALL, 0x001FAE58u, clip);
+            comp_text_clip(cx - tw / 2u, cy - fh / 2u, it, in,
+                           0x00FFFFFFu, clip);
+        }
+        else if (id == TRAY_BTN_WIFI)
+        {
+            tray_draw_mask(g_tray_icon_wifi, ix, iy, 0x00E2E2E2u, 0, clip);
+        }
+        else if (id == TRAY_BTN_VOLUME)
+        {
+            tray_draw_mask(g_tray_icon_volume, ix, iy,
+                           g_tray_volume_muted ? 0x00808080u
+                                               : 0x00E2E2E2u,
+                           0, clip);
+            if (g_tray_volume_muted)
+            {
+                uint32_t i;
+                uint32_t m = 9u * s;
+
+                for (i = 0; i < m; i++)
+                {
+                    comp_fill_clip(cx - 12u * s + i, cy - 5u * s + i,
+                                   (uint32_t)s, (uint32_t)s, 0x00B0B0B0u,
+                                   clip);
+                    comp_fill_clip(cx - 3u * s - i, cy - 5u * s + i,
+                                   (uint32_t)s, (uint32_t)s, 0x00B0B0B0u,
+                                   clip);
+                }
+            }
+        }
+        else if (id == TRAY_BTN_BATTERY)
+        {
+            tray_draw_mask(g_tray_icon_battery, ix, iy, 0x00E4E4E4u,
+                           0x008FD37Bu, clip);
+        }
     }
 }
 
@@ -1956,66 +2276,37 @@ void paint_taskbar(void)
         }
     }
     {
-        comp_rect_t ir;
-        comp_rect_t lr;
         comp_rect_t cr;
         char tbuf[6];
         char dbuf[11];
         uint32_t m = taskbar_minutes();
-        uint32_t fh = COMP_FONT_H * g_scale;
-        int ty = (int)(g_height - sbh) +
-                 (int)((sbh > fh ? (sbh - fh) / 2u : 0u));
+        uint32_t line_h = COMP_FONT_H * g_scale;
 
-        taskbar_tray_rects(&ir, &lr, &cr);
+        clock_btn_rect(&cr);
         taskbar_time_str(m, tbuf);
         taskbar_date_str(taskbar_local_seconds(), dbuf);
-        if (ir.w != 0)
-        {
-            uint32_t s = g_scale < 1 ? 1 : g_scale;
-            const char *it = ime_active() ? "\xE6\x8B\xBC" : "A";
-            unsigned long in = ime_active() ? 3 : 1;
-            uint32_t tw = comp_text_width(it, in);
-
-            if (ime_active() || ime_btn_hit(g_cx, g_cy))
-            {
-                comp_fill_round_clip(ir.x, ir.y, ir.w, ir.h, 4u * s,
-                                     COMP_ROUND_ALL,
-                                     ime_active() ? 0x002D5A7Bu
-                                                  : 0x00323232u,
-                                     &clip);
-            }
-            comp_text_clip(ir.x + (ir.w > tw ? (ir.w - tw) / 2u : 0u),
-                           (uint32_t)ty, it, in,
-                           ime_active() ? 0x0060CDFFu : 0x00B0B0B0u, &clip);
-        }
-        if (lr.w != 0)
-        {
-            const char *lt = g_lang ? "\xE4\xB8\xAD" : "EN";
-            unsigned long ln = g_lang ? 3 : 2;
-            uint32_t tw = comp_text_width(lt, ln);
-
-            comp_text_clip(lr.x + (lr.w > tw ? (lr.w - tw) / 2u : 0u),
-                           (uint32_t)ty, lt, ln, 0x00C8C8C8u, &clip);
-        }
         if (cr.w != 0)
         {
             uint32_t tw = comp_text_width(tbuf, 5);
             uint32_t dw = comp_text_width(dbuf, 10);
-            uint32_t line_h = COMP_FONT_H * g_scale;
             uint32_t total_h = line_h * 2u;
             uint32_t cy0 = cr.y + (cr.h > total_h ? (cr.h - total_h) / 2u : 0u);
+            uint32_t cs = g_scale < 1 ? 1 : g_scale;
 
+            if (calendar_active() || clock_btn_hit(g_cx, g_cy))
+                comp_fill_round_clip(cr.x, cr.y, cr.w, cr.h, 4u * cs,
+                                     COMP_ROUND_ALL,
+                                     calendar_active() ? 0x00323232u
+                                                       : 0x002A2A2Au,
+                                     &clip);
             comp_text_clip(cr.x + (cr.w > tw ? (cr.w - tw) / 2u : 0u),
                            cy0, tbuf, 5, 0x00E8E8E8u, &clip);
             comp_text_clip(cr.x + (cr.w > dw ? (cr.w - dw) / 2u : 0u),
                            cy0 + line_h, dbuf, 10, 0x00C8C8C8u, &clip);
         }
-        (void)sbh2;
     }
-    g_settings_btn.set_state(&g_settings_btn,
-                             g_settings_btn.hit(&g_settings_btn, g_cx, g_cy),
-                             g_settings_armed, 0);
-    g_settings_btn.paint(&g_settings_btn);
+    tray_paint_icons(&clip);
+    (void)sbh2;
 }
 
 void repaint_taskbar(void)
