@@ -128,6 +128,12 @@ static void do_sys_write(exception_frame_t *frame)
             break;
         if (n < 0)
         {
+            if (n == VFS_ERR_PIPE || n == -EPIPE)
+            {
+                (void)signal_send_current(SIGPIPE, SI_KERNEL);
+                err = EPIPE;
+                break;
+            }
             if (sock_is_tcp(f))
             {
                 err = (int)(-n);
@@ -297,6 +303,91 @@ static void do_sys_hwinfo(exception_frame_t *frame)
     if (acpi_has_battery())
         caps |= HWINFO_CAP_BATTERY;
     frame->rax = caps;
+}
+
+static void do_sys_alarm(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    uint64_t now = uptime_ms();
+    uint64_t secs = frame->rdi;
+    uint64_t prev = 0;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    if (cur->alarm_at_ms > now)
+        prev = (cur->alarm_at_ms - now + 999u) / 1000u;
+    cur->alarm_at_ms = secs == 0 ? 0 : (now + secs * 1000ULL);
+    frame->rax = prev;
+}
+
+static void do_sys_pause(exception_frame_t *frame)
+{
+    while (!signal_pending_interrupt())
+        yield();
+    frame->rax = (uint64_t)-EINTR;
+}
+
+static void do_sys_sigpending(exception_frame_t *frame)
+{
+    int rc = signal_do_sigpending(frame->rdi);
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setpgid(exception_frame_t *frame)
+{
+    int rc = sched_setpgid((int)frame->rdi, (int)frame->rsi);
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_getpgid(exception_frame_t *frame)
+{
+    int rc = sched_getpgid((int)frame->rdi);
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_getpgrp(exception_frame_t *frame)
+{
+    int rc = sched_getpgrp();
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setsid(exception_frame_t *frame)
+{
+    int rc = sched_setsid();
+
+    (void)frame;
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_getsid(exception_frame_t *frame)
+{
+    int rc = sched_getsid((int)frame->rdi);
+
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_ioctl(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+    int rc;
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    if (f->drv == &pty_driver)
+        rc = pty_ioctl(f, (unsigned long)frame->rsi, frame->rdx);
+    else
+        rc = -ENOTTY;
+    frame->rax = (uint64_t)(int64_t)rc;
 }
 
 static void do_sys_mkfifo(exception_frame_t *frame)
@@ -2348,6 +2439,8 @@ static void do_sys_sendto(exception_frame_t *frame)
         rc = sock_send(f, kbuf, len, (int)frame->rcx);
     }
     kfree(kbuf);
+    if (rc == -EPIPE)
+        (void)signal_send_current(SIGPIPE, SI_KERNEL);
     frame->rax = (uint64_t)rc;
 }
 
@@ -2696,7 +2789,7 @@ static void do_sys_power(exception_frame_t *frame)
         __asm__ volatile("hlt");
 }
 
-static const sys_fn_t g_sys_table[SYS_HWINFO + 1] = {
+static const sys_fn_t g_sys_table[SYS_IOCTL + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2769,6 +2862,15 @@ static const sys_fn_t g_sys_table[SYS_HWINFO + 1] = {
     [SYS_SIGPROCMASK] = do_sys_sigprocmask,
     [SYS_SIGRETURN] = do_sys_sigreturn,
     [SYS_HWINFO] = do_sys_hwinfo,
+    [SYS_ALARM] = do_sys_alarm,
+    [SYS_PAUSE] = do_sys_pause,
+    [SYS_SIGPENDING] = do_sys_sigpending,
+    [SYS_SETPGID] = do_sys_setpgid,
+    [SYS_GETPGID] = do_sys_getpgid,
+    [SYS_GETPGRP] = do_sys_getpgrp,
+    [SYS_SETSID] = do_sys_setsid,
+    [SYS_GETSID] = do_sys_getsid,
+    [SYS_IOCTL] = do_sys_ioctl,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

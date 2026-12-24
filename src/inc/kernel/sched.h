@@ -31,7 +31,9 @@ typedef struct task
     const char *name;
     void *stack_page; /* 内核任务的内核栈；用户任务转用 kstack_page 后闲置 */
     int pid;          /* 0=idle，1=init 起 */
-    struct task *parent;     /* fork 父任务；init/内核任务为 NULL */
+    struct task *parent;
+    int pgid;
+    int sid;     /* fork 父任务；init/内核任务为 NULL */
     uint64_t *pgdir;         /* 用户地址空间顶级表；内核任务为 NULL（用 master） */
     /* ---- 需求分页的映像资源（定义与管理函数见 kernel/user.h） ---- */
     struct img_seg *img_segs; /* ELF LOAD 段表（执行期间常驻）；NULL=未装需求分页映像 */
@@ -45,6 +47,7 @@ typedef struct task
     uint64_t kstack_top;
     int exit_code;  /* ZOMBIE 时有效 */
     int wait_child; /* wait 中阻塞，子退出时被唤醒 */
+    uint64_t alarm_at_ms;
     task_state_t state;
     uint64_t wake_jiffies; /* state==SLEEPING 时的唤醒时刻 */
     uint8_t on_ready;      /* 是否挂在 per-CPU 就绪队列上 */
@@ -94,6 +97,16 @@ void sched_unblock(task_t *t);
 void sched_wake_task(task_t *t);
 
 int sched_signal_send(int pid, int sig);
+int sched_signal_send_info(int pid, int sig, int sender_pid, int code,
+                           int status);
+int sched_signal_send_pgrp(int pgrp, int sig, int sender_pid, int code);
+int sched_pgrp_exists(int pgrp);
+int sched_setpgid(int pid, int pgid);
+int sched_getpgid(int pid);
+int sched_getpgrp(void);
+int sched_setsid(void);
+int sched_getsid(int pid);
+void sched_alarm_tick(void);
 
 task_t *task_alloc_fork(exception_frame_t *frame);
 

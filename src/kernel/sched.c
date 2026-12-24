@@ -427,7 +427,35 @@ void sched_wake_task(task_t *t)
     spin_unlock_irqrestore(&g_sched_lock, flags);
 }
 
-int sched_signal_send(int pid, int sig)
+static void signal_mark_locked(task_t *t, int sig, int sender_pid,
+                               int code, int status)
+{
+    if (t == NULL || t->sig == NULL || sig <= 0 ||
+        sig >= CSOS_SIGNAL_NSIG)
+        return;
+    t->sig->pending_pid[sig] = sender_pid;
+    t->sig->pending_code[sig] = code;
+    t->sig->pending_status[sig] = status;
+    (void)__sync_fetch_and_or(&t->sig->pending,
+                              1ULL << (unsigned)(sig - 1));
+}
+
+static int signal_send_one_locked(task_t *t, int sig, int sender_pid,
+                                  int code, int status)
+{
+    if (t == NULL || t->is_idle || t->pgdir == NULL)
+        return -ESRCH;
+    if (sig == 0)
+        return 0;
+    if (t->sig == NULL)
+        return -ENOMEM;
+    signal_mark_locked(t, sig, sender_pid, code, status);
+    wake_task_locked(t);
+    return 0;
+}
+
+int sched_signal_send_info(int pid, int sig, int sender_pid, int code,
+                           int status)
 {
     task_t *t = NULL;
     uint64_t flags;
@@ -444,26 +472,267 @@ int sched_signal_send(int pid, int sig)
         if (t->pid == pid)
             break;
     }
-    if (t != NULL && !t->is_idle && t->pgdir != NULL)
+    if (t != NULL)
+        rc = signal_send_one_locked(t, sig, sender_pid, code, status);
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return rc;
+}
+
+int sched_signal_send_pgrp(int pgrp, int sig, int sender_pid, int code)
+{
+    task_t *t;
+    uint64_t flags;
+    int matched = 0;
+
+    if (sig < 0 || sig >= CSOS_SIGNAL_NSIG)
+        return -EINVAL;
+    if (pgrp <= 0)
+        return -ESRCH;
+    flags = spin_lock_irqsave(&g_sched_lock);
+    for (t = g_all_tasks; t != NULL; t = t->all_next)
     {
-        if (sig == 0)
+        if (t->is_idle || t->pgdir == NULL || t->pgid != pgrp)
+            continue;
+        if (signal_send_one_locked(t, sig, sender_pid, code, 0) == 0)
+            matched = 1;
+    }
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return matched ? 0 : -ESRCH;
+}
+
+int sched_signal_send(int pid, int sig)
+{
+    task_t *cur = sched_current();
+    task_t *t;
+    uint64_t flags;
+    int sender = cur != NULL ? cur->pid : 0;
+    int rc = -ESRCH;
+
+    if (sig < 0 || sig >= CSOS_SIGNAL_NSIG)
+        return -EINVAL;
+    if (pid > 0)
+        return sched_signal_send_info(pid, sig, sender, SI_USER, 0);
+
+    flags = spin_lock_irqsave(&g_sched_lock);
+    if (pid == 0)
+    {
+        int pgrp = cur != NULL ? cur->pgid : 0;
+        int matched = 0;
+
+        if (pgrp > 0)
         {
-            rc = 0;
+            for (t = g_all_tasks; t != NULL; t = t->all_next)
+            {
+                if (t->is_idle || t->pgdir == NULL || t->pgid != pgrp)
+                    continue;
+                if (signal_send_one_locked(t, sig, sender, SI_USER, 0) == 0)
+                    matched = 1;
+            }
         }
-        else if (t->sig == NULL)
+        rc = matched ? 0 : -ESRCH;
+    }
+    else if (pid == -1)
+    {
+        int matched = 0;
+
+        for (t = g_all_tasks; t != NULL; t = t->all_next)
         {
-            rc = -ENOMEM;
+            if (t->is_idle || t->pgdir == NULL || t->pid <= 1)
+                continue;
+            if (signal_send_one_locked(t, sig, sender, SI_USER, 0) == 0)
+                matched = 1;
         }
-        else
+        rc = matched ? 0 : -ESRCH;
+    }
+    else
+    {
+        int pgrp = -pid;
+        int matched = 0;
+
+        for (t = g_all_tasks; t != NULL; t = t->all_next)
         {
-            (void)__sync_fetch_and_or(&t->sig->pending,
-                                      1ULL << (unsigned)(sig - 1));
-            wake_task_locked(t);
-            rc = 0;
+            if (t->is_idle || t->pgdir == NULL || t->pgid != pgrp)
+                continue;
+            if (signal_send_one_locked(t, sig, sender, SI_USER, 0) == 0)
+                matched = 1;
         }
+        rc = matched ? 0 : -ESRCH;
     }
     spin_unlock_irqrestore(&g_sched_lock, flags);
     return rc;
+}
+
+int sched_pgrp_exists(int pgrp)
+{
+    task_t *t;
+    uint64_t flags;
+    int found = 0;
+
+    if (pgrp <= 0)
+        return 0;
+    flags = spin_lock_irqsave(&g_sched_lock);
+    for (t = g_all_tasks; t != NULL; t = t->all_next)
+    {
+        if (!t->is_idle && t->pgdir != NULL && t->pgid == pgrp)
+        {
+            found = 1;
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return found;
+}
+
+int sched_setpgid(int pid, int pgid)
+{
+    task_t *cur = sched_current();
+    task_t *t = NULL;
+    task_t *it;
+    uint64_t flags;
+    int rc = 0;
+
+    if (cur == NULL || cur->pgdir == NULL)
+        return -ESRCH;
+    if (pid < 0 || pgid < 0)
+        return -EINVAL;
+    if (pid == 0)
+        pid = cur->pid;
+    if (pgid == 0)
+        pgid = pid;
+    if (pid <= 0 || pgid <= 0)
+        return -EINVAL;
+
+    flags = spin_lock_irqsave(&g_sched_lock);
+    for (t = g_all_tasks; t != NULL; t = t->all_next)
+    {
+        if (t->pid == pid)
+            break;
+    }
+    if (t == NULL || t->is_idle || t->pgdir == NULL ||
+        t->state == TASK_ZOMBIE)
+        rc = -ESRCH;
+    else if (t != cur && t->parent != cur)
+        rc = -EPERM;
+    else if (t->sid != cur->sid)
+        rc = -EPERM;
+    else if (t->pid == t->sid)
+        rc = -EPERM;
+    else if (pgid != t->pid)
+    {
+        int found = 0;
+
+        for (it = g_all_tasks; it != NULL; it = it->all_next)
+        {
+            if (!it->is_idle && it->pgdir != NULL && it->pgid == pgid &&
+                it->sid == cur->sid)
+            {
+                found = 1;
+                break;
+            }
+        }
+        if (!found)
+            rc = -EPERM;
+    }
+    if (rc == 0)
+        t->pgid = pgid;
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return rc;
+}
+
+int sched_getpgid(int pid)
+{
+    task_t *cur = sched_current();
+    task_t *t;
+    uint64_t flags;
+    int rc;
+
+    if (pid < 0)
+        return -EINVAL;
+    if (pid == 0)
+        pid = cur != NULL ? cur->pid : 0;
+    if (pid <= 0)
+        return -ESRCH;
+    flags = spin_lock_irqsave(&g_sched_lock);
+    for (t = g_all_tasks; t != NULL; t = t->all_next)
+    {
+        if (t->pid == pid && !t->is_idle && t->pgdir != NULL)
+            break;
+    }
+    rc = t != NULL ? t->pgid : -ESRCH;
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return rc;
+}
+
+int sched_getpgrp(void)
+{
+    task_t *cur = sched_current();
+
+    if (cur == NULL || cur->pgdir == NULL)
+        return -ESRCH;
+    return cur->pgid;
+}
+
+int sched_setsid(void)
+{
+    task_t *cur = sched_current();
+    uint64_t flags;
+    int rc;
+
+    if (cur == NULL || cur->pgdir == NULL)
+        return -ESRCH;
+    flags = spin_lock_irqsave(&g_sched_lock);
+    if (cur->pgid == cur->pid)
+        rc = -EPERM;
+    else
+    {
+        cur->sid = cur->pid;
+        cur->pgid = cur->pid;
+        rc = cur->sid;
+    }
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return rc;
+}
+
+int sched_getsid(int pid)
+{
+    task_t *cur = sched_current();
+    task_t *t;
+    uint64_t flags;
+    int rc;
+
+    if (pid < 0)
+        return -EINVAL;
+    if (pid == 0)
+        pid = cur != NULL ? cur->pid : 0;
+    if (pid <= 0)
+        return -ESRCH;
+    flags = spin_lock_irqsave(&g_sched_lock);
+    for (t = g_all_tasks; t != NULL; t = t->all_next)
+    {
+        if (t->pid == pid && !t->is_idle && t->pgdir != NULL)
+            break;
+    }
+    rc = t != NULL ? t->sid : -ESRCH;
+    spin_unlock_irqrestore(&g_sched_lock, flags);
+    return rc;
+}
+
+void sched_alarm_tick(void)
+{
+    task_t *t;
+    uint64_t now = uptime_ms();
+    uint64_t flags = spin_lock_irqsave(&g_sched_lock);
+
+    for (t = g_all_tasks; t != NULL; t = t->all_next)
+    {
+        if (t->is_idle || t->pgdir == NULL || t->alarm_at_ms == 0 ||
+            now < t->alarm_at_ms)
+            continue;
+        t->alarm_at_ms = 0;
+        signal_mark_locked(t, SIGALRM, 0, SI_KERNEL, 0);
+        wake_task_locked(t);
+    }
+    spin_unlock_irqrestore(&g_sched_lock, flags);
 }
 
 void sched_unblock(task_t *t)
@@ -610,6 +879,8 @@ task_t *task_alloc_fork(exception_frame_t *frame)
     t->kstack_page = kstack;
     t->kstack_top = (uint64_t)(uintptr_t)kstack + USER_KSTACK_SIZE;
     t->pid = __sync_fetch_and_add(&g_next_pid, 1);
+    t->pgid = parent->pgid > 0 ? parent->pgid : t->pid;
+    t->sid = parent->sid > 0 ? parent->sid : t->pgid;
     t->parent = parent;
     t->state = TASK_READY;
     /* pinned 不世袭：钉核只是创建者的落点要求，不是 fork 子进程的
@@ -715,6 +986,10 @@ static void task_exit_finish(int wait_status, int code, int sig)
         }
         if (parent->sig != NULL)
         {
+            parent->sig->pending_pid[SIGCHLD] = cur->pid;
+            parent->sig->pending_code[SIGCHLD] = CLD_EXITED;
+            parent->sig->pending_status[SIGCHLD] =
+                (cur->exit_code >> 8) & 0xff;
             (void)__sync_fetch_and_or(&parent->sig->pending,
                                       1ULL << (unsigned)(SIGCHLD - 1));
             wake = parent;
@@ -770,8 +1045,21 @@ static task_t *wait_take_zombie(task_t *cur, int target_pid, int *has_child_out)
     {
         if (it->parent != cur)
             continue;
-        if (target_pid > 0 && it->pid != target_pid)
-            continue;
+        if (target_pid > 0)
+        {
+            if (it->pid != target_pid)
+                continue;
+        }
+        else if (target_pid == 0)
+        {
+            if (it->pgid != cur->pgid)
+                continue;
+        }
+        else if (target_pid < -1)
+        {
+            if (it->pgid != -target_pid)
+                continue;
+        }
         has_child = 1;
         if (it->state == TASK_ZOMBIE)
         {
@@ -838,6 +1126,8 @@ void sched_set_init_task(task_t *t)
     flags = spin_lock_irqsave(&g_sched_lock);
     g_init_task = t;
     t->pid = 1;
+    t->pgid = 1;
+    t->sid = 1;
     if (g_next_pid <= 1)
         g_next_pid = 2;
     spin_unlock_irqrestore(&g_sched_lock, flags);

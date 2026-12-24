@@ -1,6 +1,8 @@
 #ifndef CSOS_SIGNAL_ABI_H
 #define CSOS_SIGNAL_ABI_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,6 +43,85 @@ typedef void (*__sighandler_t)(int);
 #define SA_NOCLDSTOP 1
 #define SA_RESTART 2
 #define SA_SIGINFO 4
+#define SA_RESETHAND 8
+#define SA_NODEFER 16
+
+#define SI_USER 0
+#define SI_KERNEL 0x80
+#define SI_QUEUE -1
+#define SI_TIMER -2
+#define SI_MESGQ -3
+#define SI_ASYNCIO -4
+#define SI_SIGIO -5
+#define SI_TKILL -6
+#define SI_CHLD 18
+
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
+#define CLD_TRAPPED 4
+#define CLD_STOPPED 5
+#define CLD_CONTINUED 6
+
+typedef union sigval
+{
+    int sival_int;
+    void *sival_ptr;
+} sigval_t;
+
+typedef struct
+{
+    int32_t si_signo;
+    int32_t si_errno;
+    int32_t si_code;
+    int32_t si_pid;
+    uint32_t si_uid;
+    int32_t si_status;
+    sigval_t si_value;
+    int32_t _pad[4];
+} siginfo_t;
+
+typedef long greg_t;
+typedef greg_t gregset_t[23];
+
+enum
+{
+    REG_R8 = 0,
+    REG_R9,
+    REG_R10,
+    REG_R11,
+    REG_R12,
+    REG_R13,
+    REG_R14,
+    REG_R15,
+    REG_RDI,
+    REG_RSI,
+    REG_RBP,
+    REG_RBX,
+    REG_RDX,
+    REG_RAX,
+    REG_RCX,
+    REG_RSP,
+    REG_RIP,
+    REG_EFL,
+    REG_CSGSFS,
+    REG_ERR,
+    REG_TRAPNO,
+    REG_OLDMASK,
+    REG_CR2
+};
+
+typedef struct
+{
+    gregset_t gregs;
+} mcontext_t;
+
+typedef struct ucontext
+{
+    unsigned long uc_flags;
+    struct ucontext *uc_link;
+    mcontext_t uc_mcontext;
+} ucontext_t;
 
 typedef struct
 {
@@ -52,7 +133,7 @@ struct sigaction
     union
     {
         __sighandler_t sa_handler;
-        void (*sa_sigaction)(int, void *, void *);
+        void (*sa_sigaction)(int, siginfo_t *, void *);
     } __sa_handler;
     sigset_t sa_mask;
     int sa_flags;

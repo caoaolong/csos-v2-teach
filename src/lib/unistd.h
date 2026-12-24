@@ -48,6 +48,12 @@ pid_t wait_nohang(int *status);
 
 pid_t getpid(void);
 pid_t getppid(void);
+pid_t getpgrp(void);
+pid_t getpgid(pid_t pid);
+int setpgid(pid_t pid, pid_t pgid);
+pid_t setsid(void);
+pid_t getsid(pid_t pid);
+int setpgrp(void);
 uid_t getuid(void);
 uid_t geteuid(void);
 gid_t getgid(void);
@@ -78,6 +84,8 @@ void sync(void);
 int chown(const char *path, uid_t owner, gid_t group);
 int fchown(int fd, uid_t owner, gid_t group);
 int gethostname(char *name, size_t len);
+unsigned int alarm(unsigned int seconds);
+int pause(void);
 
 #define F_OK 0
 #define X_OK 1

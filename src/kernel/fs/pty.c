@@ -7,7 +7,9 @@
 #include <kernel/sched.h>
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
+#include <kernel/uaccess.h>
 #include <signal_abi.h>
+#include <sys/ioctl.h>
 
 #define PTY_BUF_SIZE 4096u
 #define PTY_LINE_MAX 1024u
@@ -26,7 +28,7 @@ typedef struct pty_shared
     uint8_t line[PTY_LINE_MAX];
     uint32_t line_len;
     int eof_pending;
-    int fg_pid;
+    int fg_pgrp;
     int master_open;
     int slave_open;
     int refs;
@@ -235,7 +237,7 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
     uint64_t flags;
     const uint8_t *p = (const uint8_t *)buf;
     uint64_t i;
-    int sig_pid = 0;
+    int sig_pgrp = 0;
 
     if (e == NULL || !e->is_master || (buf == NULL && len != 0))
         return VFS_ERR_INVAL;
@@ -275,8 +277,8 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
             sh->in_head = sh->in_tail;
             sh->in_count = 0;
             sh->eof_pending = 0;
-            if (sh->fg_pid > 0)
-                sig_pid = sh->fg_pid;
+            if (sh->fg_pgrp > 0)
+                sig_pgrp = sh->fg_pgrp;
             pty_out_str_locked(sh, "^C\n");
         }
         else if (ch == 0x04u)
@@ -315,8 +317,8 @@ static int64_t pty_master_write(vfs_file_t *f, const void *buf, uint64_t len)
         }
     }
     spin_unlock_irqrestore(&sh->lock, flags);
-    if (sig_pid > 0)
-        (void)sched_signal_send(sig_pid, SIGINT);
+    if (sig_pgrp > 0)
+        (void)sched_signal_send_pgrp(sig_pgrp, SIGINT, 0, SI_KERNEL);
     poll_notify();
     return (int64_t)len;
 }
@@ -337,8 +339,8 @@ static int64_t pty_slave_read(vfs_file_t *f, void *buf, uint64_t len)
     sh = e->sh;
     cur = sched_current();
     flags = spin_lock_irqsave(&sh->lock);
-    if (cur != NULL && !cur->is_idle)
-        sh->fg_pid = cur->pid;
+    if (cur != NULL && !cur->is_idle && sh->fg_pgrp == 0 && cur->pgid > 0)
+        sh->fg_pgrp = cur->pgid;
     if (sh->in_count == 0)
     {
         if (sh->eof_pending)
@@ -383,8 +385,8 @@ static int64_t pty_slave_write(vfs_file_t *f, const void *buf, uint64_t len)
     sh = e->sh;
     cur = sched_current();
     flags = spin_lock_irqsave(&sh->lock);
-    if (cur != NULL && !cur->is_idle)
-        sh->fg_pid = cur->pid;
+    if (cur != NULL && !cur->is_idle && sh->fg_pgrp == 0 && cur->pgid > 0)
+        sh->fg_pgrp = cur->pgid;
     if (sh->master_open == 0)
     {
         spin_unlock_irqrestore(&sh->lock, flags);
@@ -497,6 +499,41 @@ const fs_driver_t pty_driver = {
     .poll = pty_poll,
     .is_tty = pty_is_tty,
 };
+
+int pty_ioctl(vfs_file_t *f, unsigned long request, uint64_t uarg)
+{
+    pty_end_t *e = (pty_end_t *)f->priv;
+    pty_shared_t *sh;
+    uint64_t flags;
+    int pgrp;
+
+    if (e == NULL || e->sh == NULL)
+        return -EINVAL;
+    sh = e->sh;
+    if (request == TIOCSPGRP)
+    {
+        if (copy_from_user(&pgrp, uarg, sizeof(pgrp)) != 0)
+            return -EFAULT;
+        if (pgrp <= 0)
+            return -EINVAL;
+        if (!sched_pgrp_exists(pgrp))
+            return -ESRCH;
+        flags = spin_lock_irqsave(&sh->lock);
+        sh->fg_pgrp = pgrp;
+        spin_unlock_irqrestore(&sh->lock, flags);
+        return 0;
+    }
+    if (request == TIOCGPGRP)
+    {
+        flags = spin_lock_irqsave(&sh->lock);
+        pgrp = sh->fg_pgrp;
+        spin_unlock_irqrestore(&sh->lock, flags);
+        if (copy_to_user(uarg, &pgrp, sizeof(pgrp)) != 0)
+            return -EFAULT;
+        return 0;
+    }
+    return -ENOTTY;
+}
 
 int pty_create(vfs_file_t **master_out, vfs_file_t **slave_out)
 {

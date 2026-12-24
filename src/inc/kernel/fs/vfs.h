@@ -19,6 +19,7 @@
 #define VFS_ERR_NOTEMPTY -13
 #define VFS_ERR_RANGE -14
 #define VFS_ERR_AGAIN -15
+#define VFS_ERR_PIPE -16
 
 #define VFS_O_RDONLY 0x00
 #define VFS_O_WRONLY 0x01

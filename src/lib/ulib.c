@@ -395,6 +395,71 @@ pid_t getppid(void)
     return (pid_t)syscall1(SYS_GETPPID, 0);
 }
 
+pid_t getpgrp(void)
+{
+    long r = syscall1(SYS_GETPGRP, 0);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (pid_t)r;
+}
+
+pid_t getpgid(pid_t pid)
+{
+    long r = syscall1(SYS_GETPGID, (long)pid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (pid_t)r;
+}
+
+int setpgid(pid_t pid, pid_t pgid)
+{
+    long r = syscall2(SYS_SETPGID, (long)pid, (long)pgid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+pid_t setsid(void)
+{
+    long r = syscall1(SYS_SETSID, 0);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (pid_t)r;
+}
+
+pid_t getsid(pid_t pid)
+{
+    long r = syscall1(SYS_GETSID, (long)pid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (pid_t)r;
+}
+
+int setpgrp(void)
+{
+    return setpgid(0, 0);
+}
+
 uid_t getuid(void)
 {
     return 0;
@@ -1115,10 +1180,20 @@ int utime(const char *path, const struct utimbuf *times)
 
 int ioctl(int fd, unsigned long request, ...)
 {
-    (void)fd;
-    (void)request;
-    errno = ENOTTY;
-    return -1;
+    va_list ap;
+    unsigned long arg = 0;
+    long r;
+
+    va_start(ap, request);
+    arg = va_arg(ap, unsigned long);
+    va_end(ap);
+    r = syscall3(SYS_IOCTL, (long)fd, (long)request, (long)arg);
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (int)r;
 }
 
 int getrusage(int who, struct rusage *usage)

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
 #include "pty.h"
 
 char g_line[SHELL_MAX_LINE + 1];
@@ -1050,6 +1051,7 @@ static int shell_run_external(int argc)
     }
     if (pid == 0)
     {
+        (void)setpgid(0, 0);
         close(fds[0]);
         if (in_fd >= 0)
             dup2(in_fd, STDIN_FILENO);
@@ -1076,6 +1078,12 @@ static int shell_run_external(int argc)
         close(in_fd);
     if (out_fd >= 0)
         close(out_fd);
+    (void)setpgid((pid_t)pid, (pid_t)pid);
+    {
+        int fg_pgrp = (int)pid;
+
+        (void)ioctl(fds[0], TIOCSPGRP, &fg_pgrp);
+    }
     g_child_master = fds[0];
     g_child_pid = (int)pid;
     return 0;

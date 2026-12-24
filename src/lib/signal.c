@@ -6,6 +6,18 @@
 
 extern void __csos_sigreturn_restorer(void);
 
+static long sig_syscall1(long num, long a)
+{
+    long ret;
+
+    __asm__ volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(num), "D"(a)
+        : "memory");
+    return ret;
+}
+
 static long sig_syscall2(long num, long a, long b)
 {
     long ret;
@@ -145,6 +157,57 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oldset)
 {
     long r = sig_syscall3(SYS_SIGPROCMASK, (long)how, (long)set,
                           (long)oldset);
+
+    if (r < 0)
+    {
+        errno = sig_ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int sigpending(sigset_t *set)
+{
+    long r;
+
+    if (set == NULL)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    r = sig_syscall1(SYS_SIGPENDING, (long)set);
+    if (r < 0)
+    {
+        errno = sig_ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int sigismember(const sigset_t *set, int signum)
+{
+    if (set == NULL || signum < 1 || signum > 64)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    signum--;
+    return (set->__val[signum / 64] &
+            (1UL << (signum % 64))) != 0;
+}
+
+unsigned int alarm(unsigned int seconds)
+{
+    long r = sig_syscall1(SYS_ALARM, (long)seconds);
+
+    if (r < 0)
+        return 0;
+    return (unsigned int)r;
+}
+
+int pause(void)
+{
+    long r = sig_syscall1(SYS_PAUSE, 0);
 
     if (r < 0)
     {

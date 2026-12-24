@@ -155,7 +155,7 @@ static int64_t sock_write(vfs_file_t *f, const void *buf, uint64_t len)
     if (sh->closed[peer])
     {
         spin_unlock_irqrestore(&sh->lock, flags);
-        return VFS_ERR_INVAL; /* 对端已关闭，类似 EPIPE */
+        return VFS_ERR_PIPE; /* 对端已关闭，上层转 EPIPE + SIGPIPE */
     }
     if (sh->count[d] == SOCK_QSLOTS)
     {
@@ -572,6 +572,8 @@ static int64_t sock_unix_xfer_rc(int64_t rc)
         return -EAGAIN;
     case VFS_ERR_NOMEM:
         return -ENOMEM;
+    case VFS_ERR_PIPE:
+        return -EPIPE;
     default:
         return -EINVAL;
     }

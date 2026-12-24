@@ -197,7 +197,7 @@ static int64_t pipe_write(vfs_file_t *f, const void *buf, uint64_t len)
     if (!sh->readers)
     {
         spin_unlock_irqrestore(&sh->lock, flags);
-        return VFS_ERR_INVAL;
+        return VFS_ERR_PIPE;
     }
     if (sh->count == PIPE_BUF_SIZE)
     {

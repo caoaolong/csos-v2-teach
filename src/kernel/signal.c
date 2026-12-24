@@ -77,6 +77,12 @@ void signal_reset_on_exec(struct task *t)
                       (uint32_t)sizeof(t->sig->actions[i]));
     }
     t->sig->pending = 0;
+    for (i = 0; i < CSOS_SIGNAL_NSIG; i++)
+    {
+        t->sig->pending_pid[i] = 0;
+        t->sig->pending_code[i] = 0;
+        t->sig->pending_status[i] = 0;
+    }
     t->sig->blocked &= SIGNAL_BLOCKABLE;
     t->sig->frame_depth = 0;
 }
@@ -109,6 +115,30 @@ int signal_do_kill(int pid, int sig)
     if (sig < 0 || sig >= CSOS_SIGNAL_NSIG)
         return -EINVAL;
     return sched_signal_send(pid, sig);
+}
+
+int signal_send_current(int sig, int code)
+{
+    task_t *cur = sched_current();
+
+    if (cur == NULL || cur->is_idle)
+        return -ESRCH;
+    return sched_signal_send_info(cur->pid, sig, 0, code, 0);
+}
+
+int signal_do_sigpending(uint64_t uset)
+{
+    task_t *cur = sched_current();
+    sigset_t kset;
+
+    if (cur == NULL)
+        return -ESRCH;
+    kernel_memset(&kset, 0, (uint32_t)sizeof(kset));
+    if (cur->sig != NULL)
+        kset.__val[0] = (unsigned long)cur->sig->pending;
+    if (copy_to_user(uset, &kset, sizeof(kset)) != 0)
+        return -EFAULT;
+    return 0;
 }
 
 int signal_do_sigaction(int signum, uint64_t uact, uint64_t uold)
@@ -272,13 +302,18 @@ int signal_pending_interrupt(void)
 
 static int signal_setup_handler(task_t *cur, exception_frame_t *frame,
                                 int sig, const signal_action_t *action,
-                                uint64_t syscall_num, int interrupted)
+                                uint64_t syscall_num, int interrupted,
+                                int info_pid, int info_code, int info_status)
 {
     signal_state_t *st = cur->sig;
     signal_frame_t *sf;
     uint64_t restorer;
     uint64_t sp;
     uint64_t handler;
+    uint64_t extra = 0;
+    uint64_t info_addr = 0;
+    uint64_t uctx_addr = 0;
+    uint32_t use_siginfo = (action->flags & SA_SIGINFO) != 0;
 
     if (st == NULL || action == NULL || action->restorer == NULL)
         return -1;
@@ -288,14 +323,57 @@ static int signal_setup_handler(task_t *cur, exception_frame_t *frame,
     restorer = (uint64_t)(uintptr_t)action->restorer;
     if (!user_range_ok(handler, 1) || !user_range_ok(restorer, 1))
         return -1;
-    if (frame->rsp < 128 + 16)
+    if (use_siginfo)
+        extra = ((sizeof(siginfo_t) + 15u) & ~15ULL) +
+                ((sizeof(ucontext_t) + 15u) & ~15ULL);
+    if (frame->rsp < 128u + 16u + extra)
         return -1;
     /* 保留被中断代码的 128 字节 red zone，再按 SysV ABI 摆好返回地址：
      * handler 入口处 rsp % 16 == 8，[rsp] 为 restorer。 */
     sp = (frame->rsp - 128u) & ~0xFULL;
+    sp -= extra;
     sp -= 8u;
     if (copy_to_user(sp, &restorer, sizeof(restorer)) != 0)
         return -1;
+    if (use_siginfo)
+    {
+        siginfo_t info;
+        ucontext_t uc;
+        uint64_t info_sz = (sizeof(siginfo_t) + 15u) & ~15ULL;
+
+        kernel_memset(&info, 0, (uint32_t)sizeof(info));
+        info.si_signo = sig;
+        info.si_code = info_code;
+        info.si_pid = info_pid;
+        info.si_uid = 0;
+        info.si_status = info_status;
+        kernel_memset(&uc, 0, (uint32_t)sizeof(uc));
+        uc.uc_mcontext.gregs[REG_R8] = (greg_t)frame->r8;
+        uc.uc_mcontext.gregs[REG_R9] = (greg_t)frame->r9;
+        uc.uc_mcontext.gregs[REG_R10] = (greg_t)frame->r10;
+        uc.uc_mcontext.gregs[REG_R11] = (greg_t)frame->r11;
+        uc.uc_mcontext.gregs[REG_R12] = (greg_t)frame->r12;
+        uc.uc_mcontext.gregs[REG_R13] = (greg_t)frame->r13;
+        uc.uc_mcontext.gregs[REG_R14] = (greg_t)frame->r14;
+        uc.uc_mcontext.gregs[REG_R15] = (greg_t)frame->r15;
+        uc.uc_mcontext.gregs[REG_RDI] = (greg_t)frame->rdi;
+        uc.uc_mcontext.gregs[REG_RSI] = (greg_t)frame->rsi;
+        uc.uc_mcontext.gregs[REG_RBP] = (greg_t)frame->rbp;
+        uc.uc_mcontext.gregs[REG_RBX] = (greg_t)frame->rbx;
+        uc.uc_mcontext.gregs[REG_RDX] = (greg_t)frame->rdx;
+        uc.uc_mcontext.gregs[REG_RAX] = (greg_t)frame->rax;
+        uc.uc_mcontext.gregs[REG_RCX] = (greg_t)frame->rcx;
+        uc.uc_mcontext.gregs[REG_RSP] = (greg_t)frame->rsp;
+        uc.uc_mcontext.gregs[REG_RIP] = (greg_t)frame->rip;
+        uc.uc_mcontext.gregs[REG_EFL] = (greg_t)frame->rflags;
+        uc.uc_mcontext.gregs[REG_CSGSFS] = (greg_t)frame->cs;
+        info_addr = sp + 8u;
+        uctx_addr = info_addr + info_sz;
+        if (copy_to_user(info_addr, &info, sizeof(info)) != 0)
+            return -1;
+        if (copy_to_user(uctx_addr, &uc, sizeof(uc)) != 0)
+            return -1;
+    }
 
     sf = &st->frames[st->frame_depth];
     sf->frame = *frame;
@@ -308,15 +386,19 @@ static int signal_setup_handler(task_t *cur, exception_frame_t *frame,
                       : 0u;
     st->frame_depth++;
 
-    st->blocked = (st->blocked | SIG_BIT(sig) |
-                   (action->mask & SIGNAL_BLOCKABLE)) &
-                  SIGNAL_BLOCKABLE;
+    {
+        uint64_t add = action->mask & SIGNAL_BLOCKABLE;
+
+        if ((action->flags & SA_NODEFER) == 0)
+            add |= SIG_BIT(sig);
+        st->blocked = (st->blocked | add) & SIGNAL_BLOCKABLE;
+    }
 
     frame->rsp = sp;
     frame->rip = handler;
     frame->rdi = (uint64_t)sig;
-    frame->rsi = 0;
-    frame->rdx = 0;
+    frame->rsi = info_addr;
+    frame->rdx = uctx_addr;
     frame->rax = 0;
     return 0;
 }
@@ -338,10 +420,16 @@ int signal_deliver_current(exception_frame_t *frame, uint64_t syscall_num,
         int sig = signal_next_deliverable(st->pending, st->blocked);
         signal_action_t action;
         uint64_t bit;
+        int info_pid;
+        int info_code;
+        int info_status;
 
         if (sig == 0)
             return 0;
         bit = SIG_BIT(sig);
+        info_pid = st->pending_pid[sig];
+        info_code = st->pending_code[sig];
+        info_status = st->pending_status[sig];
         (void)__sync_fetch_and_and(&st->pending, ~bit);
         action = st->actions[sig];
 
@@ -356,8 +444,12 @@ int signal_deliver_current(exception_frame_t *frame, uint64_t syscall_num,
             task_exit_current_signal(sig);
         }
         if (signal_setup_handler(cur, frame, sig, &action, syscall_num,
-                                 interrupted) != 0)
+                                 interrupted, info_pid, info_code,
+                                 info_status) != 0)
             task_exit_current_signal(SIGSEGV);
+        if ((action.flags & SA_RESETHAND) != 0)
+            kernel_memset(&st->actions[sig], 0,
+                          (uint32_t)sizeof(st->actions[sig]));
         return 0;
     }
 }

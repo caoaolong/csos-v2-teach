@@ -35,6 +35,7 @@ void handler_timer(exception_frame_t *frame)
             net_stack_poll(nd);
         }
     }
+    sched_alarm_tick();
     sched_wake_sleepers();
     lapic_eoi();
     signal_deliver_current(frame, 0, 0);

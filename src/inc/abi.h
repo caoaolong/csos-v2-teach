@@ -82,6 +82,15 @@ extern "C" {
 #define SYS_SIGPROCMASK 71
 #define SYS_SIGRETURN 72
 #define SYS_HWINFO 73
+#define SYS_ALARM 74
+#define SYS_PAUSE 75
+#define SYS_SIGPENDING 76
+#define SYS_SETPGID 77
+#define SYS_GETPGID 78
+#define SYS_GETPGRP 79
+#define SYS_SETSID 80
+#define SYS_GETSID 81
+#define SYS_IOCTL 82
 
 #define HWINFO_CAP_BATTERY 0x01u
 
@@ -131,6 +140,8 @@ typedef struct csos_pollfd
 #define EINTR 4
 #define ENOENT 2
 #define ESRCH 3
+#define EPERM 1
+#define ENOTTY 25
 #define EINVAL 22
 #define EFAULT 14
 #define ENOMEM 12
@@ -138,6 +149,7 @@ typedef struct csos_pollfd
 #define ECHILD 10
 #define EBADF 9
 #define EAGAIN 11
+#define EPIPE 32
 #define ENOTDIR 20
 #define EISDIR 21
 #define ERANGE 34
