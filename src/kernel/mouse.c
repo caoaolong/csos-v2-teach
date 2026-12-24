@@ -29,6 +29,8 @@
 #define AUX_REPLY_ACK 0xFA
 #define AUX_REPLY_RESEND 0xFE
 
+#define MOUSE_CMD_SET_SAMPLE 0xF3
+#define MOUSE_CMD_GET_ID 0xF2
 #define MOUSE_CMD_RESET 0xFF
 #define MOUSE_CMD_DEFAULTS 0xF6
 #define MOUSE_CMD_ENABLE 0xF4
@@ -42,8 +44,9 @@ static uint32_t g_mouse_count;
 static spinlock_t g_mouse_lock = SPINLOCK_INIT;
 static uint32_t g_mouse_buttons;
 
-static uint8_t g_pkt[3];
+static uint8_t g_pkt[4];
 static uint32_t g_pkt_idx;
+static uint32_t g_pkt_len = 3;
 
 static bool mouse_available;
 
@@ -92,19 +95,42 @@ static int mouse_cmd_ack(uint8_t cmd)
     return r == AUX_REPLY_ACK ? 0 : -1;
 }
 
+static int mouse_set_sample_rate(uint8_t rate)
+{
+    if (mouse_cmd_ack(MOUSE_CMD_SET_SAMPLE) != 0)
+        return -1;
+    mouse_write_aux(rate);
+    return mouse_read_byte() == AUX_REPLY_ACK ? 0 : -1;
+}
+
+static uint32_t mouse_probe_wheel(void)
+{
+    int id;
+
+    if (mouse_set_sample_rate(200) != 0 ||
+        mouse_set_sample_rate(100) != 0 ||
+        mouse_set_sample_rate(80) != 0)
+        return 3;
+    if (mouse_cmd_ack(MOUSE_CMD_GET_ID) != 0)
+        return 3;
+    id = mouse_read_byte();
+    return (id == 3 || id == 4) ? 4 : 3;
+}
+
 /* 处理一个 AUX 数据字节；凑满 3 字节包后入队 */
 void mouse_handle_byte(uint8_t b)
 {
     if (g_pkt_idx == 0 && (b & 0x08) == 0)
         return; /* 丢同步 */
     g_pkt[g_pkt_idx++] = b;
-    if (g_pkt_idx < 3)
+    if (g_pkt_idx < g_pkt_len)
         return;
 
     g_pkt_idx = 0;
     {
         int dx = (g_pkt[0] & 0x10) ? (int)g_pkt[1] - 256 : (int)g_pkt[1];
         int dy = (g_pkt[0] & 0x20) ? (int)g_pkt[2] - 256 : (int)g_pkt[2];
+        int wheel = (g_pkt_len >= 4) ? (int)(int8_t)g_pkt[3] : 0;
         uint32_t buttons = g_pkt[0] & 0x07;
         uint32_t changed;
         uint64_t now;
@@ -139,6 +165,8 @@ void mouse_handle_byte(uint8_t b)
             MOUSE_PUSH(INPUT_EV_REL, INPUT_REL_X, dx);
         if (dy != 0)
             MOUSE_PUSH(INPUT_EV_REL, INPUT_REL_Y, dy);
+        if (wheel != 0)
+            MOUSE_PUSH(INPUT_EV_REL, INPUT_REL_WHEEL, wheel);
         if (changed & 0x01)
             MOUSE_PUSH(INPUT_EV_KEY, INPUT_BTN_LEFT,
                        (buttons & 0x01) ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
@@ -193,8 +221,14 @@ void init_mouse()
         log_failure("MOUSE", "reset failed, disabled\n");
         return;
     }
-    if (mouse_cmd_ack(MOUSE_CMD_DEFAULTS) != 0 ||
-        mouse_cmd_ack(MOUSE_CMD_ENABLE) != 0)
+    if (mouse_cmd_ack(MOUSE_CMD_DEFAULTS) != 0)
+    {
+        log_failure("MOUSE", "defaults failed, disabled\n");
+        return;
+    }
+    g_pkt_idx = 0;
+    g_pkt_len = mouse_probe_wheel();
+    if (mouse_cmd_ack(MOUSE_CMD_ENABLE) != 0)
     {
         log_failure("MOUSE", "enable failed, disabled\n");
         return;

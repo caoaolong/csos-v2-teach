@@ -108,6 +108,7 @@ static inline unsigned long input_utf8_decode(const char *s, unsigned long left,
 
 #define INPUT_REL_X 0x00
 #define INPUT_REL_Y 0x01
+#define INPUT_REL_WHEEL 0x08
 
 #define INPUT_BTN_MOUSE 0x110
 #define INPUT_BTN_LEFT 0x110

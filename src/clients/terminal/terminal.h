@@ -24,6 +24,7 @@
 #define HIST_N 32
 
 #define CURSOR_BLINK_TICKS 100
+#define TERMINAL_WHEEL_LINES 3
 
 extern uint32_t g_wx;
 extern uint32_t g_wy;
@@ -66,6 +67,11 @@ int draw_status(void);
 int cursor_hide(void);
 int cursor_show(void);
 int full_redraw(void);
+uint32_t terminal_sbw(void);
+int draw_scrollbar(void);
+int screen_scroll_by(int lines);
+int screen_pointer_move(int mx, int my);
+int screen_pointer_button(int pressed, int mx, int my);
 /* 清屏快路径：整窗一次 FILL + 状态栏，避免逐行重画塞满 cmd 管道 */
 int screen_clear(void);
 int scroll_up(void);

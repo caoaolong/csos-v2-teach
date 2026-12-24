@@ -96,7 +96,12 @@ int main()
                     g_wy = nw->y;
                     g_ww = nw->w;
                     g_wh = nw->h;
-                    g_cols = nw->w / g_cw;
+                    {
+                        uint32_t sbw = terminal_sbw();
+                        uint32_t text_w = nw->w > sbw ? nw->w - sbw : 0;
+
+                        g_cols = text_w / g_cw;
+                    }
                     g_rows = nw->h / g_ch;
                     if (g_cols > TERMINAL_MAX_COLS)
                         g_cols = TERMINAL_MAX_COLS;
@@ -137,6 +142,8 @@ int main()
                                  ((uint32_t)payload[6] << 16) |
                                  ((uint32_t)payload[7] << 24));
                     sync_cursor();
+                    if (screen_pointer_move(g_mx, g_my) != 0)
+                        goto reconnect;
                     if (draw_status() != 0)
                         goto reconnect;
                 }

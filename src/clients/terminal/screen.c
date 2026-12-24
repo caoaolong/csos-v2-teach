@@ -49,6 +49,22 @@ static int g_batch_active;
 static int g_batch_scrolled;
 static uint8_t g_batch_dirty[TERMINAL_MAX_ROWS];
 
+#define TERMINAL_SCROLLBACK_LINES 256u
+#define TERMINAL_SB_MIN_THUMB 12u
+#define TERMINAL_SB_TRACK 0x00161616u
+#define TERMINAL_SB_THUMB 0x00454545u
+#define TERMINAL_SB_THUMB_HOVER 0x00626262u
+#define TERMINAL_SB_THUMB_ACTIVE 0x007A7A7Au
+
+static char g_sb_hist_text[TERMINAL_SCROLLBACK_LINES][TERMINAL_MAX_COLS];
+static uint32_t g_sb_hist_attr[TERMINAL_SCROLLBACK_LINES][TERMINAL_MAX_COLS];
+static uint32_t g_sb_hist_head;
+static uint32_t g_sb_hist_count;
+static uint32_t g_view_off;
+static int g_sb_dragging;
+static uint32_t g_sb_drag_off;
+static int g_sb_hover;
+
 int send_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
     uint8_t p[20];
@@ -111,6 +127,76 @@ uint32_t cell_x(uint32_t cx)
 uint32_t cell_y(uint32_t cy)
 {
     return g_oy + cy * g_ch;
+}
+
+uint32_t terminal_sbw(void)
+{
+    return g_cw + g_cw / 2u;
+}
+
+static void history_push(const char *text, const uint32_t *attr)
+{
+    uint32_t slot;
+    uint32_t x;
+
+    if (g_sb_hist_count < TERMINAL_SCROLLBACK_LINES)
+    {
+        slot = (g_sb_hist_head + g_sb_hist_count) % TERMINAL_SCROLLBACK_LINES;
+        g_sb_hist_count++;
+    }
+    else
+    {
+        slot = g_sb_hist_head;
+        g_sb_hist_head = (g_sb_hist_head + 1u) % TERMINAL_SCROLLBACK_LINES;
+    }
+    for (x = 0; x < TERMINAL_MAX_COLS; x++)
+    {
+        if (x < g_cols)
+        {
+            g_sb_hist_text[slot][x] = text[x];
+            g_sb_hist_attr[slot][x] = attr[x];
+        }
+        else
+        {
+            g_sb_hist_text[slot][x] = ' ';
+            g_sb_hist_attr[slot][x] = TERMINAL_FG;
+        }
+    }
+    if (g_view_off > 0 && g_view_off < TERMINAL_SCROLLBACK_LINES)
+        g_view_off++;
+}
+
+static void screen_line_src(uint32_t cy, const char **text,
+                            const uint32_t **attr)
+{
+    if (cy >= TERMINAL_MAX_ROWS)
+        cy = TERMINAL_MAX_ROWS - 1u;
+    if (g_view_off > 0)
+    {
+        uint32_t start = g_sb_hist_count > g_view_off
+                             ? g_sb_hist_count - g_view_off
+                             : 0;
+        uint32_t idx = start + cy;
+
+        if (idx < g_sb_hist_count)
+        {
+            uint32_t slot = (g_sb_hist_head + idx) %
+                            TERMINAL_SCROLLBACK_LINES;
+
+            *text = g_sb_hist_text[slot];
+            *attr = g_sb_hist_attr[slot];
+            return;
+        }
+        idx -= g_sb_hist_count;
+        if (idx < TERMINAL_MAX_ROWS)
+        {
+            *text = g_screen[idx];
+            *attr = g_attr[idx];
+            return;
+        }
+    }
+    *text = g_screen[cy];
+    *attr = g_attr[cy];
 }
 
 /* UTF-8 单字解码（terminal 显示用；失败回 '?'，耗 1 字节） */
@@ -185,13 +271,16 @@ static uint32_t terminal_row_cells(uint32_t cy, uint32_t bcol)
 {
     unsigned long i = 0;
     uint32_t c = 0;
+    const char *text;
+    const uint32_t *attr;
 
+    screen_line_src(cy, &text, &attr);
     if (cy >= TERMINAL_MAX_ROWS || bcol > g_cols)
         bcol = g_cols;
     while (i < bcol)
     {
         uint32_t cp;
-        unsigned long nb = terminal_one(&g_screen[cy][i], bcol - i, &cp);
+        unsigned long nb = terminal_one(&text[i], bcol - i, &cp);
 
         c += terminal_cells(cp);
         i += nb;
@@ -207,12 +296,15 @@ static uint32_t terminal_row_px(uint32_t cy, uint32_t bcol)
 static int terminal_row_has_cjk(uint32_t cy)
 {
     uint32_t x;
+    const char *text;
+    const uint32_t *attr;
 
     if (cy >= TERMINAL_MAX_ROWS)
         return 0;
+    screen_line_src(cy, &text, &attr);
     for (x = 0; x < g_cols; x++)
     {
-        if ((unsigned char)g_screen[cy][x] >= 0x80)
+        if ((unsigned char)text[x] >= 0x80)
             return 1;
     }
     return 0;
@@ -222,15 +314,18 @@ int draw_row(uint32_t cy);
 
 int draw_cell(uint32_t cx, uint32_t cy)
 {
+    const char *text;
+    const uint32_t *attr;
+
     if (cx >= g_cols || cy + 1 >= g_rows)
         return 0;
     /* CJK 行按整行重画：单字节重发会截断多字节序列 */
     if (terminal_row_has_cjk(cy))
         return draw_row(cy);
+    screen_line_src(cy, &text, &attr);
     if (send_fill(cell_x(cx), cell_y(cy), g_cw, g_ch, TERMINAL_BG) != 0)
         return -1;
-    return send_text(cell_x(cx), cell_y(cy), g_attr[cy][cx],
-                     &g_screen[cy][cx], 1);
+    return send_text(cell_x(cx), cell_y(cy), attr[cx], &text[cx], 1);
 }
 
 static int draw_row_ex(uint32_t cy, int fill_bg)
@@ -238,12 +333,15 @@ static int draw_row_ex(uint32_t cy, int fill_bg)
     unsigned long x = 0;
     uint32_t cells = 0;
     int any = 0;
+    const char *text;
+    const uint32_t *attr;
 
     if (cy + 1 >= g_rows)
         return 0;
+    screen_line_src(cy, &text, &attr);
     for (x = 0; x < g_cols; x++)
     {
-        if (g_screen[cy][x] != ' ')
+        if (text[x] != ' ')
         {
             any = 1;
             break;
@@ -261,7 +359,7 @@ static int draw_row_ex(uint32_t cy, int fill_bg)
     x = 0;
     while (x < g_cols)
     {
-        uint32_t c = g_attr[cy][x];
+        uint32_t c = attr[x];
         unsigned long j = x;
         uint32_t gcells = 0;
 
@@ -269,19 +367,18 @@ static int draw_row_ex(uint32_t cy, int fill_bg)
         while (j < g_cols)
         {
             uint32_t cp;
-            unsigned long nb =
-                terminal_one(&g_screen[cy][j], g_cols - j, &cp);
+            unsigned long nb = terminal_one(&text[j], g_cols - j, &cp);
 
-            if (g_attr[cy][j] != c)
+            if (attr[j] != c)
                 break;
             /* 序列跨越组边界时整体归入当前组，避免截断 */
             gcells += terminal_cells(cp);
             j += nb;
-            if (j < g_cols && g_attr[cy][j] != c)
+            if (j < g_cols && attr[j] != c)
             {
                 /* 预读下一字符首字节：若为续字节则继续吞入 */
-                if ((unsigned char)g_screen[cy][j] >= 0x80 &&
-                    (unsigned char)g_screen[cy][j] < 0xC0)
+                if ((unsigned char)text[j] >= 0x80 &&
+                    (unsigned char)text[j] < 0xC0)
                     continue;
                 break;
             }
@@ -293,7 +390,7 @@ static int draw_row_ex(uint32_t cy, int fill_bg)
             continue;
         }
         if (send_text(g_ox + cells * g_cw, cell_y(cy), c,
-                      &g_screen[cy][x], j - x) != 0)
+                      &text[x], j - x) != 0)
             return -1;
         cells += gcells;
         x = j;
@@ -378,11 +475,253 @@ int draw_status(void)
     return 0;
 }
 
+static void scrollbar_geom(uint32_t *x_out, uint32_t *w_out,
+                           uint32_t *h_out, uint32_t *ty_out,
+                           uint32_t *th_out)
+{
+    uint32_t x;
+    uint32_t w;
+    uint32_t h;
+    uint32_t content_rows;
+    uint32_t edge_margin;
+    uint32_t ty = 0;
+    uint32_t th = 0;
+
+    content_rows = g_rows > 1 ? g_rows - 1u : 1u;
+    x = g_cols * g_cw;
+    if (x > g_ww)
+        x = g_ww;
+    w = g_ww > x ? g_ww - x : 0;
+    /* 避开 compositor 右侧 6px 窗口缩放抓取区 */
+    edge_margin = g_cw * 6u / 8u;
+    if (w > edge_margin)
+        w -= edge_margin;
+    else
+        w = 0;
+    h = content_rows * g_ch;
+    if (h > g_wh)
+        h = g_wh;
+    if (h > 0)
+    {
+        if (g_sb_hist_count == 0)
+        {
+            th = h;
+            ty = 0;
+        }
+        else
+        {
+            uint64_t total = (uint64_t)g_sb_hist_count + content_rows;
+            uint64_t v = (uint64_t)h * content_rows / total;
+            uint32_t minth = TERMINAL_SB_MIN_THUMB;
+            uint32_t travel;
+            uint32_t pos;
+
+            if (minth > h)
+                minth = h;
+            if (v < minth)
+                v = minth;
+            if (v > h)
+                v = h;
+            th = (uint32_t)v;
+            travel = h - th;
+            pos = g_sb_hist_count > g_view_off
+                      ? g_sb_hist_count - g_view_off
+                      : 0;
+            ty = travel == 0
+                     ? 0
+                     : (uint32_t)((uint64_t)travel * pos / g_sb_hist_count);
+        }
+    }
+    if (x_out != NULL)
+        *x_out = x;
+    if (w_out != NULL)
+        *w_out = w;
+    if (h_out != NULL)
+        *h_out = h;
+    if (ty_out != NULL)
+        *ty_out = ty;
+    if (th_out != NULL)
+        *th_out = th;
+}
+
+int draw_scrollbar(void)
+{
+    uint32_t x, w, h, ty, th;
+    uint32_t thumb_color;
+    uint32_t pad;
+    uint32_t tx, tw;
+
+    if (g_ww == 0 || g_rows < 2 || g_cols == 0)
+        return 0;
+    scrollbar_geom(&x, &w, &h, &ty, &th);
+    if (w == 0 || h == 0)
+        return 0;
+    if (g_sb_hist_count == 0)
+        thumb_color = 0x002E2E2Eu;
+    else if (g_sb_dragging)
+        thumb_color = TERMINAL_SB_THUMB_ACTIVE;
+    else if (g_sb_hover)
+        thumb_color = TERMINAL_SB_THUMB_HOVER;
+    else
+        thumb_color = TERMINAL_SB_THUMB;
+    if (send_fill(x, 0, w, h, TERMINAL_SB_TRACK) != 0)
+        return -1;
+    pad = w > 4 ? 2u : 0u;
+    tx = x + pad;
+    tw = w > pad * 2u ? w - pad * 2u : w;
+    if (tw == 0)
+        return 0;
+    if (th > pad * 2u)
+    {
+        if (send_fill(tx, ty + pad, tw, th - pad * 2u, thumb_color) != 0)
+            return -1;
+    }
+    else
+    {
+        if (send_fill(tx, ty, tw, th, thumb_color) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+int screen_scroll_by(int lines)
+{
+    int64_t target = (int64_t)g_view_off + (int64_t)lines;
+
+    if (target < 0)
+        target = 0;
+    if (target > (int64_t)g_sb_hist_count)
+        target = (int64_t)g_sb_hist_count;
+    if ((uint32_t)target == g_view_off)
+        return 0;
+    if (g_cursor_on && cursor_hide() != 0)
+        return -1;
+    g_view_off = (uint32_t)target;
+    return full_redraw();
+}
+
+static int scrollbar_hit(int mx, int my, uint32_t *local_y,
+                         uint32_t *x_out, uint32_t *w_out, uint32_t *h_out,
+                         uint32_t *ty_out, uint32_t *th_out)
+{
+    int lx = mx - (int)g_wx;
+    int ly = my - (int)g_wy;
+    uint32_t x, w, h, ty, th;
+
+    if (lx < 0 || ly < 0)
+        return 0;
+    scrollbar_geom(&x, &w, &h, &ty, &th);
+    if (w == 0 || h == 0 || (uint32_t)lx < x || (uint32_t)lx >= x + w ||
+        (uint32_t)ly >= h)
+        return 0;
+    if (local_y != NULL)
+        *local_y = (uint32_t)ly;
+    if (x_out != NULL)
+        *x_out = x;
+    if (w_out != NULL)
+        *w_out = w;
+    if (h_out != NULL)
+        *h_out = h;
+    if (ty_out != NULL)
+        *ty_out = ty;
+    if (th_out != NULL)
+        *th_out = th;
+    return 1;
+}
+
+int screen_pointer_move(int mx, int my)
+{
+    int hit;
+    uint32_t ly = 0;
+
+    if (g_sb_dragging && (g_mbuttons & 1u) == 0)
+        g_sb_dragging = 0;
+    if (g_sb_dragging)
+    {
+        uint32_t x, w, h, ty, th;
+
+        scrollbar_geom(&x, &w, &h, &ty, &th);
+        if (h > th && g_sb_hist_count > 0)
+        {
+            int ly_s = my - (int)g_wy;
+            int64_t target;
+            uint32_t travel = h - th;
+            uint32_t pos;
+            uint32_t off;
+
+            if (ly_s < 0)
+                ly_s = 0;
+            target = (int64_t)ly_s - (int64_t)g_sb_drag_off;
+            if (target < 0)
+                target = 0;
+            if (target > (int64_t)travel)
+                target = (int64_t)travel;
+            pos = (uint32_t)((uint64_t)target * g_sb_hist_count / travel);
+            off = g_sb_hist_count - pos;
+            if (off != g_view_off)
+            {
+                if (g_cursor_on && cursor_hide() != 0)
+                    return -1;
+                g_view_off = off;
+                if (full_redraw() != 0)
+                    return -1;
+            }
+        }
+        return 0;
+    }
+    hit = scrollbar_hit(mx, my, &ly, NULL, NULL, NULL, NULL, NULL);
+    (void)ly;
+    if ((hit != 0) != (g_sb_hover != 0))
+    {
+        g_sb_hover = hit ? 1 : 0;
+        return draw_scrollbar();
+    }
+    return 0;
+}
+
+int screen_pointer_button(int pressed, int mx, int my)
+{
+    uint32_t ly = 0;
+    uint32_t x, w, h, ty, th;
+    int hit;
+
+    if (!pressed)
+    {
+        if (g_sb_dragging)
+        {
+            g_sb_dragging = 0;
+            return draw_scrollbar();
+        }
+        return 0;
+    }
+    hit = scrollbar_hit(mx, my, &ly, &x, &w, &h, &ty, &th);
+    if (!hit)
+        return 0;
+    if (ly >= ty && ly < ty + th)
+    {
+        g_sb_dragging = 1;
+        g_sb_hover = 1;
+        g_sb_drag_off = ly - ty;
+        return draw_scrollbar();
+    }
+    if (g_sb_hist_count == 0)
+        return 0;
+    {
+        int page = g_rows > 2 ? (int)(g_rows - 2u) : 1;
+
+        if (ly < ty)
+            return screen_scroll_by(page);
+        return screen_scroll_by(-page);
+    }
+}
+
 int cursor_hide(void)
 {
     if (!g_cursor_on)
         return 0;
     g_cursor_on = 0;
+    if (g_view_off > 0)
+        return 0;
     return draw_cell(g_cx, g_cy);
 }
 
@@ -391,7 +730,7 @@ int cursor_show(void)
     uint32_t h;
     uint32_t y;
 
-    if (g_cursor_on)
+    if (g_cursor_on || g_view_off > 0)
         return 0;
     if (g_cx >= g_cols || g_cy + 1 >= g_rows)
         return 0;
@@ -434,7 +773,7 @@ int full_redraw(void)
             goto out;
         }
     }
-    if (draw_status() != 0)
+    if (draw_status() != 0 || draw_scrollbar() != 0)
         rc = -1;
 out:
     if (comp_end_frame(g_cmdfd) != 0)
@@ -460,6 +799,7 @@ int screen_clear(void)
     }
     g_cx = 0;
     g_cy = 0;
+    g_view_off = 0;
     g_cursor_on = 0;
     if (comp_begin_frame(g_cmdfd) != 0)
         return -1;
@@ -471,7 +811,7 @@ int screen_clear(void)
             goto out;
         }
     }
-    if (draw_status() != 0)
+    if (draw_status() != 0 || draw_scrollbar() != 0)
         rc = -1;
 out:
     if (comp_end_frame(g_cmdfd) != 0)
@@ -484,6 +824,7 @@ static void scroll_arrays(void)
     uint32_t y;
     uint32_t x;
 
+    history_push(g_screen[0], g_attr[0]);
     for (y = 0; y + 2 < g_rows; y++)
     {
         for (x = 0; x < g_cols; x++)
@@ -493,7 +834,7 @@ static void scroll_arrays(void)
     }
     for (x = 0; x < g_cols; x++)
         g_screen[g_rows - 2][x] = ' ';
-    for (x = 0; x < TERMINAL_MAX_COLS; x++)
+    for (x = 0; x < g_cols; x++)
         g_attr[g_rows - 2][x] = TERMINAL_FG;
 }
 
@@ -506,13 +847,15 @@ int scroll_up(void)
        不再整屏 full_redraw（整屏重画会发数十帧，卡住事件循环） */
     s.x = 0;
     s.y = 0;
-    s.w = g_ww;
+    s.w = g_cols * g_cw;
     s.h = (g_rows > 1) ? (g_rows - 1) * g_ch : 0;
     s.dy = g_ch;
     s.color = TERMINAL_BG;
     if (s.w == 0 || s.h == 0)
         return 0;
-    return (int)comp_scroll_up(g_cmdfd, &s);
+    if (comp_scroll_up(g_cmdfd, &s) != 0)
+        return -1;
+    return draw_scrollbar();
 }
 
 static void ansi_apply(void)
@@ -779,8 +1122,23 @@ int terminal_batch_end(void)
     return rc;
 }
 
+static int screen_exit_scrollback(void)
+{
+    if (g_view_off == 0)
+        return 0;
+    g_view_off = 0;
+    if (g_batch_active)
+    {
+        g_batch_scrolled = 1;
+        return 0;
+    }
+    return full_redraw();
+}
+
 int terminal_putc(char ch)
 {
+    if (screen_exit_scrollback() != 0)
+        return -1;
     /* ANSI 序列只在本地更新状态/网格，不打断当前输出批次 */
     if (g_ansi_st != 0)
         return ansi_feed(ch);
@@ -889,6 +1247,12 @@ void terminal_reset(void)
     g_lsx = 0;
     g_lsy = 0;
     g_hist_idx = -1;
+    g_sb_hist_head = 0;
+    g_sb_hist_count = 0;
+    g_view_off = 0;
+    g_sb_dragging = 0;
+    g_sb_drag_off = 0;
+    g_sb_hover = 0;
     g_cursor_on = 0;
     g_tick = 0;
     g_last_toggle = 0;

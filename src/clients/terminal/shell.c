@@ -1481,6 +1481,12 @@ int shell_on_evts(const input_event_t *evs, long nev)
                     g_mbuttons |= bit;
                 else
                     g_mbuttons &= ~bit;
+                if (code == INPUT_BTN_LEFT)
+                {
+                    if (screen_pointer_button(evs[i].value != 0,
+                                              g_mx, g_my) != 0)
+                        return -1;
+                }
                 continue;
             }
             if (code == INPUT_KEY_LEFTSHIFT ||
@@ -1636,8 +1642,17 @@ int shell_on_evts(const input_event_t *evs, long nev)
                     return -1;
             }
         }
-        else if (evs[i].type == INPUT_EV_REL ||
-                 evs[i].type == INPUT_EV_SYN)
+        else if (evs[i].type == INPUT_EV_REL)
+        {
+            if (evs[i].code == INPUT_REL_WHEEL && evs[i].value != 0)
+            {
+                if (screen_scroll_by(-(int)evs[i].value *
+                                     TERMINAL_WHEEL_LINES) != 0)
+                    return -1;
+            }
+            continue;
+        }
+        else if (evs[i].type == INPUT_EV_SYN)
         {
             continue;
         }

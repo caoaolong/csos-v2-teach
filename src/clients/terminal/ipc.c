@@ -125,7 +125,12 @@ int terminal_handshake(void)
         scale = 4;
     g_cw = COMP_FONT_W * scale;
     g_ch = COMP_FONT_H * scale;
-    g_cols = w.w / g_cw;
+    {
+        uint32_t sbw = terminal_sbw();
+        uint32_t text_w = w.w > sbw ? w.w - sbw : 0;
+
+        g_cols = text_w / g_cw;
+    }
     g_rows = w.h / g_ch;
     if (g_cols == 0 || g_rows < 2)
         return -1;
