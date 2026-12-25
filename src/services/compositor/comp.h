@@ -37,6 +37,7 @@
 typedef struct cs_window cs_window_t;
 typedef struct cs_desktop cs_desktop_t;
 
+/* 窗口 */
 struct cs_window
 {
     bool focused;
@@ -161,7 +162,7 @@ struct desk_item
     int32_t y;
 };
 
-/* 桌面应用图标统一规格 */
+/* 桌面应用图标规格 */
 typedef struct cs_desk_icon_style
 {
     uint32_t cell_w;
@@ -315,14 +316,208 @@ struct cs_desktop
     void (*toggle_show_icons)(cs_desktop_t *self);
 };
 
-extern cs_desktop_t g_desktop;
+/* 构造/绑定桌面对象方法。 */
+void cs_desktop_init(cs_desktop_t *self);
 
-void cs_desktop_init();
+typedef struct cs_compositor cs_compositor_t;
+typedef struct cs_renderer cs_renderer_t;
+typedef struct cs_taskbar cs_taskbar_t;
 
-/* 该程序是否仍在启动中：已超时的槽位顺手清掉（并记一条失败日志） */
-int spawn_busy(int slot, uint64_t now_ms);
-/* 窗口建好后按标题清掉对应槽位（客户端标题需与槽位定义一致） */
-void spawn_clear_by_title(const char *title);
+#define RENDER_DIRTY_MAX 64
+#define CLIP_RECTS_MAX 64
+
+/* 渲染器 */
+struct cs_renderer
+{
+    cs_compositor_t *owner;
+
+    uint32_t *px;
+    uint32_t *front;
+    uint32_t *back;
+    uint32_t stride;
+    uint32_t width;
+    uint32_t height;
+    uint32_t scale;
+    uint32_t phys_w_mm;
+    uint32_t cx;
+    uint32_t cy;
+    uint32_t max_x;
+    uint32_t max_y;
+    int dirty;
+
+    comp_rect_t render_dirty[RENDER_DIRTY_MAX];
+    int render_dirty_count;
+    int cursor_drawn;
+    comp_rect_t cursor_drawn_rect;
+    comp_rect_t menu_shown_rect;
+    comp_rect_t band_shown_rect;
+    comp_rect_t switcher_shown_rect;
+    comp_rect_t startmenu_shown_rect;
+    comp_rect_t calendar_shown_rect;
+    comp_rect_t ime_shown_rect;
+    comp_rect_t clip_a[CLIP_RECTS_MAX];
+    comp_rect_t clip_b[CLIP_RECTS_MAX];
+    int fb_unstable;
+
+    int (*init)(cs_renderer_t *self, uint32_t *front, uint32_t stride,
+                uint32_t width, uint32_t height, uint32_t phys_w_mm);
+    void (*present)(cs_renderer_t *self);
+    void (*clear)(cs_renderer_t *self);
+    int (*poll_reinit)(cs_renderer_t *self);
+    void (*paint_desktop_rect)(cs_renderer_t *self, uint32_t x, uint32_t y,
+                               uint32_t w, uint32_t h);
+    void (*paint_move_gap)(cs_renderer_t *self, cs_window_t *w,
+                           const comp_rect_t *oldf);
+    void (*paint_grow_gap)(cs_renderer_t *self, cs_window_t *w,
+                           const comp_rect_t *oldf);
+    void (*composite_pending)(cs_renderer_t *self);
+    void (*repaint_all_composite)(cs_renderer_t *self);
+
+    void (*fill)(cs_renderer_t *self, uint32_t x, uint32_t y, uint32_t w,
+                 uint32_t h, uint32_t color);
+    void (*fill_clip)(cs_renderer_t *self, uint32_t x, uint32_t y, uint32_t w,
+                      uint32_t h, uint32_t color, const comp_rect_t *clip);
+    void (*fill_round_clip)(cs_renderer_t *self, uint32_t x, uint32_t y,
+                            uint32_t w, uint32_t h, uint32_t radius,
+                            uint8_t corners, uint32_t color,
+                            const comp_rect_t *clip);
+    int (*round_contains)(cs_renderer_t *self, uint32_t x, uint32_t y,
+                          uint32_t w, uint32_t h, uint32_t radius,
+                          uint8_t corners, uint32_t px, uint32_t py);
+    int (*round_span)(cs_renderer_t *self, uint32_t x, uint32_t y,
+                      uint32_t w, uint32_t h, uint32_t radius,
+                      uint8_t corners, uint32_t py, uint32_t *sx0,
+                      uint32_t *sx1);
+    void (*glyph_clip)(cs_renderer_t *self, uint32_t x, uint32_t y, char ch,
+                       uint32_t fg, const comp_rect_t *clip);
+    void (*glyph)(cs_renderer_t *self, uint32_t x, uint32_t y, char ch,
+                  uint32_t fg);
+    uint32_t (*text_clip)(cs_renderer_t *self, uint32_t x, uint32_t y,
+                          const char *s, unsigned long n, uint32_t fg,
+                          const comp_rect_t *clip);
+    uint32_t (*text_width)(cs_renderer_t *self, const char *s,
+                           unsigned long n);
+    void (*blit_rect)(cs_renderer_t *self, uint32_t sx, uint32_t sy,
+                      uint32_t w, uint32_t h, uint32_t dx, uint32_t dy);
+    uint32_t (*title_h)(cs_renderer_t *self);
+};
+
+void cs_renderer_init(cs_renderer_t *self, cs_compositor_t *owner);
+
+/* 任务栏 */
+struct cs_taskbar
+{
+    cs_compositor_t *owner;
+    cs_button_t settings_btn;
+    int muted;
+    int battery_cached;
+    int tz_minutes;
+    uint32_t last_minute;
+
+    uint32_t (*height)(cs_taskbar_t *self);
+    void (*paint)(cs_taskbar_t *self);
+    void (*repaint)(cs_taskbar_t *self);
+    void (*tick)(cs_taskbar_t *self);
+    void (*set_timezone)(cs_taskbar_t *self, int minutes);
+    long (*local_wall_time)(cs_taskbar_t *self);
+    void (*toggle_volume)(cs_taskbar_t *self);
+    int (*volume_muted)(cs_taskbar_t *self);
+
+    void (*start_rect)(cs_taskbar_t *self, comp_rect_t *r);
+    int (*start_hit)(cs_taskbar_t *self, uint32_t x, uint32_t y);
+    void (*win_rect)(cs_taskbar_t *self, int n, comp_rect_t *r);
+    int (*win_at)(cs_taskbar_t *self, uint32_t x, uint32_t y);
+    void (*tray_rect)(cs_taskbar_t *self, int id, comp_rect_t *r);
+    int (*tray_hit)(cs_taskbar_t *self, int id, uint32_t x, uint32_t y);
+    void (*ime_rect)(cs_taskbar_t *self, comp_rect_t *r);
+    int (*ime_hit)(cs_taskbar_t *self, uint32_t x, uint32_t y);
+    void (*clock_rect)(cs_taskbar_t *self, comp_rect_t *r);
+    int (*clock_hit)(cs_taskbar_t *self, uint32_t x, uint32_t y);
+    void (*settings_rect)(cs_taskbar_t *self, comp_rect_t *r);
+    int (*settings_hit)(cs_taskbar_t *self, uint32_t x, uint32_t y);
+    int (*window_count)(cs_taskbar_t *self);
+    cs_window_t *(*window_nth)(cs_taskbar_t *self, int n);
+};
+
+void cs_taskbar_init(cs_taskbar_t *self, cs_compositor_t *owner);
+
+typedef struct cs_cursor cs_cursor_t;
+
+/* 光标 */
+struct cs_cursor
+{
+    cs_compositor_t *owner;
+    int shape;
+
+    void (*init)(cs_cursor_t *self);
+    void (*update)(cs_cursor_t *self);
+    void (*invalidate)(cs_cursor_t *self);
+    void (*overlay)(cs_cursor_t *self, uint32_t *dst, uint32_t stride,
+                    uint32_t width, uint32_t height, uint32_t cx,
+                    uint32_t cy);
+    void (*current_rect)(cs_cursor_t *self, comp_rect_t *out);
+};
+
+void cs_cursor_init(cs_cursor_t *self, cs_compositor_t *owner);
+
+#define COMP_IPC_MAX_PENDING 8
+typedef struct cs_ipc cs_ipc_t;
+
+/* IPC 服务对象：监听/待接收连接、收发缓冲、客户端建窗和应用启动 */
+struct cs_ipc
+{
+    cs_compositor_t *owner;
+    int listen_fd;
+    int pending[COMP_IPC_MAX_PENDING];
+    uint8_t payload[COMP_MAX_PAYLOAD];
+    comp_hdr_t cmdh;
+    uint8_t sendb[COMP_MAX_PAYLOAD + sizeof(comp_hdr_t)];
+    uint32_t spawn_req_id;
+    int spawn_fd;
+
+    int (*listen)(cs_ipc_t *self);
+    int (*collect_poll_fds)(cs_ipc_t *self, int *fds, int max);
+    int (*poll_accept)(cs_ipc_t *self);
+    int (*poll_privates)(cs_ipc_t *self);
+    void (*flush_geoms)(cs_ipc_t *self);
+    void (*composite_ack)(cs_ipc_t *self);
+    void (*broadcast_locale)(cs_ipc_t *self, uint8_t lang);
+
+    void (*spawn_prog)(cs_ipc_t *self, const char *path, const char *name,
+                       int slot);
+    void (*spawn_terminal)(cs_ipc_t *self);
+    void (*spawn_explorer)(cs_ipc_t *self);
+    void (*spawn_settings)(cs_ipc_t *self);
+    void (*spawn_notepad)(cs_ipc_t *self);
+    int (*spawn_busy)(cs_ipc_t *self, int slot, uint64_t now_ms);
+    void (*spawn_clear_by_title)(cs_ipc_t *self, const char *title);
+    void (*spawn_poll_resp)(cs_ipc_t *self);
+};
+
+void cs_ipc_init(cs_ipc_t *self, cs_compositor_t *owner);
+
+/* 合成器服务 */
+struct cs_compositor
+{
+    cs_desktop_t desktop;
+    cs_renderer_t renderer;
+    cs_taskbar_t taskbar;
+    cs_cursor_t cursor;
+    cs_ipc_t ipc;
+
+    /* 输入设备 fd */
+    int mouse_fd;
+    int key_fd;
+
+    /* 服务生命周期 */
+    int (*init)(cs_compositor_t *self);
+    int (*run)(cs_compositor_t *self);
+    void (*wait_events)(cs_compositor_t *self, int timeout_ms);
+    void (*fatal)(cs_compositor_t *self, const char *reason)
+        __attribute__((noreturn));
+};
+
+extern cs_compositor_t g_compositor;
 
 #define DESK_DBL_MS 500
 
@@ -331,14 +526,8 @@ void repaint_desktop_icons(void);
 /* 当前桌面框选矩形；返回 1 表示正在框选 */
 int desktop_band_rect(comp_rect_t *r);
 
-void settings_btn_rect(comp_rect_t *r);
-void start_btn_rect(comp_rect_t *r);
-int start_btn_hit(uint32_t x, uint32_t y);
-void ime_btn_rect(comp_rect_t *r);
-int ime_btn_hit(uint32_t x, uint32_t y);
-void clock_btn_rect(comp_rect_t *r);
-int clock_btn_hit(uint32_t x, uint32_t y);
-long comp_local_wall_time(void);
+#define TASKBAR_BG 0x001C1C1Cu
+#define TASKBAR_BORDER 0x00303030u
 
 #define TRAY_BTN_CHEVRON 0
 #define TRAY_BTN_LANG 1
@@ -347,14 +536,6 @@ long comp_local_wall_time(void);
 #define TRAY_BTN_VOLUME 4
 #define TRAY_BTN_BATTERY 5
 #define TRAY_BTN_COUNT 6
-void tray_btn_rect(int id, comp_rect_t *r);
-int tray_btn_hit(int id, uint32_t x, uint32_t y);
-void tray_toggle_volume(void);
-int tray_volume_muted(void);
-
-void taskbar_tick(void);
-void comp_set_timezone(int minutes);
-extern cs_button_t g_settings_btn;
 
 cs_window_t *cs_desktop_new_window(cs_desktop_t *desktop);
 cs_window_t *cs_desktop_first(cs_desktop_t *desktop);
@@ -367,20 +548,11 @@ cs_window_t *cs_desktop_hit_test(cs_desktop_t *desktop, uint32_t x, uint32_t y);
 cs_window_t *cs_desktop_taskbar_nth(cs_desktop_t *desktop, int n);
 int cs_desktop_taskbar_count(cs_desktop_t *desktop);
 
-cs_window_t *cs_window_new(void);
-/* 兼容旧入口，等价于 cs_window_new() */
-cs_window_t *win_new(void);
-cs_window_t *win_first(void);
-cs_window_t *win_next(cs_window_t *w);
-void win_unlink_z(cs_window_t *w);
-cs_window_t *win_by_seq(unsigned long seq);
 void win_teardown(cs_window_t *w, const char *why);
 void repaint_all(void);
-void repaint_layout(void);
 void layout_changed(void);
-/* 返回 1=焦点/z 序/可见性有变化（已重排）；0=本来就在顶层聚焦（未重画） */
-int win_focus_raise(cs_window_t *w);
-void refocus_top(void);
+void win_dirty_rect(cs_window_t *w, uint32_t x, uint32_t y,
+                    uint32_t wdt, uint32_t hgt);
 int move_window(cs_window_t *w, int nx, int ny);
 int resize_window(cs_window_t *w, int mode, uint32_t cx, uint32_t cy);
 void win_sync_client(cs_window_t *w);
@@ -392,85 +564,9 @@ void win_toggle_max(cs_window_t *w);
 #define WIN_SNAP_RIGHT 1
 #define WIN_SNAP_MAX 2
 int win_snap_window(cs_window_t *w, int mode, const comp_rect_t *restore);
-cs_window_t *hit_top(uint32_t x, uint32_t y);
-cs_window_t *taskbar_nth(int n);
-/* 当前任务栏标签总数（伸缩排布用） */
-int taskbar_count(void);
 
-extern uint32_t *g_px;
-extern uint32_t *g_front;
-extern uint32_t g_stride;
-extern uint32_t g_width;
-extern uint32_t g_height;
-extern uint32_t g_scale;
-extern uint32_t g_phys_w_mm;
-extern uint32_t g_cx;
-extern uint32_t g_cy;
-extern uint32_t g_max_x;
-extern uint32_t g_max_y;
-extern int g_dirty;
-
-int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h);
-int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
-                uint32_t phys_w_mm);
-void clear_screen(void);
 uint32_t clamp_u32(int v, uint32_t max);
-/* 裁剪绘制原语：按钮/窗框组件共用（坐标为屏坐标） */
-void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                    uint32_t color, const comp_rect_t *clip);
-/* 圆角矩形：支持指定角、亚像素抗锯齿边角；clip 为裁剪矩形 */
-void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                          uint32_t radius, uint8_t corners, uint32_t color,
-                          const comp_rect_t *clip);
-/* 判断像素中心是否在圆角矩形内（用于窗口命中测试） */
-int comp_round_contains(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                        uint32_t radius, uint8_t corners,
-                        uint32_t px, uint32_t py);
-/* 计算某一行的水平可见区间 [*sx0, *sx1)（用于圆角裁剪与边框绘制） */
-int comp_round_span(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                    uint32_t radius, uint8_t corners, uint32_t py,
-                    uint32_t *sx0, uint32_t *sx1);
-void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
-                     const comp_rect_t *clip);
-/* UTF-8 文本按码点绘制（ASCII 1 格、CJK 2 格），返回像素宽 */
-uint32_t comp_text_clip(uint32_t x, uint32_t y, const char *s,
-                        unsigned long n, uint32_t fg,
-                        const comp_rect_t *clip);
-uint32_t comp_text_width(const char *s, unsigned long n);
-void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color);
-void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg);
-/* 块搬移（屏坐标）：拖动窗口时整体搬运客户区像素，重叠安全 */
-void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
-               uint32_t dx, uint32_t dy);
-/* 脏了就整帧搬运上屏；主循环收尾调用，一轮最多一次 */
-void present_frame(void);
-int display_poll_reinit(void);
-uint32_t taskbar_h(void);
-uint32_t title_h(void);
-void winbtn_rect(int n, comp_rect_t *r);
-int winbtn_at(uint32_t x, uint32_t y);
-void paint_taskbar(void);
-/* 只重画任务栏条：悬停反馈用，不碰桌面其余部分 */
-void repaint_taskbar(void);
-void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
-/* 移动重绘的桌面部分：oldf 为移动前窗框，只补被腾出的条带 */
-void win_dirty_rect(cs_window_t *w, uint32_t x, uint32_t y,
-                    uint32_t wdt, uint32_t hgt);
-void paint_move_gap(cs_window_t *w, const comp_rect_t *oldf);
-/* 缩放重绘的新增桌面部分：oldf 为缩放前窗框，只补新长出的条带 */
-void paint_grow_gap(cs_window_t *w, const comp_rect_t *oldf);
-/* 每主循环收尾：把有脏窗口拼上屏，供 present 一次搬运 */
-void composite_pending(void);
-/* 整屏合成（罕见布局变化用，不通知客户端） */
-void repaint_all_composite(void);
 
-/* cursor.c：光标形状与绘制（热点偏移、悬停选形） */
-void cursor_init(void);
-void cursor_update(void);
-void cursor_invalidate(void);
-/* 把当前光标叠加到目标缓冲区（不修改场景缓冲区） */
-void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
-                    uint32_t height, uint32_t cx, uint32_t cy);
 void exec_fill(const uint8_t *p);
 void exec_text(const uint8_t *p, unsigned long len);
 void exec_scroll(const uint8_t *p, unsigned long len);
@@ -484,28 +580,10 @@ int send_win_geom(cs_window_t *w);
 int send_win_geom_move(cs_window_t *w);
 /* 焦点通知只影响客户端自绘状态，丢失不致命：非阻塞发送 */
 void ipc_send_focus(cs_window_t *w, uint32_t on);
-/* 把待发的 WIN_GEOM 用非阻塞方式补发（客户端慢时合并到下一轮） */
-void ipc_flush_geoms(void);
-void composite_ack(void);
-void spawn_terminal(void);
-void spawn_explorer(void);
-void spawn_settings(void);
-void spawn_notepad(void);
-/* slot 传 -1 表示不受启动闸门约束（调试/一次性启动用） */
-void spawn_prog(const char *path, const char *name, int slot);
-void spawn_poll_resp(void);
 void do_close(cs_window_t *w);
-int ipc_listen(void);
-int ipc_poll_accept(void);
-int ipc_poll_privates(void);
-/* 收集 compositor 需要等待的 IPC fd（监听、pending、spawn、窗口命令通道） */
-int ipc_collect_poll_fds(int *fds, int max);
 
 /* input.c：输入解释（返回 1 表示本轮有活干，主循环据此决定是否 sleep） */
 int poll_mouse(int mfd);
 int poll_keyboard(int kfd);
-
-/* i18n.c：语言切换（读取 /etc/system.cfg，广播 COMP_MSG_LOCALE） */
-void ipc_broadcast_locale(uint8_t lang);
 
 #endif

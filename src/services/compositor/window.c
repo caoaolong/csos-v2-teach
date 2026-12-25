@@ -5,8 +5,6 @@
 #include <string.h>
 #include <unistd.h>
 
-cs_desktop_t g_desktop;
-
 cs_window_t *cs_desktop_first(cs_desktop_t *desktop)
 {
     return desktop != NULL ? desktop->window_head : NULL;
@@ -59,22 +57,14 @@ static void desktop_tlist_remove(cs_desktop_t *desktop, cs_window_t *w)
     w->tprev = NULL;
 }
 
-cs_window_t *win_first(void)
-{
-    return cs_desktop_first(&g_desktop);
-}
-
-cs_window_t *win_next(cs_window_t *w)
-{
-    return cs_desktop_next(&g_desktop, w);
-}
+static int window_focus_raise(cs_window_t *w);
 
 static void window_bind_methods(cs_window_t *w)
 {
     w->sync_client_geometry = win_sync_client;
     w->sync_buffer = win_sync_buffer;
     w->destroy = win_teardown;
-    w->focus_raise = win_focus_raise;
+    w->focus_raise = window_focus_raise;
     w->move_to = move_window;
     w->resize_to = resize_window;
     w->minimize = win_minimize;
@@ -140,16 +130,6 @@ cs_window_t *cs_desktop_new_window(cs_desktop_t *desktop)
     return w;
 }
 
-cs_window_t *cs_window_new(void)
-{
-    return cs_desktop_new_window(&g_desktop);
-}
-
-cs_window_t *win_new(void)
-{
-    return cs_desktop_new_window(&g_desktop);
-}
-
 void cs_desktop_unlink_z(cs_desktop_t *desktop, cs_window_t *w)
 {
     int zi;
@@ -168,16 +148,9 @@ void cs_desktop_unlink_z(cs_desktop_t *desktop, cs_window_t *w)
     }
 }
 
-void win_unlink_z(cs_window_t *w)
-{
-    cs_desktop_unlink_z(w != NULL && w->desktop != NULL ? w->desktop
-                                                        : &g_desktop,
-                        w);
-}
-
 void win_sync_client(cs_window_t *w)
 {
-    uint32_t th = title_h();
+    uint32_t th = g_compositor.renderer.title_h(&g_compositor.renderer);
 
     w->win.x = w->frame.x + COMP_BORDER;
     w->win.y = w->frame.y + COMP_BORDER + th;
@@ -248,7 +221,7 @@ void win_teardown(cs_window_t *w, const char *why)
 
     if (w == NULL)
         return;
-    d = w->desktop != NULL ? w->desktop : &g_desktop;
+    d = w->desktop != NULL ? w->desktop : &g_compositor.desktop;
     id = (unsigned)w->seq;
     if (why != NULL && strcmp(why, "closed") == 0)
         log_success("COMP", "window %u lost (%s, evt drops %lu)\n", id, why,
@@ -301,12 +274,12 @@ void repaint_all()
     /* 擦除光标 */
 
     /* 绘制桌面背景 */
-    paint_desktop_rect(0, 0, g_width, g_height);
+    g_compositor.renderer.paint_desktop_rect(&g_compositor.renderer, 0, 0, g_compositor.renderer.width, g_compositor.renderer.height);
 
     /* 按顺序绘制窗口外边框 */
-    for (zi = 0; zi < g_desktop.window_count; zi++)
+    for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
     {
-        cs_window_t *w = g_desktop.z_order[zi];
+        cs_window_t *w = g_compositor.desktop.z_order[zi];
 
         if (w != NULL)
             frame_paint(w);
@@ -315,20 +288,14 @@ void repaint_all()
     /* 擦除光标 */
 
     /* 绘制任务栏 */
-    paint_taskbar();
+    g_compositor.taskbar.paint(&g_compositor.taskbar);
 
     /* 绘制光标 */
 }
 
-void repaint_layout()
-{
-    repaint_all();
-    g_desktop.layout_generation++;
-}
-
 void layout_changed()
 {
-    repaint_all_composite();
+    g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
 }
 
 static int rect_covers(const comp_rect_t *a, const comp_rect_t *b)
@@ -343,9 +310,9 @@ static void repaint_covered_frames(cs_window_t *w, const comp_rect_t *oldf)
 {
     int zi;
 
-    for (zi = 0; zi < g_desktop.window_count; zi++)
+    for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
     {
-        cs_window_t *o = g_desktop.z_order[zi];
+        cs_window_t *o = g_compositor.desktop.z_order[zi];
 
         if (o != NULL && o != w && !o->minimized &&
             frame_overlap(&o->frame, oldf))
@@ -400,16 +367,16 @@ int cs_desktop_focus_raise(cs_desktop_t *d, cs_window_t *w)
     if (old != NULL && old != w)
         frame_paint(old);
     frame_paint(w);
-    repaint_taskbar();
+    g_compositor.taskbar.repaint(&g_compositor.taskbar);
     win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
     d->layout_generation++;
     return 1;
 }
 
-int win_focus_raise(cs_window_t *w)
+static int window_focus_raise(cs_window_t *w)
 {
     cs_desktop_t *d = w != NULL && w->desktop != NULL ? w->desktop
-                                                      : &g_desktop;
+                                                      : &g_compositor.desktop;
     return cs_desktop_focus_raise(d, w);
 }
 
@@ -432,11 +399,6 @@ void cs_desktop_refocus_top(cs_desktop_t *d)
     }
 }
 
-void refocus_top(void)
-{
-    cs_desktop_refocus_top(&g_desktop);
-}
-
 static int frame_overlap(const comp_rect_t *a, const comp_rect_t *b)
 {
     uint32_t ax1 = a->x + a->w;
@@ -449,13 +411,13 @@ static int frame_overlap(const comp_rect_t *a, const comp_rect_t *b)
 
 int move_window(cs_window_t *w, int nx, int ny)
 {
-    uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
+    uint32_t dh = g_compositor.renderer.height > g_compositor.taskbar.height(&g_compositor.taskbar) ? g_compositor.renderer.height - g_compositor.taskbar.height(&g_compositor.taskbar) : g_compositor.renderer.height;
     int max_x;
     int max_y;
 
     if (w == NULL || w->maximized)
         return -1;
-    max_x = (int)g_width - (int)w->frame.w;
+    max_x = (int)g_compositor.renderer.width - (int)w->frame.w;
     max_y = (int)dh - (int)w->frame.h;
     if (nx < 0)
         nx = 0;
@@ -476,14 +438,14 @@ int move_window(cs_window_t *w, int nx, int ny)
         w->frame.x = (uint32_t)nx;
         w->frame.y = (uint32_t)ny;
         win_sync_client(w);
-        paint_move_gap(w, &oldf);
+        g_compositor.renderer.paint_move_gap(&g_compositor.renderer, w, &oldf);
         repaint_covered_frames(w, &oldf);
         frame_paint(w);
         win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
-        g_desktop.layout_generation++;
-        for (zi = 0; zi < g_desktop.window_count; zi++)
+        g_compositor.desktop.layout_generation++;
+        for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
         {
-            cs_window_t *o = g_desktop.z_order[zi];
+            cs_window_t *o = g_compositor.desktop.z_order[zi];
 
             if (o != NULL && o != w && !o->minimized &&
                 frame_overlap(&o->frame, &oldf))
@@ -498,7 +460,7 @@ int move_window(cs_window_t *w, int nx, int ny)
 
 int resize_window(cs_window_t *w, int mode, uint32_t cx, uint32_t cy)
 {
-    uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
+    uint32_t dh = g_compositor.renderer.height > g_compositor.taskbar.height(&g_compositor.taskbar) ? g_compositor.renderer.height - g_compositor.taskbar.height(&g_compositor.taskbar) : g_compositor.renderer.height;
     int x0;
     int y0;
     int x1;
@@ -539,8 +501,8 @@ int resize_window(cs_window_t *w, int mode, uint32_t cx, uint32_t cy)
     }
     if (left && x0 < 0)
         x0 = 0;
-    if (!left && x1 > (int)g_width)
-        x1 = (int)g_width;
+    if (!left && x1 > (int)g_compositor.renderer.width)
+        x1 = (int)g_compositor.renderer.width;
     if (top && y0 < 0)
         y0 = 0;
     if (!top && (mode == FRAME_HIT_BORDER_B || mode == FRAME_HIT_CORNER_BL || mode == FRAME_HIT_CORNER_BR) &&
@@ -562,14 +524,14 @@ int resize_window(cs_window_t *w, int mode, uint32_t cx, uint32_t cy)
         w->frame.h = (uint32_t)(y1 - y0);
         win_sync_client(w);
         win_sync_buffer(w);
-        paint_move_gap(w, &oldf);
-        paint_grow_gap(w, &oldf);
+        g_compositor.renderer.paint_move_gap(&g_compositor.renderer, w, &oldf);
+        g_compositor.renderer.paint_grow_gap(&g_compositor.renderer, w, &oldf);
         repaint_covered_frames(w, &oldf);
         frame_paint(w);
-        g_desktop.layout_generation++;
-        for (zi = 0; zi < g_desktop.window_count; zi++)
+        g_compositor.desktop.layout_generation++;
+        for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
         {
-            cs_window_t *o = g_desktop.z_order[zi];
+            cs_window_t *o = g_compositor.desktop.z_order[zi];
 
             if (o != NULL && o != w && !o->minimized &&
                 frame_overlap(&o->frame, &oldf))
@@ -587,25 +549,25 @@ void win_minimize(cs_window_t *w)
     if (w == NULL || w->minimized)
         return;
     w->minimized = 1;
-    if (g_desktop.focused_window == w)
+    if (g_compositor.desktop.focused_window == w)
     {
         w->focused = 0;
-        g_desktop.focused_window = NULL;
+        g_compositor.desktop.focused_window = NULL;
     }
-    if (g_desktop.drag_window == w)
-        g_desktop.drag_window = NULL;
-    if (g_desktop.resize_window == w)
+    if (g_compositor.desktop.drag_window == w)
+        g_compositor.desktop.drag_window = NULL;
+    if (g_compositor.desktop.resize_window == w)
     {
-        g_desktop.resize_window = NULL;
-        g_desktop.resize_mode = -1;
+        g_compositor.desktop.resize_window = NULL;
+        g_compositor.desktop.resize_mode = -1;
     }
-    if (g_desktop.button_window == w)
+    if (g_compositor.desktop.button_window == w)
     {
-        g_desktop.button_window = NULL;
-        g_desktop.button_id = -1;
+        g_compositor.desktop.button_window = NULL;
+        g_compositor.desktop.button_id = -1;
     }
     log_success("COMP", "window %lu minimized\n", w->seq);
-    refocus_top();
+    g_compositor.desktop.refocus_top(&g_compositor.desktop);
     layout_changed();
 }
 
@@ -615,14 +577,14 @@ void win_toggle_max(cs_window_t *w)
 
     if (w == NULL)
         return;
-    dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
+    dh = g_compositor.renderer.height > g_compositor.taskbar.height(&g_compositor.taskbar) ? g_compositor.renderer.height - g_compositor.taskbar.height(&g_compositor.taskbar) : g_compositor.renderer.height;
     if (!w->maximized)
     {
         w->restore = w->frame;
         w->maximized = 1;
         w->frame.x = 0;
         w->frame.y = 0;
-        w->frame.w = g_width;
+        w->frame.w = g_compositor.renderer.width;
         w->frame.h = dh;
         log_success("COMP", "window %lu maximized\n", w->seq);
     }
@@ -630,8 +592,8 @@ void win_toggle_max(cs_window_t *w)
     {
         w->maximized = 0;
         w->frame = w->restore;
-        if (w->frame.x + w->frame.w > g_width)
-            w->frame.x = g_width > w->frame.w ? g_width - w->frame.w : 0;
+        if (w->frame.x + w->frame.w > g_compositor.renderer.width)
+            w->frame.x = g_compositor.renderer.width > w->frame.w ? g_compositor.renderer.width - w->frame.w : 0;
         if (w->frame.y + w->frame.h > dh)
             w->frame.y = dh > w->frame.h ? dh - w->frame.h : 0;
         log_success("COMP", "window %lu restored\n", w->seq);
@@ -648,14 +610,14 @@ int win_snap_window(cs_window_t *w, int mode, const comp_rect_t *restore)
 
     if (w == NULL || restore == NULL)
         return 0;
-    dh = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
+    dh = g_compositor.renderer.height > g_compositor.taskbar.height(&g_compositor.taskbar) ? g_compositor.renderer.height - g_compositor.taskbar.height(&g_compositor.taskbar) : g_compositor.renderer.height;
     if (mode == WIN_SNAP_LEFT)
     {
         w->restore = *restore;
         w->maximized = 0;
         w->frame.x = 0;
         w->frame.y = 0;
-        w->frame.w = g_width / 2u;
+        w->frame.w = g_compositor.renderer.width / 2u;
         w->frame.h = dh;
         log_success("COMP", "window %lu snapped left\n", w->seq);
     }
@@ -663,9 +625,9 @@ int win_snap_window(cs_window_t *w, int mode, const comp_rect_t *restore)
     {
         w->restore = *restore;
         w->maximized = 0;
-        w->frame.x = g_width / 2u;
+        w->frame.x = g_compositor.renderer.width / 2u;
         w->frame.y = 0;
-        w->frame.w = g_width - g_width / 2u;
+        w->frame.w = g_compositor.renderer.width - g_compositor.renderer.width / 2u;
         w->frame.h = dh;
         log_success("COMP", "window %lu snapped right\n", w->seq);
     }
@@ -675,7 +637,7 @@ int win_snap_window(cs_window_t *w, int mode, const comp_rect_t *restore)
         w->maximized = 1;
         w->frame.x = 0;
         w->frame.y = 0;
-        w->frame.w = g_width;
+        w->frame.w = g_compositor.renderer.width;
         w->frame.h = dh;
         log_success("COMP", "window %lu snapped max\n", w->seq);
     }
@@ -704,11 +666,6 @@ cs_window_t *cs_desktop_taskbar_nth(cs_desktop_t *d, int n)
     return NULL;
 }
 
-cs_window_t *taskbar_nth(int n)
-{
-    return cs_desktop_taskbar_nth(&g_desktop, n);
-}
-
 cs_window_t *cs_desktop_by_seq(cs_desktop_t *d, unsigned long seq)
 {
     cs_window_t *w;
@@ -723,19 +680,9 @@ cs_window_t *cs_desktop_by_seq(cs_desktop_t *d, unsigned long seq)
     return NULL;
 }
 
-cs_window_t *win_by_seq(unsigned long seq)
-{
-    return cs_desktop_by_seq(&g_desktop, seq);
-}
-
 int cs_desktop_taskbar_count(cs_desktop_t *d)
 {
     return d != NULL ? d->window_count : 0;
-}
-
-int taskbar_count(void)
-{
-    return cs_desktop_taskbar_count(&g_desktop);
 }
 
 /* 根据位置找到最顶层窗口 */
@@ -755,7 +702,3 @@ cs_window_t *cs_desktop_hit_test(cs_desktop_t *d, uint32_t x, uint32_t y)
     return NULL;
 }
 
-cs_window_t *hit_top(uint32_t x, uint32_t y)
-{
-    return cs_desktop_hit_test(&g_desktop, x, y);
-}

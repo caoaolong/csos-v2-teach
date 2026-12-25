@@ -8,15 +8,15 @@ uint32_t frame_radius(const cs_window_t *w)
 
     if (w == NULL || w->maximized)
         return 0;
-    r = COMP_WIN_RADIUS * g_scale;
+    r = COMP_WIN_RADIUS * g_compositor.renderer.scale;
     if (r == 0)
         r = COMP_WIN_RADIUS;
     if (w->frame.w < r * 2u)
         r = w->frame.w / 2u;
     if (w->frame.h < r * 2u)
         r = w->frame.h / 2u;
-    if (r > 16u * g_scale && g_scale >= 1)
-        r = 8u * g_scale;
+    if (r > 16u * g_compositor.renderer.scale && g_compositor.renderer.scale >= 1)
+        r = 8u * g_compositor.renderer.scale;
     return r;
 }
 
@@ -24,15 +24,15 @@ int frame_contains_point(const cs_window_t *w, uint32_t x, uint32_t y)
 {
     if (w == NULL || w->frame.w == 0 || w->frame.h == 0)
         return 0;
-    return comp_round_contains(w->frame.x, w->frame.y, w->frame.w,
+    return g_compositor.renderer.round_contains(&g_compositor.renderer, w->frame.x, w->frame.y, w->frame.w,
                                w->frame.h, frame_radius(w),
                                COMP_ROUND_ALL, x, y);
 }
 
 void frame_caption_rect(cs_window_t *w, int id, comp_rect_t *r)
 {
-    uint32_t bw = 44u * g_scale;
-    uint32_t th = title_h();
+    uint32_t bw = 44u * g_compositor.renderer.scale;
+    uint32_t th = g_compositor.renderer.title_h(&g_compositor.renderer);
     uint32_t right;
 
     r->x = 0;
@@ -73,8 +73,8 @@ void frame_caption_button(cs_window_t *w, int id, cs_button_t *b)
     b->base = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
     b->fg = w->focused ? COMP_FG_RGB : 0x00A8A8A8u;
     b->danger = (id == CAP_CLOSE) ? 1 : 0;
-    b->set_state(b, b->hit(b, g_cx, g_cy),
-                 g_desktop.button_window == w && g_desktop.button_id == id, 0);
+    b->set_state(b, b->hit(b, g_compositor.renderer.cx, g_compositor.renderer.cy),
+                 g_compositor.desktop.button_window == w && g_compositor.desktop.button_id == id, 0);
 }
 
 /* 检测坐标落在哪个标题栏按钮上 */
@@ -116,7 +116,7 @@ int frame_hit(cs_window_t *w, uint32_t x, uint32_t y)
         return FRAME_HIT_CAPTION;
     if (!w->maximized)
     {
-        grab = 6 * g_scale;
+        grab = 6 * g_compositor.renderer.scale;
         if (grab < 4)
             grab = 4;
         if (fw > grab && fh > grab)
@@ -140,7 +140,7 @@ int frame_hit(cs_window_t *w, uint32_t x, uint32_t y)
         if (fh > 2 * grab && y >= fy + fh - grab)
             return FRAME_HIT_BORDER_B;
     }
-    if (y < fy + COMP_BORDER + title_h())
+    if (y < fy + COMP_BORDER + g_compositor.renderer.title_h(&g_compositor.renderer))
         return FRAME_HIT_TITLE;
     return FRAME_HIT_CLIENT;
 }
@@ -152,9 +152,9 @@ static void paint_caption_body(cs_window_t *w)
                                  : COMP_WIN_BORDER_IDLE;
     uint32_t text_fg = w->focused ? COMP_FG_RGB : 0x00A8A8A8u;
     uint32_t text_right;
-    uint32_t title_total = COMP_BORDER + title_h();
+    uint32_t title_total = COMP_BORDER + g_compositor.renderer.title_h(&g_compositor.renderer);
     uint32_t radius = frame_radius(w);
-    uint32_t ch = COMP_FONT_H * g_scale;
+    uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
     uint32_t ty;
     comp_rect_t clip;
     comp_rect_t mb;
@@ -165,24 +165,24 @@ static void paint_caption_body(cs_window_t *w)
 
     clip.x = 0;
     clip.y = 0;
-    clip.w = g_width;
-    clip.h = g_height;
-    comp_fill_round_clip(w->frame.x, w->frame.y, w->frame.w, title_total,
+    clip.w = g_compositor.renderer.width;
+    clip.h = g_compositor.renderer.height;
+    g_compositor.renderer.fill_round_clip(&g_compositor.renderer, w->frame.x, w->frame.y, w->frame.w, title_total,
                          radius, COMP_ROUND_TOP, border, &clip);
     if (w->frame.w > 2 && title_total > 2)
-        comp_fill_round_clip(w->frame.x + 1, w->frame.y + 1,
+        g_compositor.renderer.fill_round_clip(&g_compositor.renderer, w->frame.x + 1, w->frame.y + 1,
                              w->frame.w - 2, title_total - 2,
                              radius > 1 ? radius - 1 : 0,
                              COMP_ROUND_TOP, bg, &clip);
 
     frame_caption_rect(w, CAP_MIN, &mb);
-    text_right = mb.w != 0 ? mb.x - 8 * g_scale
-                           : w->frame.x + w->frame.w - 8 * g_scale;
+    text_right = mb.w != 0 ? mb.x - 8 * g_compositor.renderer.scale
+                           : w->frame.x + w->frame.w - 8 * g_compositor.renderer.scale;
     ty = w->frame.y + (title_total > ch ? (title_total - ch) / 2u : 0u);
     {
         unsigned long bi = 0;
         uint32_t dx = 0;
-        uint32_t base = w->frame.x + 12 * g_scale;
+        uint32_t base = w->frame.x + 12 * g_compositor.renderer.scale;
 
         while (bi < 63 && title[bi] != '\0')
         {
@@ -207,10 +207,10 @@ static void paint_caption_body(cs_window_t *w)
                 if (nb > left)
                     nb = left;
             }
-            cw_one = comp_text_width(title + bi, nb);
+            cw_one = g_compositor.renderer.text_width(&g_compositor.renderer, title + bi, nb);
             if (base + dx + cw_one > text_right)
                 break;
-            comp_text_clip(base + dx, ty, title + bi, nb, text_fg, &clip);
+            g_compositor.renderer.text_clip(&g_compositor.renderer, base + dx, ty, title + bi, nb, text_fg, &clip);
             dx += cw_one;
             bi += nb;
         }
@@ -238,30 +238,30 @@ void frame_paint(cs_window_t *w)
     radius = frame_radius(w);
     clip.x = 0;
     clip.y = 0;
-    clip.w = g_width;
-    clip.h = g_height;
+    clip.w = g_compositor.renderer.width;
+    clip.h = g_compositor.renderer.height;
     paint_caption_body(w);
 
-    y_start = w->frame.y + COMP_BORDER + title_h();
+    y_start = w->frame.y + COMP_BORDER + g_compositor.renderer.title_h(&g_compositor.renderer);
     y_end = w->frame.y + w->frame.h;
     for (j = y_start; j < y_end; j++)
     {
         uint32_t sx0;
         uint32_t sx1;
 
-        if (!comp_round_span(w->frame.x, w->frame.y, w->frame.w,
+        if (!g_compositor.renderer.round_span(&g_compositor.renderer, w->frame.x, w->frame.y, w->frame.w,
                              w->frame.h, radius, COMP_ROUND_BOTTOM, j,
                              &sx0, &sx1))
             continue;
         if (j + 1u == y_end)
         {
-            comp_fill_clip(sx0, j, sx1 - sx0, 1, border, &clip);
+            g_compositor.renderer.fill_clip(&g_compositor.renderer, sx0, j, sx1 - sx0, 1, border, &clip);
         }
         else
         {
-            comp_fill_clip(sx0, j, 1, 1, border, &clip);
+            g_compositor.renderer.fill_clip(&g_compositor.renderer, sx0, j, 1, 1, border, &clip);
             if (sx1 > sx0 + 1u)
-                comp_fill_clip(sx1 - 1u, j, 1, 1, border, &clip);
+                g_compositor.renderer.fill_clip(&g_compositor.renderer, sx1 - 1u, j, 1, 1, border, &clip);
         }
     }
 }
@@ -283,12 +283,12 @@ static void hot_paint(long sig)
 
         if (id < CAP_MIN || id > CAP_CLOSE)
             return;
-        w = win_by_seq(seq);
+        w = g_compositor.desktop.by_sequence(&g_compositor.desktop, seq);
         if (w != NULL)
             frame_paint_caption(w);
     }
     else if (sig >= 0x2000000L)
-        repaint_taskbar();
+        g_compositor.taskbar.repaint(&g_compositor.taskbar);
 }
 
 void frame_hot_repaint(long old_sig, long new_sig)
@@ -301,22 +301,22 @@ void frame_hot_repaint(long old_sig, long new_sig)
 
 long frame_hot_sig(void)
 {
-    cs_window_t *hw = hit_top(g_cx, g_cy);
+    cs_window_t *hw = g_compositor.desktop.hit_test(&g_compositor.desktop, g_compositor.renderer.cx, g_compositor.renderer.cy);
     int id;
     int zi;
 
     if (hw != NULL)
     {
-        id = frame_caption_at(hw, g_cx, g_cy);
+        id = frame_caption_at(hw, g_compositor.renderer.cx, g_compositor.renderer.cy);
         if (id >= 0)
             return 0x1000000L + (long)hw->seq * 8 + id;
     }
-    zi = winbtn_at(g_cx, g_cy);
+    zi = g_compositor.taskbar.win_at(&g_compositor.taskbar, g_compositor.renderer.cx, g_compositor.renderer.cy);
     if (zi >= 0)
         return 0x3000000L + zi;
-    if (start_btn_hit(g_cx, g_cy))
+    if (g_compositor.taskbar.start_hit(&g_compositor.taskbar, g_compositor.renderer.cx, g_compositor.renderer.cy))
         return 0x4000000L;
-    if (ime_btn_hit(g_cx, g_cy))
+    if (g_compositor.taskbar.ime_hit(&g_compositor.taskbar, g_compositor.renderer.cx, g_compositor.renderer.cy))
         return 0x5000000L;
     return 0;
 }

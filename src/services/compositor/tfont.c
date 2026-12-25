@@ -1,5 +1,5 @@
+#include "comp.h"
 #include "tfont.h"
-#include "fatal.h"
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -1770,14 +1770,14 @@ void tfont_init()
     if (g_font_path[0] != '/')
     {
         log_failure("FONT", "font path missing, halting\n");
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     fd = open(g_font_path, O_RDONLY);
     if (fd < 0)
     {
         log_failure("FONT", "%s missing (open rc=%ld), halting\n",
                     g_font_path, fd);
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     size = lseek(fd, 0, SEEK_END);
     if (size <= 0 || size > (long)TFONT_MAX_BYTES)
@@ -1785,20 +1785,20 @@ void tfont_init()
         log_failure("FONT", "%s bad size %ld, halting\n",
                     g_font_path, size);
         close((int)fd);
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     if (lseek(fd, 0, SEEK_SET) != 0)
     {
         log_failure("FONT", "%s rewind failed, halting\n",
                     g_font_path);
         close((int)fd);
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     if (tf_load_file(fd, size) != 0)
     {
         log_failure("FONT", "read %s failed, halting\n", g_font_path);
         close((int)fd);
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     close((int)fd);
     log_success("FONT", "%s %ld bytes staged\n", g_font_path, size);
@@ -1808,7 +1808,7 @@ void tfont_init()
     {
         log_failure("FONT", "parse failed, halting\n");
         tf_unload();
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     gid_a = g_ascii_gid['A' - 32];
     pts_a = tf_glyph_npoints(gid_a);
@@ -1817,7 +1817,7 @@ void tfont_init()
     {
         log_failure("FONT", "no 'A' glyph, halting\n");
         tf_unload();
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     g_parsed = 1;
     log_success("FONT", "upem=%u glyphs=%u adv=%u A: gid=%u pts=%d\n",
@@ -1834,7 +1834,7 @@ void tfont_init()
     if (tfont_glyph_alpha('A', 1) == NULL)
     {
         log_failure("FONT", "raster self-test failed, halting\n");
-        comp_fatal("font: vector font unavailable");
+        g_compositor.fatal(&g_compositor, "font: vector font unavailable");
     }
     g_tfont_ok = 1;
     g_face[0].parsed = 1;

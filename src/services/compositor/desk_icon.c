@@ -14,13 +14,14 @@ static uint16_t desk_icon_impl_label_id(const cs_desk_icon_t *self)
     return self != NULL ? self->label_id : 0;
 }
 
-/* 统一处理启动闸门与日志，具体应用由调用方传入 spawn 回调 */
+/* 统一处理启动闸门与日志，具体应用由调用方传入 */
 static void desk_icon_impl_launch(const cs_desk_icon_t *self, int slot,
-                                  void (*spawn)(void))
+                                  const char *path, const char *name)
 {
-    if (self == NULL || spawn == NULL)
+    if (self == NULL || path == NULL || name == NULL)
         return;
-    if (spawn_busy(slot, g_desktop.now_ms))
+    if (g_compositor.ipc.spawn_busy(&g_compositor.ipc, slot,
+                                    g_compositor.desktop.now_ms))
     {
         log_failure("COMP", "desktop icon %d still launching, click ignored\n",
                     self->index);
@@ -28,22 +29,25 @@ static void desk_icon_impl_launch(const cs_desk_icon_t *self, int slot,
     }
     log_success("COMP", "desktop open %s\n",
                 desk_icon_app(self) != NULL ? desk_icon_app(self) : "?");
-    spawn();
+    g_compositor.ipc.spawn_prog(&g_compositor.ipc, path, name, slot);
 }
 
 static void desk_icon_open_explorer(const cs_desk_icon_t *self)
 {
-    desk_icon_impl_launch(self, SPAWN_SLOT_EXPLORER, spawn_explorer);
+    desk_icon_impl_launch(self, SPAWN_SLOT_EXPLORER, "/bin/explorer",
+                          "explorer");
 }
 
 static void desk_icon_open_terminal(const cs_desk_icon_t *self)
 {
-    desk_icon_impl_launch(self, SPAWN_SLOT_TERMINAL, spawn_terminal);
+    desk_icon_impl_launch(self, SPAWN_SLOT_TERMINAL, "/bin/terminal",
+                          "terminal");
 }
 
 static void desk_icon_open_notepad(const cs_desk_icon_t *self)
 {
-    desk_icon_impl_launch(self, SPAWN_SLOT_NOTEPAD, spawn_notepad);
+    desk_icon_impl_launch(self, SPAWN_SLOT_NOTEPAD, "/bin/notepad",
+                          "notepad");
 }
 
 static const cs_desk_icon_ops_t g_explorer_ops = {

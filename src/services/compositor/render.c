@@ -1,5 +1,4 @@
 #include "comp.h"
-#include "fatal.h"
 #include "app_icons.h"
 #include "calendar.h"
 #include "cursor.h"
@@ -19,65 +18,15 @@
 #include <abi.h>
 
 #define COMP_TITLE_H 32
-#define TASKBAR_H 44
 #define DESK_STRIPE 0x001A1A1Au
-#define TASKBAR_BG 0x001C1C1Cu
-#define TASKBAR_BORDER 0x00303030u
-#define TASKBTN_FACE 0x00282828u
 
-#define WINBTN_LABEL_W 10
-#define WINBTN_LABEL_MINW 44
+static void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+static void repaint_all_composite(void);
 
-uint32_t g_scale = 1;
 
-cs_button_t g_settings_btn;
 
-static void settings_btn_build(cs_button_t *b);
 
-/* 每行在内存里占多少个 4Bytes */
-uint32_t g_stride;
 
-/* 屏幕可见宽度（像素） */
-uint32_t g_width;
-/* 屏幕可见高度（像素） */
-uint32_t g_height;
-
-/* 显示器物理宽度（毫米）*/
-uint32_t g_phys_w_mm;
-
-/* 屏幕中心坐标 */
-uint32_t g_cx;
-uint32_t g_cy;
-
-/* 屏幕最大坐标 */
-uint32_t g_max_x;
-uint32_t g_max_y;
-
-/* 前台缓冲区（显存映射） */
-uint32_t *g_front;
-/* 后台缓冲区（双缓冲） */
-static uint32_t *g_back;
-/* 当前显示的缓冲区：g_front / g_back */
-uint32_t *g_px;
-
-int g_dirty;
-
-#define RENDER_DIRTY_MAX 64
-static comp_rect_t g_render_dirty[RENDER_DIRTY_MAX];
-static int g_render_dirty_count;
-static int g_cursor_drawn;
-static comp_rect_t g_cursor_drawn_rect;
-static comp_rect_t g_menu_shown_rect;
-static comp_rect_t g_band_shown_rect;
-static comp_rect_t g_switcher_shown_rect;
-static comp_rect_t g_startmenu_shown_rect;
-static comp_rect_t g_calendar_shown_rect;
-static comp_rect_t g_ime_shown_rect;
-
-#define CLIP_RECTS_MAX 64
-
-static comp_rect_t g_clip_a[CLIP_RECTS_MAX];
-static comp_rect_t g_clip_b[CLIP_RECTS_MAX];
 
 static int rect_touch(const comp_rect_t *a, const comp_rect_t *b)
 {
@@ -109,16 +58,16 @@ static int rect_list_add(comp_rect_t *list, int *count, int max,
     comp_rect_t nr;
     int i = 0;
 
-    if (w == 0 || h == 0 || g_width == 0 || g_height == 0)
+    if (w == 0 || h == 0 || g_compositor.renderer.width == 0 || g_compositor.renderer.height == 0)
         return 0;
     x1 = (uint64_t)x + w;
     y1 = (uint64_t)y + h;
-    if (x >= g_width || y >= g_height)
+    if (x >= g_compositor.renderer.width || y >= g_compositor.renderer.height)
         return 0;
-    if (x1 > g_width)
-        x1 = g_width;
-    if (y1 > g_height)
-        y1 = g_height;
+    if (x1 > g_compositor.renderer.width)
+        x1 = g_compositor.renderer.width;
+    if (y1 > g_compositor.renderer.height)
+        y1 = g_compositor.renderer.height;
     if (x1 <= x || y1 <= y)
         return 0;
     nr.x = x;
@@ -154,13 +103,13 @@ static int rect_list_add(comp_rect_t *list, int *count, int max,
     return 1;
 }
 
-/* 记录场景缓冲区 g_px 的脏矩形，present_frame 只拷贝这些区域 */
+/* 记录场景缓冲区 g_compositor.renderer.px 的脏矩形，present_frame 只拷贝这些区域 */
 static void render_mark_dirty(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
-    if (!rect_list_add(g_render_dirty, &g_render_dirty_count,
+    if (!rect_list_add(g_compositor.renderer.render_dirty, &g_compositor.renderer.render_dirty_count,
                        RENDER_DIRTY_MAX, x, y, w, h))
         return;
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 static void render_copy_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
@@ -168,22 +117,22 @@ static void render_copy_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     uint32_t i;
     uint32_t j;
 
-    if (g_front == NULL || g_px == NULL || w == 0 || h == 0)
+    if (g_compositor.renderer.front == NULL || g_compositor.renderer.px == NULL || w == 0 || h == 0)
         return;
-    if (x >= g_width || y >= g_height)
+    if (x >= g_compositor.renderer.width || y >= g_compositor.renderer.height)
         return;
-    if (x + w > g_width)
-        w = g_width - x;
-    if (y + h > g_height)
-        h = g_height - y;
+    if (x + w > g_compositor.renderer.width)
+        w = g_compositor.renderer.width - x;
+    if (y + h > g_compositor.renderer.height)
+        h = g_compositor.renderer.height - y;
     if (w == 0 || h == 0)
         return;
     for (j = 0; j < h; j++)
     {
-        unsigned long off = (unsigned long)(y + j) * g_stride + x;
+        unsigned long off = (unsigned long)(y + j) * g_compositor.renderer.stride + x;
 
         for (i = 0; i < w; i++)
-            g_front[off + i] = g_px[off + i];
+            g_compositor.renderer.front[off + i] = g_compositor.renderer.px[off + i];
     }
 }
 
@@ -203,12 +152,12 @@ int render_geometry_ok(uint32_t stride, uint32_t w, uint32_t h)
 }
 
 /* 渲染参数初始化 */
-int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
+static int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
                 uint32_t phys_w_mm)
 {
     uint64_t npx;
     unsigned long i;
-    uint32_t *old_back = g_back;
+    uint32_t *old_back = g_compositor.renderer.back;
     uint32_t *back = NULL;
 
     if (px == NULL || !render_geometry_ok(stride, w, h))
@@ -224,66 +173,64 @@ int render_init(uint32_t *px, uint32_t stride, uint32_t w, uint32_t h,
         return -1;
     }
 
-    g_front = px;
-    g_back = back;
-    g_stride = stride;
-    g_width = w;
-    g_height = h;
-    if (old_back != NULL && old_back != g_back)
+    g_compositor.renderer.front = px;
+    g_compositor.renderer.back = back;
+    g_compositor.renderer.stride = stride;
+    g_compositor.renderer.width = w;
+    g_compositor.renderer.height = h;
+    if (old_back != NULL && old_back != g_compositor.renderer.back)
         free(old_back);
     log_success("COMP", "double buffer %uKB\n", (unsigned)(npx * 4 / 1024));
 
-    g_px = g_back;
-    g_phys_w_mm = phys_w_mm;
-    g_scale = 1;
-    if (g_phys_w_mm != 0 && g_width != 0)
+    g_compositor.renderer.px = g_compositor.renderer.back;
+    g_compositor.renderer.phys_w_mm = phys_w_mm;
+    g_compositor.renderer.scale = 1;
+    if (g_compositor.renderer.phys_w_mm != 0 && g_compositor.renderer.width != 0)
     {
-        /* DPI计算公式：dpi = g_width * 25.4 / g_phys_w_mm */
-        float dpi = (float)g_width * 25.4f / (float)g_phys_w_mm;
+        /* DPI计算公式：dpi = g_compositor.renderer.width * 25.4 / g_compositor.renderer.phys_w_mm */
+        float dpi = (float)g_compositor.renderer.width * 25.4f / (float)g_compositor.renderer.phys_w_mm;
         if (dpi > 140.0f)
-            g_scale = 2;
+            g_compositor.renderer.scale = 2;
     }
-    else if (g_height >= 1600)
+    else if (g_compositor.renderer.height >= 1600)
     {
-        g_scale = 2;
+        g_compositor.renderer.scale = 2;
     }
 
-    g_cx = g_width / 2;
-    g_cy = g_height / 2;
-    g_max_x = g_width > 0 ? g_width - 1 : 0;
-    g_max_y = g_height > 0 ? g_height - 1 : 0;
-    settings_btn_build(&g_settings_btn);
-    cursor_init();
+    g_compositor.renderer.cx = g_compositor.renderer.width / 2;
+    g_compositor.renderer.cy = g_compositor.renderer.height / 2;
+    g_compositor.renderer.max_x = g_compositor.renderer.width > 0 ? g_compositor.renderer.width - 1 : 0;
+    g_compositor.renderer.max_y = g_compositor.renderer.height > 0 ? g_compositor.renderer.height - 1 : 0;    g_compositor.cursor.init(&g_compositor.cursor);
     for (i = 0; i < (unsigned long)npx; i++)
-        g_px[i] = COMP_BG_RGB;
+        g_compositor.renderer.px[i] = COMP_BG_RGB;
     /* 标记为脏帧触发后备缓冲区更新 */
-    g_render_dirty_count = 0;
-    g_cursor_drawn = 0;
-    g_menu_shown_rect.x = 0;
-    g_menu_shown_rect.y = 0;
-    g_menu_shown_rect.w = 0;
-    g_menu_shown_rect.h = 0;
-    g_band_shown_rect.x = 0;
-    g_band_shown_rect.y = 0;
-    g_band_shown_rect.w = 0;
-    g_band_shown_rect.h = 0;
-    g_switcher_shown_rect.x = 0;
-    g_switcher_shown_rect.y = 0;
-    g_switcher_shown_rect.w = 0;
-    g_switcher_shown_rect.h = 0;
-    g_startmenu_shown_rect.x = 0;
-    g_startmenu_shown_rect.y = 0;
-    g_startmenu_shown_rect.w = 0;
-    g_startmenu_shown_rect.h = 0;
-    g_calendar_shown_rect.x = 0;
-    g_calendar_shown_rect.y = 0;
-    g_calendar_shown_rect.w = 0;
-    g_calendar_shown_rect.h = 0;
-    g_ime_shown_rect.x = 0;
-    g_ime_shown_rect.y = 0;
-    g_ime_shown_rect.w = 0;
-    g_ime_shown_rect.h = 0;
-    render_mark_dirty(0, 0, g_width, g_height);
+    g_compositor.renderer.render_dirty_count = 0;
+    g_compositor.renderer.cursor_drawn = 0;
+    g_compositor.renderer.menu_shown_rect.x = 0;
+    g_compositor.renderer.menu_shown_rect.y = 0;
+    g_compositor.renderer.menu_shown_rect.w = 0;
+    g_compositor.renderer.menu_shown_rect.h = 0;
+    g_compositor.renderer.band_shown_rect.x = 0;
+    g_compositor.renderer.band_shown_rect.y = 0;
+    g_compositor.renderer.band_shown_rect.w = 0;
+    g_compositor.renderer.band_shown_rect.h = 0;
+    g_compositor.renderer.switcher_shown_rect.x = 0;
+    g_compositor.renderer.switcher_shown_rect.y = 0;
+    g_compositor.renderer.switcher_shown_rect.w = 0;
+    g_compositor.renderer.switcher_shown_rect.h = 0;
+    g_compositor.renderer.startmenu_shown_rect.x = 0;
+    g_compositor.renderer.startmenu_shown_rect.y = 0;
+    g_compositor.renderer.startmenu_shown_rect.w = 0;
+    g_compositor.renderer.startmenu_shown_rect.h = 0;
+    g_compositor.renderer.calendar_shown_rect.x = 0;
+    g_compositor.renderer.calendar_shown_rect.y = 0;
+    g_compositor.renderer.calendar_shown_rect.w = 0;
+    g_compositor.renderer.calendar_shown_rect.h = 0;
+    g_compositor.renderer.ime_shown_rect.x = 0;
+    g_compositor.renderer.ime_shown_rect.y = 0;
+    g_compositor.renderer.ime_shown_rect.w = 0;
+    g_compositor.renderer.ime_shown_rect.h = 0;
+    render_mark_dirty(0, 0, g_compositor.renderer.width, g_compositor.renderer.height);
     return 0;
 }
 
@@ -297,10 +244,10 @@ static void band_draw_overlay(uint32_t *dst, uint32_t stride,
     uint32_t x;
     uint32_t y;
 
-    if (x1 > g_width)
-        x1 = g_width;
-    if (y1 > g_height)
-        y1 = g_height;
+    if (x1 > g_compositor.renderer.width)
+        x1 = g_compositor.renderer.width;
+    if (y1 > g_compositor.renderer.height)
+        y1 = g_compositor.renderer.height;
     for (y = y0; y < y1; y++)
     {
         for (x = x0; x < x1; x++)
@@ -326,7 +273,7 @@ static void band_draw_overlay(uint32_t *dst, uint32_t stride,
     }
 }
 
-void present_frame()
+static void present_frame()
 {
     /* 需要传输到设备/刷新到屏幕的矩形：场景脏区 + 旧光标区 + 新光标区 */
     static comp_rect_t g_flush_rects[RENDER_DIRTY_MAX + 14];
@@ -346,32 +293,32 @@ void present_frame()
     int ime_vis;
     int i;
 
-    if (!g_dirty)
+    if (!g_compositor.renderer.dirty)
         return;
-    g_dirty = 0;
-    if (g_front == NULL || g_px == g_front)
+    g_compositor.renderer.dirty = 0;
+    if (g_compositor.renderer.front == NULL || g_compositor.renderer.px == g_compositor.renderer.front)
     {
-        g_render_dirty_count = 0;
+        g_compositor.renderer.render_dirty_count = 0;
         return;
     }
     /* 先只拷贝场景脏矩形；旧光标区域也从场景恢复，再叠加当前光标 */
-    if (g_cursor_drawn)
+    if (g_compositor.renderer.cursor_drawn)
     {
-        render_copy_rect(g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
-                         g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
+        render_copy_rect(g_compositor.renderer.cursor_drawn_rect.x, g_compositor.renderer.cursor_drawn_rect.y,
+                         g_compositor.renderer.cursor_drawn_rect.w, g_compositor.renderer.cursor_drawn_rect.h);
         (void)rect_list_add(g_flush_rects, &nflush, flush_max,
-                            g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
-                            g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
+                            g_compositor.renderer.cursor_drawn_rect.x, g_compositor.renderer.cursor_drawn_rect.y,
+                            g_compositor.renderer.cursor_drawn_rect.w, g_compositor.renderer.cursor_drawn_rect.h);
     }
-    for (i = 0; i < g_render_dirty_count; i++)
+    for (i = 0; i < g_compositor.renderer.render_dirty_count; i++)
     {
-        comp_rect_t *r = &g_render_dirty[i];
+        comp_rect_t *r = &g_compositor.renderer.render_dirty[i];
 
         render_copy_rect(r->x, r->y, r->w, r->h);
         (void)rect_list_add(g_flush_rects, &nflush, flush_max,
                             r->x, r->y, r->w, r->h);
     }
-    g_render_dirty_count = 0;
+    g_compositor.renderer.render_dirty_count = 0;
     /* 弹出菜单/框选矩形位于场景之上、光标之下：先从场景恢复旧/新区域，
      * 再叠加到前台；场景缓冲区始终不含这些 overlay 像素 */
     menu_vis = menu_bounds(&menu_rect);
@@ -380,9 +327,9 @@ void present_frame()
     sm_vis = startmenu_bounds(&sm_rect);
     ime_vis = ime_bounds(&ime_rect);
     cal_vis = calendar_bounds(&cal_rect);
-    if (g_menu_shown_rect.w != 0 && g_menu_shown_rect.h != 0)
+    if (g_compositor.renderer.menu_shown_rect.w != 0 && g_compositor.renderer.menu_shown_rect.h != 0)
     {
-        comp_rect_t u = g_menu_shown_rect;
+        comp_rect_t u = g_compositor.renderer.menu_shown_rect;
 
         if (menu_vis)
             rect_union(&u, &menu_rect);
@@ -396,9 +343,9 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, menu_rect.x,
                             menu_rect.y, menu_rect.w, menu_rect.h);
     }
-    if (g_band_shown_rect.w != 0 && g_band_shown_rect.h != 0)
+    if (g_compositor.renderer.band_shown_rect.w != 0 && g_compositor.renderer.band_shown_rect.h != 0)
     {
-        comp_rect_t u = g_band_shown_rect;
+        comp_rect_t u = g_compositor.renderer.band_shown_rect;
 
         if (band_vis)
             rect_union(&u, &band_rect);
@@ -412,9 +359,9 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, band_rect.x,
                             band_rect.y, band_rect.w, band_rect.h);
     }
-    if (g_switcher_shown_rect.w != 0 && g_switcher_shown_rect.h != 0)
+    if (g_compositor.renderer.switcher_shown_rect.w != 0 && g_compositor.renderer.switcher_shown_rect.h != 0)
     {
-        comp_rect_t u = g_switcher_shown_rect;
+        comp_rect_t u = g_compositor.renderer.switcher_shown_rect;
 
         if (sw_vis)
             rect_union(&u, &sw_rect);
@@ -428,9 +375,9 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, sw_rect.x,
                             sw_rect.y, sw_rect.w, sw_rect.h);
     }
-    if (g_startmenu_shown_rect.w != 0 && g_startmenu_shown_rect.h != 0)
+    if (g_compositor.renderer.startmenu_shown_rect.w != 0 && g_compositor.renderer.startmenu_shown_rect.h != 0)
     {
-        comp_rect_t u = g_startmenu_shown_rect;
+        comp_rect_t u = g_compositor.renderer.startmenu_shown_rect;
 
         if (sm_vis)
             rect_union(&u, &sm_rect);
@@ -444,9 +391,9 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, sm_rect.x,
                             sm_rect.y, sm_rect.w, sm_rect.h);
     }
-    if (g_ime_shown_rect.w != 0 && g_ime_shown_rect.h != 0)
+    if (g_compositor.renderer.ime_shown_rect.w != 0 && g_compositor.renderer.ime_shown_rect.h != 0)
     {
-        comp_rect_t u = g_ime_shown_rect;
+        comp_rect_t u = g_compositor.renderer.ime_shown_rect;
 
         if (ime_vis)
             rect_union(&u, &ime_rect);
@@ -460,9 +407,9 @@ void present_frame()
         (void)rect_list_add(g_flush_rects, &nflush, flush_max, ime_rect.x,
                             ime_rect.y, ime_rect.w, ime_rect.h);
     }
-    if (g_calendar_shown_rect.w != 0 && g_calendar_shown_rect.h != 0)
+    if (g_compositor.renderer.calendar_shown_rect.w != 0 && g_compositor.renderer.calendar_shown_rect.h != 0)
     {
-        comp_rect_t u = g_calendar_shown_rect;
+        comp_rect_t u = g_compositor.renderer.calendar_shown_rect;
 
         if (cal_vis)
             rect_union(&u, &cal_rect);
@@ -478,83 +425,83 @@ void present_frame()
     }
     if (band_vis)
     {
-        band_draw_overlay(g_front, g_stride, &band_rect);
-        g_band_shown_rect = band_rect;
+        band_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, &band_rect);
+        g_compositor.renderer.band_shown_rect = band_rect;
     }
     else
     {
-        g_band_shown_rect.x = 0;
-        g_band_shown_rect.y = 0;
-        g_band_shown_rect.w = 0;
-        g_band_shown_rect.h = 0;
+        g_compositor.renderer.band_shown_rect.x = 0;
+        g_compositor.renderer.band_shown_rect.y = 0;
+        g_compositor.renderer.band_shown_rect.w = 0;
+        g_compositor.renderer.band_shown_rect.h = 0;
     }
     if (menu_vis)
     {
-        menu_draw_overlay(g_front, g_stride, g_width, g_height);
-        g_menu_shown_rect = menu_rect;
+        menu_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
+        g_compositor.renderer.menu_shown_rect = menu_rect;
     }
     else
     {
-        g_menu_shown_rect.x = 0;
-        g_menu_shown_rect.y = 0;
-        g_menu_shown_rect.w = 0;
-        g_menu_shown_rect.h = 0;
+        g_compositor.renderer.menu_shown_rect.x = 0;
+        g_compositor.renderer.menu_shown_rect.y = 0;
+        g_compositor.renderer.menu_shown_rect.w = 0;
+        g_compositor.renderer.menu_shown_rect.h = 0;
     }
     if (sw_vis)
     {
-        switcher_draw_overlay(g_front, g_stride, g_width, g_height);
-        g_switcher_shown_rect = sw_rect;
+        switcher_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
+        g_compositor.renderer.switcher_shown_rect = sw_rect;
     }
     else
     {
-        g_switcher_shown_rect.x = 0;
-        g_switcher_shown_rect.y = 0;
-        g_switcher_shown_rect.w = 0;
-        g_switcher_shown_rect.h = 0;
+        g_compositor.renderer.switcher_shown_rect.x = 0;
+        g_compositor.renderer.switcher_shown_rect.y = 0;
+        g_compositor.renderer.switcher_shown_rect.w = 0;
+        g_compositor.renderer.switcher_shown_rect.h = 0;
     }
     if (sm_vis)
     {
-        startmenu_draw_overlay(g_front, g_stride, g_width, g_height);
-        g_startmenu_shown_rect = sm_rect;
+        startmenu_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
+        g_compositor.renderer.startmenu_shown_rect = sm_rect;
     }
     else
     {
-        g_startmenu_shown_rect.x = 0;
-        g_startmenu_shown_rect.y = 0;
-        g_startmenu_shown_rect.w = 0;
-        g_startmenu_shown_rect.h = 0;
+        g_compositor.renderer.startmenu_shown_rect.x = 0;
+        g_compositor.renderer.startmenu_shown_rect.y = 0;
+        g_compositor.renderer.startmenu_shown_rect.w = 0;
+        g_compositor.renderer.startmenu_shown_rect.h = 0;
     }
     if (ime_vis)
     {
-        ime_draw_overlay(g_front, g_stride, g_width, g_height);
-        g_ime_shown_rect = ime_rect;
+        ime_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
+        g_compositor.renderer.ime_shown_rect = ime_rect;
     }
     else
     {
-        g_ime_shown_rect.x = 0;
-        g_ime_shown_rect.y = 0;
-        g_ime_shown_rect.w = 0;
-        g_ime_shown_rect.h = 0;
+        g_compositor.renderer.ime_shown_rect.x = 0;
+        g_compositor.renderer.ime_shown_rect.y = 0;
+        g_compositor.renderer.ime_shown_rect.w = 0;
+        g_compositor.renderer.ime_shown_rect.h = 0;
     }
     if (cal_vis)
     {
-        calendar_draw_overlay(g_front, g_stride, g_width, g_height);
-        g_calendar_shown_rect = cal_rect;
+        calendar_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
+        g_compositor.renderer.calendar_shown_rect = cal_rect;
     }
     else
     {
-        g_calendar_shown_rect.x = 0;
-        g_calendar_shown_rect.y = 0;
-        g_calendar_shown_rect.w = 0;
-        g_calendar_shown_rect.h = 0;
+        g_compositor.renderer.calendar_shown_rect.x = 0;
+        g_compositor.renderer.calendar_shown_rect.y = 0;
+        g_compositor.renderer.calendar_shown_rect.w = 0;
+        g_compositor.renderer.calendar_shown_rect.h = 0;
     }
     /* 光标是独立 overlay：场景缓冲区永远不含光标，最后一次叠加到前台 */
-    cursor_overlay(g_front, g_stride, g_width, g_height, g_cx, g_cy);
-    cursor_current_rect(&g_cursor_drawn_rect);
-    g_cursor_drawn = 1;
+    g_compositor.cursor.overlay(&g_compositor.cursor, g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height, g_compositor.renderer.cx, g_compositor.renderer.cy);
+    g_compositor.cursor.current_rect(&g_compositor.cursor, &g_compositor.renderer.cursor_drawn_rect);
+    g_compositor.renderer.cursor_drawn = 1;
     (void)rect_list_add(g_flush_rects, &nflush, flush_max,
-                        g_cursor_drawn_rect.x, g_cursor_drawn_rect.y,
-                        g_cursor_drawn_rect.w, g_cursor_drawn_rect.h);
+                        g_compositor.renderer.cursor_drawn_rect.x, g_compositor.renderer.cursor_drawn_rect.y,
+                        g_compositor.renderer.cursor_drawn_rect.w, g_compositor.renderer.cursor_drawn_rect.h);
 
     /* 矩形过多时合并成外接矩形，避免过多 virtio-gpu 命令 */
     if (nflush > 8)
@@ -599,7 +546,6 @@ static int read_fb_info_once(fb_info_t *info)
     return n == (long)sizeof(*info) ? 0 : -1;
 }
 
-static int g_fb_unstable;
 
 static int read_fb_info(fb_info_t *info)
 {
@@ -613,15 +559,15 @@ static int read_fb_info(fb_info_t *info)
             got = 1;
             if (fb_info_sane(info))
             {
-                g_fb_unstable = 0;
+                g_compositor.renderer.fb_unstable = 0;
                 return 0;
             }
         }
         sleep(2);
     }
-    if (got && !g_fb_unstable)
+    if (got && !g_compositor.renderer.fb_unstable)
     {
-        g_fb_unstable = 1;
+        g_compositor.renderer.fb_unstable = 1;
         log_failure("COMP", "fb info unstable %ux%u pitch %u bpp %u\n",
                     info->width, info->height, info->pitch, info->bpp);
     }
@@ -629,7 +575,7 @@ static int read_fb_info(fb_info_t *info)
 }
 
 /* 实时适配当前分辨率 */
-int display_poll_reinit()
+static int display_poll_reinit()
 {
     fb_info_t info;
     fb_info_t again;
@@ -649,11 +595,11 @@ int display_poll_reinit()
                     info.width, info.height, info.pitch);
         return 0;
     }
-    if (info.width == g_width && info.height == g_height &&
-        info.pitch / 4 == g_stride)
+    if (info.width == g_compositor.renderer.width && info.height == g_compositor.renderer.height &&
+        info.pitch / 4 == g_compositor.renderer.stride)
         return 0;
-    ocx = g_cx;
-    ocy = g_cy;
+    ocx = g_compositor.renderer.cx;
+    ocy = g_compositor.renderer.cy;
     px = (uint32_t *)fbmap();
     if (px == NULL || px == (void *)-1)
         return -1;
@@ -670,22 +616,22 @@ int display_poll_reinit()
     if (render_init(px, info.pitch / 4, info.width, info.height,
                     info.phys_w_mm) != 0)
         return -1;
-    (void)g_desktop.background_init(&g_desktop, g_width, g_height);
-    g_cx = clamp_u32((int)ocx, g_max_x);
-    g_cy = clamp_u32((int)ocy, g_max_y);
-    cursor_invalidate();
+    (void)g_compositor.desktop.background_init(&g_compositor.desktop, g_compositor.renderer.width, g_compositor.renderer.height);
+    g_compositor.renderer.cx = clamp_u32((int)ocx, g_compositor.renderer.max_x);
+    g_compositor.renderer.cy = clamp_u32((int)ocy, g_compositor.renderer.max_y);
+    g_compositor.cursor.invalidate(&g_compositor.cursor);
     log_success("COMP", "display reinit %ux%u stride %u\n",
-                g_width, g_height, g_stride);
-    for (w = win_first(); w != NULL; w = win_next(w))
+                g_compositor.renderer.width, g_compositor.renderer.height, g_compositor.renderer.stride);
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL; w = g_compositor.desktop.next_window(&g_compositor.desktop, w))
     {
-        uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
-                                             : g_height;
+        uint32_t dh = g_compositor.renderer.height > g_compositor.taskbar.height(&g_compositor.taskbar) ? g_compositor.renderer.height - g_compositor.taskbar.height(&g_compositor.taskbar)
+                                                        : g_compositor.renderer.height;
 
         if (w->maximized)
         {
             w->frame.x = 0;
             w->frame.y = 0;
-            w->frame.w = g_width;
+            w->frame.w = g_compositor.renderer.width;
             w->frame.h = dh;
         }
         else
@@ -693,8 +639,8 @@ int display_poll_reinit()
             uint32_t nx = w->frame.x;
             uint32_t ny = w->frame.y;
 
-            if (nx + w->frame.w > g_width)
-                nx = g_width > w->frame.w ? g_width - w->frame.w : 0;
+            if (nx + w->frame.w > g_compositor.renderer.width)
+                nx = g_compositor.renderer.width > w->frame.w ? g_compositor.renderer.width - w->frame.w : 0;
             if (ny + w->frame.h > dh)
                 ny = dh > w->frame.h ? dh - w->frame.h : 0;
             w->frame.x = nx;
@@ -703,7 +649,7 @@ int display_poll_reinit()
         win_sync_client(w);
     }
     repaint_all();
-    for (w = win_first(); w != NULL; w = win_next(w))
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL; w = g_compositor.desktop.next_window(&g_compositor.desktop, w))
     {
         win_sync_buffer(w);
         w->dirty.x = 0;
@@ -714,19 +660,14 @@ int display_poll_reinit()
         w->dirty_seq++;
         send_win_geom(w);
     }
-    g_desktop.layout_generation++;
+    g_compositor.desktop.layout_generation++;
     return 1;
 }
 
-uint32_t taskbar_h()
+static void clear_screen()
 {
-    return TASKBAR_H * g_scale;
-}
-
-void clear_screen()
-{
-    cursor_invalidate();
-    paint_desktop_rect(0, 0, g_width, g_height);
+    g_compositor.cursor.invalidate(&g_compositor.cursor);
+    paint_desktop_rect(0, 0, g_compositor.renderer.width, g_compositor.renderer.height);
 }
 
 uint32_t clamp_u32(int v, uint32_t max)
@@ -738,7 +679,7 @@ uint32_t clamp_u32(int v, uint32_t max)
     return (uint32_t)v;
 }
 
-void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+static void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     uint32_t color, const comp_rect_t *clip)
 {
     uint32_t i;
@@ -750,17 +691,17 @@ void comp_fill_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
 
     if (x1 <= x0 || y1 <= y0)
         return;
-    if (x0 >= g_width || y0 >= g_height)
+    if (x0 >= g_compositor.renderer.width || y0 >= g_compositor.renderer.height)
         return;
-    if (x1 > g_width)
-        x1 = g_width;
-    if (y1 > g_height)
-        y1 = g_height;
+    if (x1 > g_compositor.renderer.width)
+        x1 = g_compositor.renderer.width;
+    if (y1 > g_compositor.renderer.height)
+        y1 = g_compositor.renderer.height;
     render_mark_dirty(x0, y0, x1 - x0, y1 - y0);
     for (j = y0; j < y1; j++)
     {
         for (i = x0; i < x1; i++)
-            g_px[(unsigned long)j * g_stride + i] = color;
+            g_compositor.renderer.px[(unsigned long)j * g_compositor.renderer.stride + i] = color;
     }
 }
 
@@ -848,14 +789,14 @@ static int round_pixel_center_inside(uint32_t px, uint32_t py,
     return dx * dx + dy * dy <= rr * rr;
 }
 
-int comp_round_contains(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+static int comp_round_contains(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                         uint32_t radius, uint8_t corners,
                         uint32_t px, uint32_t py)
 {
     return round_pixel_center_inside(px, py, x, y, w, h, radius, corners);
 }
 
-int comp_round_span(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+static int comp_round_span(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                     uint32_t radius, uint8_t corners, uint32_t py,
                     uint32_t *sx0, uint32_t *sx1)
 {
@@ -912,7 +853,7 @@ int comp_round_span(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     return 1;
 }
 
-void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+static void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                           uint32_t radius, uint8_t corners, uint32_t color,
                           const comp_rect_t *clip)
 {
@@ -927,14 +868,14 @@ void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     uint32_t sg = (color >> 8) & 0xFFu;
     uint32_t sb = color & 0xFFu;
 
-    if (x1 <= x0 || y1 <= y0 || g_px == NULL)
+    if (x1 <= x0 || y1 <= y0 || g_compositor.renderer.px == NULL)
         return;
-    if (x0 >= g_width || y0 >= g_height)
+    if (x0 >= g_compositor.renderer.width || y0 >= g_compositor.renderer.height)
         return;
-    if (x1 > g_width)
-        x1 = g_width;
-    if (y1 > g_height)
-        y1 = g_height;
+    if (x1 > g_compositor.renderer.width)
+        x1 = g_compositor.renderer.width;
+    if (y1 > g_compositor.renderer.height)
+        y1 = g_compositor.renderer.height;
     if ((uint64_t)r * 2u > w)
         r = w / 2;
     if ((uint64_t)r * 2u > h)
@@ -943,7 +884,7 @@ void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
 
     for (j = y0; j < y1; j++)
     {
-        unsigned long off = (unsigned long)j * g_stride;
+        unsigned long off = (unsigned long)j * g_compositor.renderer.stride;
 
         for (i = x0; i < x1; i++)
         {
@@ -952,13 +893,13 @@ void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
 
             if (r == 0)
             {
-                g_px[off + i] = color;
+                g_compositor.renderer.px[off + i] = color;
                 continue;
             }
             bit = round_corner_bit(i, j, x, y, w, h, r);
             if (bit == 0 || (corners & bit) == 0)
             {
-                g_px[off + i] = color;
+                g_compositor.renderer.px[off + i] = color;
                 continue;
             }
             {
@@ -988,11 +929,11 @@ void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                 continue;
             if (cov >= 16)
             {
-                g_px[off + i] = color;
+                g_compositor.renderer.px[off + i] = color;
                 continue;
             }
             {
-                uint32_t dst = g_px[off + i];
+                uint32_t dst = g_compositor.renderer.px[off + i];
                 uint32_t dr = (dst >> 16) & 0xFFu;
                 uint32_t dg = (dst >> 8) & 0xFFu;
                 uint32_t db = dst & 0xFFu;
@@ -1001,17 +942,17 @@ void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                 uint32_t mg = (sg * cov + dg * inv + 8u) / 16u;
                 uint32_t mb = (sb * cov + db * inv + 8u) / 16u;
 
-                g_px[off + i] = (mr << 16) | (mg << 8) | mb;
+                g_compositor.renderer.px[off + i] = (mr << 16) | (mg << 8) | mb;
             }
         }
     }
 }
 
-void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
+static void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
-    if (g_desktop.current_window == NULL)
+    if (g_compositor.desktop.current_window == NULL)
         return;
-    comp_fill_clip(x, y, w, h, color, &g_desktop.current_window->win);
+    comp_fill_clip(x, y, w, h, color, &g_compositor.desktop.current_window->win);
 }
 
 /* 带 alpha 的矩形填充：图标资源像素使用 0xAARRGGBB，先与场景缓冲混合 */
@@ -1043,12 +984,12 @@ static void comp_blend_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     y1 = y + h > clip->y + clip->h ? clip->y + clip->h : y + h;
     if (x1 <= x0 || y1 <= y0)
         return;
-    if (x0 >= g_width || y0 >= g_height)
+    if (x0 >= g_compositor.renderer.width || y0 >= g_compositor.renderer.height)
         return;
-    if (x1 > g_width)
-        x1 = g_width;
-    if (y1 > g_height)
-        y1 = g_height;
+    if (x1 > g_compositor.renderer.width)
+        x1 = g_compositor.renderer.width;
+    if (y1 > g_compositor.renderer.height)
+        y1 = g_compositor.renderer.height;
     sr = (argb >> 16) & 0xFFu;
     sg = (argb >> 8) & 0xFFu;
     sb = argb & 0xFFu;
@@ -1056,11 +997,11 @@ static void comp_blend_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     render_mark_dirty(x0, y0, x1 - x0, y1 - y0);
     for (j = y0; j < y1; j++)
     {
-        unsigned long off = (unsigned long)j * g_stride;
+        unsigned long off = (unsigned long)j * g_compositor.renderer.stride;
 
         for (i = x0; i < x1; i++)
         {
-            uint32_t dst = g_px[off + i];
+            uint32_t dst = g_compositor.renderer.px[off + i];
             uint32_t dr = (dst >> 16) & 0xFFu;
             uint32_t dg = (dst >> 8) & 0xFFu;
             uint32_t db = dst & 0xFFu;
@@ -1068,37 +1009,37 @@ static void comp_blend_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
             uint32_t g = (sg * a + dg * na + 127) / 255;
             uint32_t b = (sb * a + db * na + 127) / 255;
 
-            g_px[off + i] = (r << 16) | (g << 8) | b;
+            g_compositor.renderer.px[off + i] = (r << 16) | (g << 8) | b;
         }
     }
 }
 
-void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
+static void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                      const comp_rect_t *clip)
 {
     const uint8_t *a;
     uint32_t r;
     uint32_t c;
 
-    render_mark_dirty(x, y, COMP_FONT_W * g_scale,
-                      COMP_FONT_H * g_scale);
+    render_mark_dirty(x, y, COMP_FONT_W * g_compositor.renderer.scale,
+                      COMP_FONT_H * g_compositor.renderer.scale);
 
-    a = tfont_glyph_alpha(ch, g_scale);
+    a = tfont_glyph_alpha(ch, g_compositor.renderer.scale);
     if (a == NULL)
     {
         log_failure("FONT", "glyph 0x%x unavailable, halting\n",
                     (unsigned)(unsigned char)ch);
-        comp_fatal("font: glyph unavailable");
+        g_compositor.fatal(&g_compositor, "font: glyph unavailable");
     }
     {
-        uint32_t cw = COMP_FONT_W * g_scale;
-        uint32_t chh = COMP_FONT_H * g_scale;
+        uint32_t cw = COMP_FONT_W * g_compositor.renderer.scale;
+        uint32_t chh = COMP_FONT_H * g_compositor.renderer.scale;
 
         for (r = 0; r < chh; r++)
         {
             uint32_t py = y + r;
 
-            if (py < clip->y || py >= clip->y + clip->h || py >= g_height)
+            if (py < clip->y || py >= clip->y + clip->h || py >= g_compositor.renderer.height)
                 continue;
             for (c = 0; c < cw; c++)
             {
@@ -1107,14 +1048,14 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                 uint32_t dst;
 
                 if (px < clip->x || px >= clip->x + clip->w ||
-                    px >= g_width)
+                    px >= g_compositor.renderer.width)
                     continue;
                 av = a[(unsigned long)r * cw + c];
                 if (av == 0)
                     continue;
-                dst = g_px[(unsigned long)py * g_stride + px];
+                dst = g_compositor.renderer.px[(unsigned long)py * g_compositor.renderer.stride + px];
                 if (av == 255)
-                    g_px[(unsigned long)py * g_stride + px] = fg;
+                    g_compositor.renderer.px[(unsigned long)py * g_compositor.renderer.stride + px] = fg;
                 else
                 {
                     uint32_t fr = (fg >> 16) & 0xFFu;
@@ -1125,7 +1066,7 @@ void comp_glyph_clip(uint32_t x, uint32_t y, char ch, uint32_t fg,
                     uint32_t bb = dst & 0xFFu;
                     uint32_t na = 255 - av;
 
-                    g_px[(unsigned long)py * g_stride + px] =
+                    g_compositor.renderer.px[(unsigned long)py * g_compositor.renderer.stride + px] =
                         (((fr * av + br * na + 127) / 255) << 16) |
                         (((fg_ * av + bg_ * na + 127) / 255) << 8) |
                         ((fb * av + bb * na + 127) / 255);
@@ -1145,27 +1086,27 @@ static void comp_glyph_cp_clip(uint32_t x, uint32_t y, uint32_t cp,
     uint32_t c;
     int cells = 1;
 
-    a = tfont_glyph_cp(cp, g_scale, &cells);
+    a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
     if (a == NULL)
     {
         log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-        comp_fatal("font: glyph unavailable");
+        g_compositor.fatal(&g_compositor, "font: glyph unavailable");
     }
     if (cells < 1)
         cells = 1;
     if (cells > 2)
         cells = 2;
-    render_mark_dirty(x, y, (uint32_t)cells * COMP_FONT_W * g_scale,
-                      COMP_FONT_H * g_scale);
+    render_mark_dirty(x, y, (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale,
+                      COMP_FONT_H * g_compositor.renderer.scale);
     {
-        uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_scale;
-        uint32_t chh = COMP_FONT_H * g_scale;
+        uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
+        uint32_t chh = COMP_FONT_H * g_compositor.renderer.scale;
 
         for (r = 0; r < chh; r++)
         {
             uint32_t py = y + r;
 
-            if (py < clip->y || py >= clip->y + clip->h || py >= g_height)
+            if (py < clip->y || py >= clip->y + clip->h || py >= g_compositor.renderer.height)
                 continue;
             for (c = 0; c < cw; c++)
             {
@@ -1174,14 +1115,14 @@ static void comp_glyph_cp_clip(uint32_t x, uint32_t y, uint32_t cp,
                 uint32_t dst;
 
                 if (px < clip->x || px >= clip->x + clip->w ||
-                    px >= g_width)
+                    px >= g_compositor.renderer.width)
                     continue;
                 av = a[(unsigned long)r * cw + c];
                 if (av == 0)
                     continue;
-                dst = g_px[(unsigned long)py * g_stride + px];
+                dst = g_compositor.renderer.px[(unsigned long)py * g_compositor.renderer.stride + px];
                 if (av == 255)
-                    g_px[(unsigned long)py * g_stride + px] = fg;
+                    g_compositor.renderer.px[(unsigned long)py * g_compositor.renderer.stride + px] = fg;
                 else
                 {
                     uint32_t fr = (fg >> 16) & 0xFFu;
@@ -1192,7 +1133,7 @@ static void comp_glyph_cp_clip(uint32_t x, uint32_t y, uint32_t cp,
                     uint32_t bb = dst & 0xFFu;
                     uint32_t na = 255 - av;
 
-                    g_px[(unsigned long)py * g_stride + px] =
+                    g_compositor.renderer.px[(unsigned long)py * g_compositor.renderer.stride + px] =
                         (((fr * av + br * na + 127) / 255) << 16) |
                         (((fg_ * av + bg_ * na + 127) / 255) << 8) |
                         ((fb * av + bb * na + 127) / 255);
@@ -1221,23 +1162,23 @@ static uint32_t comp_text_run_clip(uint32_t x, uint32_t y,
             cp = '?';
             nb = 1;
         }
-        if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+        if (tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells) == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
         comp_glyph_cp_clip(x + dx, y, cp, fg, clip);
-        dx += (uint32_t)cells * COMP_FONT_W * g_scale;
+        dx += (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         i += nb;
     }
     return dx;
 }
 
-uint32_t comp_text_clip(uint32_t x, uint32_t y, const char *s,
+static uint32_t comp_text_clip(uint32_t x, uint32_t y, const char *s,
                         unsigned long n, uint32_t fg,
                         const comp_rect_t *clip)
 {
@@ -1246,7 +1187,7 @@ uint32_t comp_text_clip(uint32_t x, uint32_t y, const char *s,
     return comp_text_run_clip(x, y, (const uint8_t *)s, n, fg, clip);
 }
 
-uint32_t comp_text_width(const char *s, unsigned long n)
+static uint32_t comp_text_width(const char *s, unsigned long n)
 {
     unsigned long i = 0;
     uint32_t dx = 0;
@@ -1264,22 +1205,22 @@ uint32_t comp_text_width(const char *s, unsigned long n)
             cp = '?';
             nb = 1;
         }
-        if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+        if (tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells) == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        dx += (uint32_t)cells * COMP_FONT_W * g_scale;
+        dx += (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         i += nb;
     }
     return dx;
 }
 
-void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
+static void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
                uint32_t dx, uint32_t dy)
 {
     uint32_t i;
@@ -1288,16 +1229,16 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
 
     if (w == 0 || h == 0)
         return;
-    if (sx >= g_width || sy >= g_height || dx >= g_width || dy >= g_height)
+    if (sx >= g_compositor.renderer.width || sy >= g_compositor.renderer.height || dx >= g_compositor.renderer.width || dy >= g_compositor.renderer.height)
         return;
-    if (sx + w > g_width)
-        w = g_width - sx;
-    if (sy + h > g_height)
-        h = g_height - sy;
-    if (dx + w > g_width)
-        w = g_width - dx;
-    if (dy + h > g_height)
-        h = g_height - dy;
+    if (sx + w > g_compositor.renderer.width)
+        w = g_compositor.renderer.width - sx;
+    if (sy + h > g_compositor.renderer.height)
+        h = g_compositor.renderer.height - sy;
+    if (dx + w > g_compositor.renderer.width)
+        w = g_compositor.renderer.width - dx;
+    if (dy + h > g_compositor.renderer.height)
+        h = g_compositor.renderer.height - dy;
     if (w == 0 || h == 0)
         return;
     render_mark_dirty(dx, dy, w, h);
@@ -1307,19 +1248,19 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
         for (j = h; j-- > 0;)
         {
             unsigned long s =
-                (unsigned long)(sy + j) * g_stride + sx;
+                (unsigned long)(sy + j) * g_compositor.renderer.stride + sx;
             unsigned long d =
-                (unsigned long)(dy + j) * g_stride + dx;
+                (unsigned long)(dy + j) * g_compositor.renderer.stride + dx;
 
             if (rtl)
             {
                 for (i = w; i-- > 0;)
-                    g_px[d + i] = g_px[s + i];
+                    g_compositor.renderer.px[d + i] = g_compositor.renderer.px[s + i];
             }
             else
             {
                 for (i = 0; i < w; i++)
-                    g_px[d + i] = g_px[s + i];
+                    g_compositor.renderer.px[d + i] = g_compositor.renderer.px[s + i];
             }
         }
     }
@@ -1327,11 +1268,11 @@ void blit_rect(uint32_t sx, uint32_t sy, uint32_t w, uint32_t h,
     {
         for (j = 0; j < h; j++)
         {
-            unsigned long s = (unsigned long)(sy + j) * g_stride + sx;
-            unsigned long d = (unsigned long)(dy + j) * g_stride + dx;
+            unsigned long s = (unsigned long)(sy + j) * g_compositor.renderer.stride + sx;
+            unsigned long d = (unsigned long)(dy + j) * g_compositor.renderer.stride + dx;
 
             for (i = 0; i < w; i++)
-                g_px[d + i] = g_px[s + i];
+                g_compositor.renderer.px[d + i] = g_compositor.renderer.px[s + i];
         }
     }
 }
@@ -1410,10 +1351,10 @@ static void paint_strips_skip(comp_rect_t *strips, int ns, cs_window_t *skip)
         int zi;
         int k;
 
-        g_clip_a[0] = strips[s];
-        for (zi = 0; zi < g_desktop.window_count; zi++)
+        g_compositor.renderer.clip_a[0] = strips[s];
+        for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
         {
-            cs_window_t *o = g_desktop.z_order[zi];
+            cs_window_t *o = g_compositor.desktop.z_order[zi];
             int m = 0;
 
             if (o == NULL || o == skip || o->minimized)
@@ -1424,29 +1365,29 @@ static void paint_strips_skip(comp_rect_t *strips, int ns, cs_window_t *skip)
 
                 if (m >= CLIP_RECTS_MAX)
                     break;
-                added = rect_minus(&g_clip_a[k], &o->frame,
-                                   &g_clip_b[m], CLIP_RECTS_MAX - m);
+                added = rect_minus(&g_compositor.renderer.clip_a[k], &o->frame,
+                                   &g_compositor.renderer.clip_b[m], CLIP_RECTS_MAX - m);
                 m += added;
                 if (m >= CLIP_RECTS_MAX && k + 1 < n)
                 {
                     for (k++; k < n && m < CLIP_RECTS_MAX; k++)
-                        g_clip_b[m++] = g_clip_a[k];
+                        g_compositor.renderer.clip_b[m++] = g_compositor.renderer.clip_a[k];
                     break;
                 }
             }
             for (k = 0; k < m; k++)
-                g_clip_a[k] = g_clip_b[k];
+                g_compositor.renderer.clip_a[k] = g_compositor.renderer.clip_b[k];
             n = m;
             if (n <= 0)
                 break;
         }
         for (k = 0; k < n; k++)
-            paint_desktop_rect(g_clip_a[k].x, g_clip_a[k].y,
-                               g_clip_a[k].w, g_clip_a[k].h);
+            paint_desktop_rect(g_compositor.renderer.clip_a[k].x, g_compositor.renderer.clip_a[k].y,
+                               g_compositor.renderer.clip_a[k].w, g_compositor.renderer.clip_a[k].h);
     }
 }
 
-void paint_move_gap(cs_window_t *w, const comp_rect_t *oldf)
+static void paint_move_gap(cs_window_t *w, const comp_rect_t *oldf)
 {
     comp_rect_t strips[4];
     int ns;
@@ -1457,7 +1398,7 @@ void paint_move_gap(cs_window_t *w, const comp_rect_t *oldf)
     paint_strips_skip(strips, ns, w);
 }
 
-void paint_grow_gap(cs_window_t *w, const comp_rect_t *oldf)
+static void paint_grow_gap(cs_window_t *w, const comp_rect_t *oldf)
 {
     comp_rect_t strips[4];
     int ns;
@@ -1468,11 +1409,11 @@ void paint_grow_gap(cs_window_t *w, const comp_rect_t *oldf)
     paint_strips_skip(strips, ns, w);
 }
 
-void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg)
+static void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg)
 {
-    if (g_desktop.current_window == NULL)
+    if (g_compositor.desktop.current_window == NULL)
         return;
-    comp_glyph_clip(x, y, ch, fg, &g_desktop.current_window->win);
+    comp_glyph_clip(x, y, ch, fg, &g_compositor.desktop.current_window->win);
 }
 
 static int rect_inter(uint32_t ax, uint32_t ay, uint32_t aw, uint32_t ah,
@@ -1486,12 +1427,12 @@ static int rect_inter(uint32_t ax, uint32_t ay, uint32_t aw, uint32_t ah,
     uint64_t y1 = (uint64_t)ay + ah < (uint64_t)by + bh ? (uint64_t)ay + ah
                                                         : (uint64_t)by + bh;
 
-    if (x1 <= x0 || y1 <= y0 || x0 >= g_width || y0 >= g_height)
+    if (x1 <= x0 || y1 <= y0 || x0 >= g_compositor.renderer.width || y0 >= g_compositor.renderer.height)
         return 0;
-    if (x1 > g_width)
-        x1 = g_width;
-    if (y1 > g_height)
-        y1 = g_height;
+    if (x1 > g_compositor.renderer.width)
+        x1 = g_compositor.renderer.width;
+    if (y1 > g_compositor.renderer.height)
+        y1 = g_compositor.renderer.height;
     out->x = (uint32_t)x0;
     out->y = (uint32_t)y0;
     out->w = (uint32_t)(x1 - x0);
@@ -1574,11 +1515,11 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
     if (!rect_inter(x, y, ww, hh, w->win.x, w->win.y, w->win.w, w->win.h,
                     &first))
         return 0;
-    g_clip_a[0] = first;
+    g_compositor.renderer.clip_a[0] = first;
     n = 1;
-    for (zi = 0; zi < g_desktop.window_count; zi++)
+    for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
     {
-        if (g_desktop.z_order[zi] == w)
+        if (g_compositor.desktop.z_order[zi] == w)
         {
             zpos = zi;
             break;
@@ -1586,9 +1527,9 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
     }
     if (zpos < 0)
         return n;
-    for (zi = g_desktop.window_count - 1; zi > zpos; zi--)
+    for (zi = g_compositor.desktop.window_count - 1; zi > zpos; zi--)
     {
-        cs_window_t *o = g_desktop.z_order[zi];
+        cs_window_t *o = g_compositor.desktop.z_order[zi];
         int m = 0;
 
         if (o == NULL || o == w || o->minimized)
@@ -1599,18 +1540,18 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
 
             if (m >= CLIP_RECTS_MAX)
                 break;
-            added = rect_minus(&g_clip_a[k], &o->frame,
-                               &g_clip_b[m], CLIP_RECTS_MAX - m);
+            added = rect_minus(&g_compositor.renderer.clip_a[k], &o->frame,
+                               &g_compositor.renderer.clip_b[m], CLIP_RECTS_MAX - m);
             m += added;
             if (m >= CLIP_RECTS_MAX && k + 1 < n)
             {
                 for (k++; k < n && m < CLIP_RECTS_MAX; k++)
-                    g_clip_b[m++] = g_clip_a[k];
+                    g_compositor.renderer.clip_b[m++] = g_compositor.renderer.clip_a[k];
                 break;
             }
         }
         for (k = 0; k < m; k++)
-            g_clip_a[k] = g_clip_b[k];
+            g_compositor.renderer.clip_a[k] = g_compositor.renderer.clip_b[k];
         n = m;
         if (n <= 0)
             return 0;
@@ -1618,710 +1559,11 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
     return n;
 }
 
-static uint32_t taskbar_clock_w(void)
-{
-    return (uint32_t)(10 * COMP_FONT_W + 12) * g_scale;
-}
-
-#define TRAY_BTN_W 34u
-#define TRAY_BTN_GAP 2u
-
-static int g_tray_volume_muted;
-static int g_tray_battery_cached = -1;
-
-int tray_volume_muted(void)
-{
-    return g_tray_volume_muted;
-}
-
-void tray_toggle_volume(void)
-{
-    g_tray_volume_muted = !g_tray_volume_muted;
-}
-
-static int tray_battery_present(void)
-{
-    if (g_tray_battery_cached < 0)
-    {
-        long caps = hw_caps();
-
-        g_tray_battery_cached =
-            (caps > 0 && (caps & HWINFO_CAP_BATTERY) != 0) ? 1 : 0;
-    }
-    return g_tray_battery_cached;
-}
-
-static void taskbar_tray_layout(comp_rect_t *clk,
-                                comp_rect_t rects[TRAY_BTN_COUNT])
-{
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-    uint32_t bh = taskbar_h();
-    uint32_t bh2 = bh > 8 * s ? bh - 8 * s : bh;
-    uint32_t gap = TRAY_BTN_GAP * s;
-    uint32_t clock_gap = 6 * s;
-    uint32_t y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
-    uint32_t cw = taskbar_clock_w();
-    uint32_t bw = TRAY_BTN_W * s;
-    uint32_t x;
-    int order[TRAY_BTN_COUNT];
-    int n = 0;
-    int i;
-
-    for (i = 0; i < TRAY_BTN_COUNT; i++)
-    {
-        rects[i].x = 0;
-        rects[i].y = 0;
-        rects[i].w = 0;
-        rects[i].h = 0;
-    }
-    clk->x = 0;
-    clk->y = 0;
-    clk->w = 0;
-    clk->h = 0;
-    if (g_height <= bh)
-        return;
-    clk->w = cw > g_width ? g_width : cw;
-    clk->h = bh2;
-    clk->x = g_width > 8 * s + clk->w ? g_width - 8 * s - clk->w : 0;
-    clk->y = y;
-
-    if (tray_battery_present())
-        order[n++] = TRAY_BTN_BATTERY;
-    order[n++] = TRAY_BTN_VOLUME;
-    order[n++] = TRAY_BTN_WIFI;
-    order[n++] = TRAY_BTN_IME;
-    order[n++] = TRAY_BTN_LANG;
-    order[n++] = TRAY_BTN_CHEVRON;
-
-    x = clk->x > clock_gap ? clk->x - clock_gap : 0;
-    for (i = 0; i < n; i++)
-    {
-        int id = order[i];
-
-        rects[id].y = y;
-        rects[id].h = bh2;
-        rects[id].w = bw;
-        if (x >= bw)
-        {
-            rects[id].x = x - bw;
-            x = rects[id].x > gap ? rects[id].x - gap : 0;
-        }
-        else
-        {
-            rects[id].w = 0;
-            rects[id].h = 0;
-        }
-    }
-}
-
-void tray_btn_rect(int id, comp_rect_t *r)
-{
-    comp_rect_t clk;
-    comp_rect_t rects[TRAY_BTN_COUNT];
-
-    if (r == 0)
-        return;
-    r->x = 0;
-    r->y = 0;
-    r->w = 0;
-    r->h = 0;
-    if (id < 0 || id >= TRAY_BTN_COUNT)
-        return;
-    taskbar_tray_layout(&clk, rects);
-    *r = rects[id];
-}
-
-int tray_btn_hit(int id, uint32_t x, uint32_t y)
-{
-    comp_rect_t r;
-
-    tray_btn_rect(id, &r);
-    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
-           y < r.y + r.h;
-}
-
-void ime_btn_rect(comp_rect_t *r)
-{
-    tray_btn_rect(TRAY_BTN_IME, r);
-}
-
-int ime_btn_hit(uint32_t x, uint32_t y)
-{
-    comp_rect_t r;
-
-    ime_btn_rect(&r);
-    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
-           y < r.y + r.h;
-}
-
-void clock_btn_rect(comp_rect_t *r)
-{
-    comp_rect_t rects[TRAY_BTN_COUNT];
-
-    if (r == 0)
-        return;
-    taskbar_tray_layout(r, rects);
-}
-
-int clock_btn_hit(uint32_t x, uint32_t y)
-{
-    comp_rect_t r;
-
-    clock_btn_rect(&r);
-    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
-           y < r.y + r.h;
-}
-
-void start_btn_rect(comp_rect_t *r)
-{
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-    uint32_t bh = taskbar_h();
-    uint32_t bh2 = bh > 8 * s ? bh - 8 * s : bh;
-
-    r->x = 4 * s;
-    r->y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
-    r->w = bh2;
-    r->h = bh2;
-    if (g_height <= bh)
-    {
-        r->x = 0;
-        r->y = 0;
-        r->w = 0;
-        r->h = 0;
-    }
-}
-
-int start_btn_hit(uint32_t x, uint32_t y)
-{
-    comp_rect_t r;
-
-    start_btn_rect(&r);
-    return r.w != 0 && x >= r.x && x < r.x + r.w && y >= r.y &&
-           y < r.y + r.h;
-}
-
-/* 任务栏布局：左侧开始按钮 + 窗口按钮，右侧托盘（语言/时钟）+ 设置钮。 */
-void winbtn_rect(int n, comp_rect_t *r)
-{
-    uint32_t bh = taskbar_h();
-    uint32_t gap;
-    uint32_t defw;
-    uint32_t bh2;
-    uint32_t x0;
-    uint32_t gw;
-    uint32_t bw;
-    int cnt;
-
-    r->x = 0;
-    r->y = 0;
-    r->w = 0;
-    r->h = 0;
-    if (g_height <= bh)
-        return;
-    gap = 4 * g_scale;
-    defw = (uint32_t)(WINBTN_LABEL_W * COMP_FONT_W + 12) * g_scale;
-    bh2 = bh > 8 * g_scale ? bh - 8 * g_scale : bh;
-    x0 = 4 * g_scale + bh2 + gap;
-    cnt = taskbar_count();
-    bw = defw;
-    if (cnt > 0)
-    {
-        comp_rect_t tray_left;
-        uint32_t right;
-
-        tray_btn_rect(TRAY_BTN_CHEVRON, &tray_left);
-        right = tray_left.x > gap ? tray_left.x - gap : 0;
-        {
-            uint32_t avail = right > x0 ? right - x0 : 0;
-
-            if ((uint32_t)cnt * (defw + gap) > avail)
-            {
-                bw = avail / (uint32_t)cnt > gap
-                         ? avail / (uint32_t)cnt - gap
-                         : 0;
-                if (bw < WINBTN_LABEL_MINW * g_scale && bw != 0)
-                    bw = WINBTN_LABEL_MINW * g_scale;
-            }
-        }
-    }
-    r->x = x0 + (uint32_t)n * (bw + gap);
-    r->y = g_height - bh + (bh > bh2 ? (bh - bh2) / 2 : 0);
-    r->w = bw;
-    r->h = bh2;
-    if (bw == 0 || r->x + r->w > g_width)
-    {
-        r->w = 0;
-        r->h = 0;
-    }
-}
-
-void settings_btn_rect(comp_rect_t *r)
-{
-    /* 设置入口已收进开始菜单；任务栏最右侧留给时钟，托盘按钮左移 */
-    if (r == 0)
-        return;
-    r->x = 0;
-    r->y = 0;
-    r->w = 0;
-    r->h = 0;
-}
-
-static void settings_btn_build(cs_button_t *b)
-{
-    comp_rect_t r;
-
-    settings_btn_rect(&r);
-    cs_button_init(b, &r, BTN_ICON_GEAR, NULL, BTN_STYLE_SETTINGS);
-    b->base = TASKBTN_FACE;
-    b->fg = COMP_FG_RGB;
-}
-
-int winbtn_at(uint32_t x, uint32_t y)
-{
-    int n;
-
-    for (n = 0;; n++)
-    {
-        comp_rect_t b;
-
-        if (taskbar_nth(n) == NULL)
-            return -1;
-        winbtn_rect(n, &b);
-        if (b.w != 0 && x >= b.x && x < b.x + b.w && y >= b.y &&
-            y < b.y + b.h)
-            return n;
-    }
-}
-
-#include <timezone.h>
-
-static int g_tz_minutes = 0x7fffffff;
-
-void comp_set_timezone(int minutes)
-{
-    if (minutes < CSOS_TZ_MIN_MINUTES)
-        minutes = CSOS_TZ_MIN_MINUTES;
-    if (minutes > CSOS_TZ_MAX_MINUTES)
-        minutes = CSOS_TZ_MAX_MINUTES;
-    g_tz_minutes = minutes;
-    repaint_taskbar();
-}
-
-static int taskbar_tz_minutes(void)
-{
-    if (g_tz_minutes == 0x7fffffff)
-        g_tz_minutes = csos_timezone_load();
-    return g_tz_minutes;
-}
-
-static long taskbar_local_seconds(void)
-{
-    long t = wall_time();
-
-    if (t <= 0)
-        t = 0;
-    return t + (long)taskbar_tz_minutes() * 60L;
-}
-
-long comp_local_wall_time(void)
-{
-    return taskbar_local_seconds();
-}
-
-static uint32_t taskbar_minutes(void)
-{
-    long local = taskbar_local_seconds();
-
-    if (local < 0)
-        local += 86400L * 365L;
-    return (uint32_t)((local % 86400L) / 60L);
-}
-
-static void taskbar_time_str(uint32_t mins, char out[6])
-{
-    uint32_t hh = (mins / 60u) % 24u;
-    uint32_t mm = mins % 60u;
-
-    out[0] = (char)('0' + hh / 10u);
-    out[1] = (char)('0' + hh % 10u);
-    out[2] = ':';
-    out[3] = (char)('0' + mm / 10u);
-    out[4] = (char)('0' + mm % 10u);
-    out[5] = '\0';
-}
-
-static void taskbar_date_str(long local_secs, char out[11])
-{
-    long days = local_secs / 86400L;
-    long z = days + 719468L;
-    long era = (z >= 0 ? z : z - 146096L) / 146097L;
-    unsigned long doe = (unsigned long)(z - era * 146097L);
-    unsigned long yoe =
-        (doe - doe / 1460UL + doe / 36524UL - doe / 146096UL) / 365UL;
-    long year = (long)yoe + era * 400L;
-    unsigned long doy = doe - (365UL * yoe + yoe / 4UL - yoe / 100UL);
-    unsigned long mp = (5UL * doy + 2UL) / 153UL;
-    unsigned long day = doy - (153UL * mp + 2UL) / 5UL + 1UL;
-    int month = (int)mp + ((int)mp < 10 ? 3 : -9);
-
-    year += month <= 2 ? 1 : 0;
-    if (year < 0)
-        year = 0;
-    if (year > 9999)
-        year = 9999;
-    out[0] = (char)('0' + (year / 1000) % 10);
-    out[1] = (char)('0' + (year / 100) % 10);
-    out[2] = (char)('0' + (year / 10) % 10);
-    out[3] = (char)('0' + year % 10);
-    out[4] = '/';
-    out[5] = (char)('0' + month / 10);
-    out[6] = (char)('0' + month % 10);
-    out[7] = '/';
-    out[8] = (char)('0' + day / 10);
-    out[9] = (char)('0' + day % 10);
-    out[10] = '\0';
-}
-
-void taskbar_tick(void)
-{
-    static uint32_t last = 0xFFFFFFFFu;
-    uint32_t m = taskbar_minutes();
-
-    if (last != 0xFFFFFFFFu && m != last)
-    {
-        last = m;
-        repaint_taskbar();
-    }
-    else if (last == 0xFFFFFFFFu)
-    {
-        last = m;
-    }
-}
-
-static const char *const g_tray_icon_chevron[16] = {
-    "................",
-    "................",
-    ".......##.......",
-    "......####......",
-    ".....######.....",
-    "....###..###....",
-    "...###....###...",
-    "..###......###..",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-    "................",
-};
-
-static const char *const g_tray_icon_wifi[16] = {
-    "................",
-    "................",
-    "...##########...",
-    "..###......###..",
-    ".##..........##.",
-    "................",
-    "....########....",
-    "...###....###...",
-    "..##........##..",
-    "................",
-    "......####......",
-    "......####......",
-    "................",
-    "................",
-    "................",
-    "................",
-};
-
-static const char *const g_tray_icon_volume[16] = {
-    "................",
-    "................",
-    ".......##.......",
-    "......###.......",
-    ".....####...#...",
-    "....#####..##...",
-    "....#####..#.#..",
-    "....#####..#..#.",
-    "....#####..#..#.",
-    "....#####..#.#..",
-    ".....####..##...",
-    "......###...#...",
-    ".......##.......",
-    "................",
-    "................",
-    "................",
-};
-
-static const char *const g_tray_icon_battery[16] = {
-    "................",
-    "................",
-    "................",
-    ".############...",
-    ".#..........#...",
-    ".#.GGGGGGGG.#...",
-    ".#.GGGGGGGG.#.##",
-    ".#.GGGGGGGG.#.##",
-    ".#.GGGGGGGG.#.##",
-    ".#.GGGGGGGG.#...",
-    ".#..........#...",
-    ".############...",
-    "................",
-    "................",
-    "................",
-    "................",
-};
-
-#define TRAY_ICON_SIZE 20u
-
-static void tray_draw_mask(const char *const rows[16], uint32_t x,
-                           uint32_t y, uint32_t fg, uint32_t fill,
-                           const comp_rect_t *clip)
-{
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-    uint32_t n = TRAY_ICON_SIZE * s;
-    uint32_t row;
-    uint32_t col;
-
-    for (row = 0; row < n; row++)
-    {
-        const char *line = rows[(row * 16u) / n];
-
-        for (col = 0; col < n; col++)
-        {
-            char ch = line[(col * 16u) / n];
-
-            if (ch == '#')
-                comp_fill_clip(x + col, y + row, 1u, 1u, fg, clip);
-            else if (ch == 'G' && fill != 0)
-                comp_fill_clip(x + col, y + row, 1u, 1u, fill, clip);
-        }
-    }
-}
-
-static void tray_paint_button_bg(const comp_rect_t *r, int hover,
-                                 const comp_rect_t *clip)
-{
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-
-    if (!hover || r->w == 0 || r->h == 0)
-        return;
-    comp_fill_round_clip(r->x, r->y, r->w, r->h, 4u * s, COMP_ROUND_ALL,
-                         0x00303030u, clip);
-}
-
-static void tray_paint_icons(const comp_rect_t *clip)
-{
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
-    uint32_t mw = TRAY_ICON_SIZE * s;
-    comp_rect_t r;
-    int id;
-
-    for (id = 0; id < TRAY_BTN_COUNT; id++)
-    {
-        int hover;
-        uint32_t ix;
-        uint32_t iy;
-        uint32_t cx;
-        uint32_t cy;
-
-        tray_btn_rect(id, &r);
-        if (r.w == 0 || r.h == 0)
-            continue;
-        hover = tray_btn_hit(id, g_cx, g_cy);
-        tray_paint_button_bg(&r, hover, clip);
-        ix = r.x + (r.w > mw ? (r.w - mw) / 2u : 0u);
-        iy = r.y + (r.h > mw ? (r.h - mw) / 2u : 0u);
-        cx = r.x + r.w / 2u;
-        cy = r.y + r.h / 2u;
-        if (id == TRAY_BTN_CHEVRON)
-        {
-            tray_draw_mask(g_tray_icon_chevron, ix, iy, 0x00D0D0D0u, 0,
-                           clip);
-        }
-        else if (id == TRAY_BTN_LANG)
-        {
-            const char *lt = g_lang ? "\xE4\xB8\xAD" : "EN";
-            unsigned long ln = g_lang ? 3 : 2;
-            uint32_t tw = comp_text_width(lt, ln);
-            uint32_t fh = COMP_FONT_H * s;
-
-            comp_text_clip(r.x + (r.w > tw ? (r.w - tw) / 2u : 0u),
-                           r.y + (r.h > fh ? (r.h - fh) / 2u : 0u), lt, ln,
-                           0x00E0E0E0u, clip);
-        }
-        else if (id == TRAY_BTN_IME)
-        {
-            const char *it = ime_active() ? "\xE6\x8B\xBC" : "A";
-            unsigned long in = ime_active() ? 3 : 1;
-            uint32_t tw = comp_text_width(it, in);
-            uint32_t fh = COMP_FONT_H * s;
-            uint32_t d = 24u * s;
-
-            comp_fill_round_clip(cx - d / 2u, cy - d / 2u, d, d, d / 2u,
-                                 COMP_ROUND_ALL, 0x001FAE58u, clip);
-            comp_text_clip(cx - tw / 2u, cy - fh / 2u, it, in,
-                           0x00FFFFFFu, clip);
-        }
-        else if (id == TRAY_BTN_WIFI)
-        {
-            tray_draw_mask(g_tray_icon_wifi, ix, iy, 0x00E2E2E2u, 0, clip);
-        }
-        else if (id == TRAY_BTN_VOLUME)
-        {
-            tray_draw_mask(g_tray_icon_volume, ix, iy,
-                           g_tray_volume_muted ? 0x00808080u
-                                               : 0x00E2E2E2u,
-                           0, clip);
-            if (g_tray_volume_muted)
-            {
-                uint32_t i;
-                uint32_t m = 9u * s;
-
-                for (i = 0; i < m; i++)
-                {
-                    comp_fill_clip(cx - 12u * s + i, cy - 5u * s + i,
-                                   (uint32_t)s, (uint32_t)s, 0x00B0B0B0u,
-                                   clip);
-                    comp_fill_clip(cx - 3u * s - i, cy - 5u * s + i,
-                                   (uint32_t)s, (uint32_t)s, 0x00B0B0B0u,
-                                   clip);
-                }
-            }
-        }
-        else if (id == TRAY_BTN_BATTERY)
-        {
-            tray_draw_mask(g_tray_icon_battery, ix, iy, 0x00E4E4E4u,
-                           0x008FD37Bu, clip);
-        }
-    }
-}
-
-void paint_taskbar(void)
-{
-    comp_rect_t r;
-    comp_rect_t clip;
-    cs_button_t b;
-    uint32_t sbh = taskbar_h();
-    uint32_t sbh2 = sbh > 8 * g_scale ? sbh - 8 * g_scale : sbh;
-    int n;
-
-    clip.x = 0;
-    clip.y = 0;
-    clip.w = g_width;
-    clip.h = g_height;
-    start_btn_rect(&r);
-    if (r.w != 0)
-    {
-        uint32_t s = g_scale < 1 ? 1 : g_scale;
-        uint32_t cell = 5u * s;
-        uint32_t lg = 2u * s;
-        uint32_t total = 2u * cell + lg;
-        uint32_t lx = r.x + (r.w > total ? (r.w - total) / 2u : 0u);
-        uint32_t ly = r.y + (r.h > total ? (r.h - total) / 2u : 0u);
-
-        if (startmenu_active() || start_btn_hit(g_cx, g_cy))
-        {
-            comp_fill_round_clip(r.x, r.y, r.w, r.h, 4u * s,
-                                 COMP_ROUND_ALL,
-                                 startmenu_active() ? 0x003A3A3Au
-                                                    : 0x00323232u,
-                                 &clip);
-        }
-        comp_fill_clip(lx, ly, cell, cell, COMP_ACCENT, &clip);
-        comp_fill_clip(lx + cell + lg, ly, cell, cell, COMP_ACCENT, &clip);
-        comp_fill_clip(lx, ly + cell + lg, cell, cell, COMP_ACCENT, &clip);
-        comp_fill_clip(lx + cell + lg, ly + cell + lg, cell, cell,
-                       COMP_ACCENT, &clip);
-    }
-    for (n = 0;; n++)
-    {
-        cs_window_t *w = taskbar_nth(n);
-
-        if (w == NULL)
-            break;
-        winbtn_rect(n, &r);
-        if (r.w == 0)
-            break;
-        cs_button_init(&b, &r, BTN_ICON_TEXT, comp_window_title(w->title),
-                       BTN_STYLE_TASKBAR);
-        if (w->focused)
-        {
-            b.base = 0x00383838u;
-            b.fg = 0x00FFFFFFu;
-        }
-        else if (w->minimized)
-        {
-            b.base = 0x00202020u;
-            b.fg = 0x00888888u;
-            b.muted = 1;
-        }
-        else
-        {
-            b.base = 0x002B2B2Bu;
-            b.fg = 0x00D8D8D8u;
-        }
-        b.set_state(&b, b.hit(&b, g_cx, g_cy), 0, 0);
-        b.paint(&b);
-        if (w->focused && r.w > 24u * g_scale)
-        {
-            comp_fill_round_clip(r.x + 10u * g_scale,
-                                 r.y + r.h - 4u * g_scale,
-                                 r.w - 20u * g_scale, 2u * g_scale,
-                                 g_scale, COMP_ROUND_ALL, COMP_ACCENT, &clip);
-        }
-    }
-    {
-        comp_rect_t cr;
-        char tbuf[6];
-        char dbuf[11];
-        uint32_t m = taskbar_minutes();
-        uint32_t line_h = COMP_FONT_H * g_scale;
-
-        clock_btn_rect(&cr);
-        taskbar_time_str(m, tbuf);
-        taskbar_date_str(taskbar_local_seconds(), dbuf);
-        if (cr.w != 0)
-        {
-            uint32_t tw = comp_text_width(tbuf, 5);
-            uint32_t dw = comp_text_width(dbuf, 10);
-            uint32_t total_h = line_h * 2u;
-            uint32_t cy0 = cr.y + (cr.h > total_h ? (cr.h - total_h) / 2u : 0u);
-            uint32_t cs = g_scale < 1 ? 1 : g_scale;
-
-            if (calendar_active() || clock_btn_hit(g_cx, g_cy))
-                comp_fill_round_clip(cr.x, cr.y, cr.w, cr.h, 4u * cs,
-                                     COMP_ROUND_ALL,
-                                     calendar_active() ? 0x00323232u
-                                                       : 0x002A2A2Au,
-                                     &clip);
-            comp_text_clip(cr.x + (cr.w > tw ? (cr.w - tw) / 2u : 0u),
-                           cy0, tbuf, 5, 0x00E8E8E8u, &clip);
-            comp_text_clip(cr.x + (cr.w > dw ? (cr.w - dw) / 2u : 0u),
-                           cy0 + line_h, dbuf, 10, 0x00C8C8C8u, &clip);
-        }
-    }
-    tray_paint_icons(&clip);
-    (void)sbh2;
-}
-
-void repaint_taskbar(void)
-{
-    uint32_t bh = taskbar_h();
-
-    if (g_height <= bh)
-        return;
-    paint_desktop_rect(0, g_height - bh, g_width, bh);
-    paint_taskbar();
-}
-
 static comp_rect_t g_desk_last_bbox;
 
 static uint32_t icon_scale(void)
 {
-    return g_scale < 1 ? 1 : g_scale;
+    return g_compositor.renderer.scale < 1 ? 1 : g_compositor.renderer.scale;
 }
 
 static void paint_resource_glyph(const cs_app_icon_t *icon, uint32_t ix,
@@ -2428,7 +1670,7 @@ static void paint_file_glyph(uint32_t ix, uint32_t iy, uint32_t gw,
 static void paint_icon_label(const char *label, const comp_rect_t *card,
                              uint32_t s, int sel, const comp_rect_t *clip)
 {
-    const cs_desk_icon_style_t *st = g_desktop.icon_style(&g_desktop);
+    const cs_desk_icon_style_t *st = g_compositor.desktop.icon_style(&g_compositor.desktop);
     unsigned long len = 0;
     unsigned long bi = 0;
     uint32_t cells = 0;
@@ -2456,10 +1698,10 @@ static void paint_icon_label(const char *label, const comp_rect_t *card,
             cp = '?';
             nb = 1;
         }
-        if (tfont_glyph_cp(cp, g_scale, &c) == NULL)
+        if (tfont_glyph_cp(cp, g_compositor.renderer.scale, &c) == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (c < 1)
             c = 1;
@@ -2480,9 +1722,9 @@ static void paint_icon_label(const char *label, const comp_rect_t *card,
 static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
                              const comp_rect_t *clip)
 {
-    const cs_desk_icon_style_t *st = g_desktop.icon_style(&g_desktop);
-    const char *text = g_desktop.rename_text(&g_desktop);
-    unsigned long len = (unsigned long)g_desktop.rename_len(&g_desktop);
+    const cs_desk_icon_style_t *st = g_compositor.desktop.icon_style(&g_compositor.desktop);
+    const char *text = g_compositor.desktop.rename_text(&g_compositor.desktop);
+    unsigned long len = (unsigned long)g_compositor.desktop.rename_len(&g_compositor.desktop);
     uint32_t ch = COMP_FONT_H * s;
     uint32_t label_y = card->y + (st->glyph_h + st->label_gap) * s;
     uint32_t text_w = comp_text_width(text, len);
@@ -2495,13 +1737,13 @@ static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
 
     if (text_w + 2 * bpad + 2 * s > bw)
         bw = text_w + 2 * bpad + 2 * s;
-    if (bw > g_width - 2 * (uint32_t)s)
-        bw = g_width - 2 * (uint32_t)s;
+    if (bw > g_compositor.renderer.width - 2 * (uint32_t)s)
+        bw = g_compositor.renderer.width - 2 * (uint32_t)s;
     bx = (int32_t)(card->x + card->w / 2) - (int32_t)(bw / 2);
     if (bx < 0)
         bx = 0;
-    if ((uint32_t)bx + bw > g_width)
-        bx = g_width > bw ? (int32_t)(g_width - bw) : 0;
+    if ((uint32_t)bx + bw > g_compositor.renderer.width)
+        bx = g_compositor.renderer.width > bw ? (int32_t)(g_compositor.renderer.width - bw) : 0;
     bclip.x = (uint32_t)bx;
     bclip.y = by;
     bclip.w = bw;
@@ -2518,7 +1760,7 @@ static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
     {
         uint32_t cx = (uint32_t)bx + bpad + text_w;
         uint32_t maxx = (uint32_t)bx + bw > 2 * s ? (uint32_t)bx + bw - 2 * s
-                                                   : (uint32_t)bx;
+                                                  : (uint32_t)bx;
 
         if (cx > maxx)
             cx = maxx;
@@ -2529,7 +1771,7 @@ static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
 
 static void paint_icon_at(int n)
 {
-    const cs_desk_icon_style_t *st = g_desktop.icon_style(&g_desktop);
+    const cs_desk_icon_style_t *st = g_compositor.desktop.icon_style(&g_compositor.desktop);
     comp_rect_t r;
     comp_rect_t scr;
     comp_rect_t glyph_clip;
@@ -2541,17 +1783,17 @@ static void paint_icon_at(int n)
     bool sel;
     int kind;
 
-    if (n < 0 || n >= g_desktop.icon_count(&g_desktop))
+    if (n < 0 || n >= g_compositor.desktop.icon_count(&g_compositor.desktop))
         return;
-    g_desktop.icon_rect(&g_desktop, n, &r);
+    g_compositor.desktop.icon_rect(&g_compositor.desktop, n, &r);
     if (r.w == 0 || r.h == 0)
         return;
     s = icon_scale();
     scr.x = 0;
     scr.y = 0;
-    scr.w = g_width;
-    scr.h = g_height;
-    sel = g_desktop.is_selected(&g_desktop, n);
+    scr.w = g_compositor.renderer.width;
+    scr.h = g_compositor.renderer.height;
+    sel = g_compositor.desktop.is_selected(&g_compositor.desktop, n);
     if (sel)
         comp_fill_round_clip(r.x, r.y, r.w, r.h, 5u * s, COMP_ROUND_ALL,
                              st->sel_bg, &scr);
@@ -2563,10 +1805,10 @@ static void paint_icon_at(int n)
     glyph_clip.y = gy;
     glyph_clip.w = gw;
     glyph_clip.h = gh;
-    kind = g_desktop.item_kind(&g_desktop, n);
+    kind = g_compositor.desktop.item_kind(&g_compositor.desktop, n);
     if (kind == DESK_KIND_APP)
     {
-        const char *app = g_desktop.item_app(&g_desktop, n);
+        const char *app = g_compositor.desktop.item_app(&g_compositor.desktop, n);
         const cs_app_icon_t *res = app != NULL ? app_icons_lookup(app) : NULL;
 
         if (res != NULL)
@@ -2578,17 +1820,17 @@ static void paint_icon_at(int n)
         paint_folder_glyph(gx, gy, gw, gh, &glyph_clip);
     else
         paint_file_glyph(gx, gy, gw, gh, &glyph_clip);
-    if (g_desktop.rename_active_for(&g_desktop, n))
+    if (g_compositor.desktop.rename_active_for(&g_compositor.desktop, n))
         paint_rename_box(n, &r, s, &scr);
     else
-        paint_icon_label(g_desktop.item_label(&g_desktop, n), &r, s, sel, &scr);
+        paint_icon_label(g_compositor.desktop.item_label(&g_compositor.desktop, n), &r, s, sel, &scr);
 }
 
 static int rect_overlaps_window(const comp_rect_t *r)
 {
     cs_window_t *w;
 
-    for (w = win_first(); w != NULL; w = win_next(w))
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL; w = g_compositor.desktop.next_window(&g_compositor.desktop, w))
     {
         if (w->minimized)
             continue;
@@ -2604,7 +1846,7 @@ void repaint_desktop_icons(void)
 {
     comp_rect_t nb;
     comp_rect_t u;
-    int have = g_desktop.icons_bbox(&g_desktop, &nb);
+    int have = g_compositor.desktop.icons_bbox(&g_compositor.desktop, &nb);
     int had = g_desk_last_bbox.w != 0 && g_desk_last_bbox.h != 0;
 
     if (!have && !had)
@@ -2647,7 +1889,7 @@ void repaint_desktop_icons(void)
     }
 }
 
-void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+static void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     comp_rect_t scr;
     comp_rect_t clip;
@@ -2659,25 +1901,25 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 
     scr.x = 0;
     scr.y = 0;
-    scr.w = g_width;
-    scr.h = g_height;
+    scr.w = g_compositor.renderer.width;
+    scr.h = g_compositor.renderer.height;
     {
-        const uint32_t *bg = g_desktop.background_pixels(&g_desktop);
+        const uint32_t *bg = g_compositor.desktop.background_pixels(&g_compositor.desktop);
 
         if (bg != NULL)
         {
             uint64_t x1 = (uint64_t)x + w;
             uint64_t y1 = (uint64_t)y + h;
-            uint32_t cx0 = x < g_width ? x : g_width;
-            uint32_t cy0 = y < g_height ? y : g_height;
+            uint32_t cx0 = x < g_compositor.renderer.width ? x : g_compositor.renderer.width;
+            uint32_t cy0 = y < g_compositor.renderer.height ? y : g_compositor.renderer.height;
             uint32_t cx1;
             uint32_t cy1;
             uint32_t row;
 
-            if (x1 > g_width)
-                x1 = g_width;
-            if (y1 > g_height)
-                y1 = g_height;
+            if (x1 > g_compositor.renderer.width)
+                x1 = g_compositor.renderer.width;
+            if (y1 > g_compositor.renderer.height)
+                y1 = g_compositor.renderer.height;
             cx1 = (uint32_t)x1;
             cy1 = (uint32_t)y1;
             if (cx1 > cx0 && cy1 > cy0)
@@ -2685,11 +1927,11 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
                 render_mark_dirty(cx0, cy0, cx1 - cx0, cy1 - cy0);
                 for (row = cy0; row < cy1; row++)
                 {
-                    unsigned long off = (unsigned long)row * g_stride + cx0;
+                    unsigned long off = (unsigned long)row * g_compositor.renderer.stride + cx0;
                     unsigned long boff =
-                        (unsigned long)row * g_width + cx0;
+                        (unsigned long)row * g_compositor.renderer.width + cx0;
 
-                    memcpy(&g_px[off], &bg[boff],
+                    memcpy(&g_compositor.renderer.px[off], &bg[boff],
                            (unsigned long)(cx1 - cx0) * sizeof(uint32_t));
                 }
             }
@@ -2697,7 +1939,7 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
         else
         {
             comp_fill_clip(x, y, w, h, COMP_BG_RGB, &scr);
-            for (j = (y + 7) / 8 * 8; j < y + h && j < g_height; j += 8)
+            for (j = (y + 7) / 8 * 8; j < y + h && j < g_compositor.renderer.height; j += 8)
                 comp_fill_clip(x, j, w, 1, DESK_STRIPE, &scr);
         }
     }
@@ -2705,11 +1947,11 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
         int n;
 
         /* 重绘区只要和某个图标相交，就把该图标补画一遍 */
-        for (n = 0; n < g_desktop.icon_count(&g_desktop); n++)
+        for (n = 0; n < g_compositor.desktop.icon_count(&g_compositor.desktop); n++)
         {
             comp_rect_t ir;
 
-            g_desktop.icon_rect(&g_desktop, n, &ir);
+            g_compositor.desktop.icon_rect(&g_compositor.desktop, n, &ir);
             if (ir.w == 0 || ir.h == 0)
                 continue;
             if (x < ir.x + ir.w && ir.x < x + w && y < ir.y + ir.h &&
@@ -2717,12 +1959,12 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
                 paint_icon_at(n);
         }
     }
-    bh = taskbar_h();
-    if (g_height <= bh || y >= g_height)
+    bh = g_compositor.taskbar.height(&g_compositor.taskbar);
+    if (g_compositor.renderer.height <= bh || y >= g_compositor.renderer.height)
         return;
-    by = g_height - bh;
+    by = g_compositor.renderer.height - bh;
     ry0 = y > by ? by : by;
-    ry1 = y + h < g_height ? y + h : g_height;
+    ry1 = y + h < g_compositor.renderer.height ? y + h : g_compositor.renderer.height;
     if (ry1 <= ry0)
         return;
     clip.x = x;
@@ -2734,9 +1976,9 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
         comp_fill_clip(x, by, w, 1, TASKBAR_BORDER, &clip);
 }
 
-uint32_t title_h(void)
+static uint32_t title_h(void)
 {
-    return COMP_TITLE_H * g_scale;
+    return COMP_TITLE_H * g_compositor.renderer.scale;
 }
 
 static void buf_fill_rect(uint32_t *buf, uint32_t stride, uint32_t bw,
@@ -2774,19 +2016,19 @@ static void buf_glyph_cp(uint32_t *buf, uint32_t stride, uint32_t bw,
 
     if (buf == NULL)
         return;
-    a = tfont_glyph_cp(cp, g_scale, &cells);
+    a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
     if (a == NULL)
     {
         log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-        comp_fatal("font: glyph unavailable");
+        g_compositor.fatal(&g_compositor, "font: glyph unavailable");
     }
     if (cells < 1)
         cells = 1;
     if (cells > 2)
         cells = 2;
     {
-        uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_scale;
-        uint32_t chh = COMP_FONT_H * g_scale;
+        uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
+        uint32_t chh = COMP_FONT_H * g_compositor.renderer.scale;
 
         for (r = 0; r < chh; r++)
         {
@@ -2883,7 +2125,7 @@ void exec_fill(const uint8_t *p)
                  ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
     uint32_t color = (uint32_t)p[16] | ((uint32_t)p[17] << 8) |
                      ((uint32_t)p[18] << 16) | ((uint32_t)p[19] << 24);
-    cs_window_t *cw = g_desktop.current_window;
+    cs_window_t *cw = g_compositor.desktop.current_window;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -2908,7 +2150,7 @@ void exec_text(const uint8_t *p, unsigned long len)
     uint32_t cw;
     uint32_t chh;
     unsigned long n;
-    cs_window_t *w = g_desktop.current_window;
+    cs_window_t *w = g_compositor.desktop.current_window;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -2927,8 +2169,8 @@ void exec_text(const uint8_t *p, unsigned long len)
         return;
     if (w == NULL || w->minimized || w->buf == NULL)
         return;
-    cw = COMP_FONT_W * g_scale;
-    chh = COMP_FONT_H * g_scale;
+    cw = COMP_FONT_W * g_compositor.renderer.scale;
+    chh = COMP_FONT_H * g_compositor.renderer.scale;
     {
         unsigned long i = 0;
         uint32_t dx = 0;
@@ -2944,11 +2186,11 @@ void exec_text(const uint8_t *p, unsigned long len)
                 cp = '?';
                 nb = 1;
             }
-            if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+            if (tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells) == NULL)
             {
                 log_failure("FONT", "glyph U+%x unavailable, halting\n",
                             cp);
-                comp_fatal("font: glyph unavailable");
+                g_compositor.fatal(&g_compositor, "font: glyph unavailable");
             }
             if (cells < 1)
                 cells = 1;
@@ -2976,7 +2218,7 @@ void exec_scroll(const uint8_t *p, unsigned long len)
     uint32_t hgt;
     uint32_t dy;
     uint32_t color;
-    cs_window_t *w = g_desktop.current_window;
+    cs_window_t *w = g_compositor.desktop.current_window;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -3040,7 +2282,7 @@ static void composite_win(cs_window_t *w)
     n = clip_visible(w, w->win.x, w->win.y, w->win.w, w->win.h);
     for (k = 0; k < n; k++)
     {
-        comp_rect_t *r = &g_clip_a[k];
+        comp_rect_t *r = &g_compositor.renderer.clip_a[k];
         uint32_t dx0 = w->win.x + w->dirty.x;
         uint32_t dy0 = w->win.y + w->dirty.y;
         uint32_t dx1 = dx0 + w->dirty.w;
@@ -3053,12 +2295,12 @@ static void composite_win(cs_window_t *w)
         uint32_t j;
         uint32_t wr = frame_radius(w);
 
-        if (x1 <= x0 || y1 <= y0 || x0 >= g_width || y0 >= g_height)
+        if (x1 <= x0 || y1 <= y0 || x0 >= g_compositor.renderer.width || y0 >= g_compositor.renderer.height)
             continue;
-        if (x1 > g_width)
-            x1 = g_width;
-        if (y1 > g_height)
-            y1 = g_height;
+        if (x1 > g_compositor.renderer.width)
+            x1 = g_compositor.renderer.width;
+        if (y1 > g_compositor.renderer.height)
+            y1 = g_compositor.renderer.height;
         for (j = y0; j < y1; j++)
         {
             uint32_t by = j - w->win.y;
@@ -3078,7 +2320,7 @@ static void composite_win(cs_window_t *w)
                                          w->frame.w, w->frame.h, wr,
                                          COMP_ROUND_ALL, i, j))
                     continue;
-                g_px[(unsigned long)j * g_stride + i] =
+                g_compositor.renderer.px[(unsigned long)j * g_compositor.renderer.stride + i] =
                     w->buf[(unsigned long)by * w->bw + bx];
             }
         }
@@ -3089,22 +2331,22 @@ static void composite_win(cs_window_t *w)
     w->damage_shown = 1;
 }
 
-void composite_pending()
+static void composite_pending()
 {
     int zi;
 
-    for (zi = 0; zi < g_desktop.window_count; zi++)
-        composite_win(g_desktop.z_order[zi]);
+    for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
+        composite_win(g_compositor.desktop.z_order[zi]);
 }
 
-void repaint_all_composite(void)
+static void repaint_all_composite(void)
 {
     int zi;
 
-    paint_desktop_rect(0, 0, g_width, g_height);
-    for (zi = 0; zi < g_desktop.window_count; zi++)
+    paint_desktop_rect(0, 0, g_compositor.renderer.width, g_compositor.renderer.height);
+    for (zi = 0; zi < g_compositor.desktop.window_count; zi++)
     {
-        cs_window_t *w = g_desktop.z_order[zi];
+        cs_window_t *w = g_compositor.desktop.z_order[zi];
 
         if (w == NULL || w->minimized)
             continue;
@@ -3120,6 +2362,176 @@ void repaint_all_composite(void)
         composite_win(w);
         frame_paint(w);
     }
-    paint_taskbar();
-    g_desktop.layout_generation++;
+    g_compositor.taskbar.paint(&g_compositor.taskbar);
+    g_compositor.desktop.layout_generation++;
+}
+
+/* ---- cs_renderer_t ??????????????????? ---- */
+static int renderer_init(cs_renderer_t *self, uint32_t *front, uint32_t stride,
+                         uint32_t width, uint32_t height, uint32_t phys_w_mm)
+{
+    (void)self;
+    return render_init(front, stride, width, height, phys_w_mm);
+}
+
+static void renderer_present(cs_renderer_t *self)
+{
+    (void)self;
+    present_frame();
+}
+
+static void renderer_clear(cs_renderer_t *self)
+{
+    (void)self;
+    clear_screen();
+}
+
+static int renderer_poll_reinit(cs_renderer_t *self)
+{
+    (void)self;
+    return display_poll_reinit();
+}
+
+static void renderer_paint_desktop_rect(cs_renderer_t *self, uint32_t x,
+                                        uint32_t y, uint32_t w, uint32_t h)
+{
+    (void)self;
+    paint_desktop_rect(x, y, w, h);
+}
+
+static void renderer_paint_move_gap(cs_renderer_t *self, cs_window_t *w,
+                                    const comp_rect_t *oldf)
+{
+    (void)self;
+    paint_move_gap(w, oldf);
+}
+
+static void renderer_paint_grow_gap(cs_renderer_t *self, cs_window_t *w,
+                                    const comp_rect_t *oldf)
+{
+    (void)self;
+    paint_grow_gap(w, oldf);
+}
+
+static void renderer_composite_pending(cs_renderer_t *self)
+{
+    (void)self;
+    composite_pending();
+}
+
+static void renderer_repaint_all_composite(cs_renderer_t *self)
+{
+    (void)self;
+    repaint_all_composite();
+}
+
+static void renderer_fill(cs_renderer_t *self, uint32_t x, uint32_t y,
+                          uint32_t w, uint32_t h, uint32_t color)
+{
+    (void)self;
+    comp_fill(x, y, w, h, color);
+}
+
+static void renderer_fill_clip(cs_renderer_t *self, uint32_t x, uint32_t y,
+                               uint32_t w, uint32_t h, uint32_t color,
+                               const comp_rect_t *clip)
+{
+    (void)self;
+    comp_fill_clip(x, y, w, h, color, clip);
+}
+
+static void renderer_fill_round_clip(cs_renderer_t *self, uint32_t x,
+                                     uint32_t y, uint32_t w, uint32_t h,
+                                     uint32_t radius, uint8_t corners,
+                                     uint32_t color, const comp_rect_t *clip)
+{
+    (void)self;
+    comp_fill_round_clip(x, y, w, h, radius, corners, color, clip);
+}
+
+static int renderer_round_contains(cs_renderer_t *self, uint32_t x, uint32_t y,
+                                   uint32_t w, uint32_t h, uint32_t radius,
+                                   uint8_t corners, uint32_t px, uint32_t py)
+{
+    (void)self;
+    return comp_round_contains(x, y, w, h, radius, corners, px, py);
+}
+
+static int renderer_round_span(cs_renderer_t *self, uint32_t x, uint32_t y,
+                               uint32_t w, uint32_t h, uint32_t radius,
+                               uint8_t corners, uint32_t py, uint32_t *sx0,
+                               uint32_t *sx1)
+{
+    (void)self;
+    return comp_round_span(x, y, w, h, radius, corners, py, sx0, sx1);
+}
+
+static void renderer_glyph_clip(cs_renderer_t *self, uint32_t x, uint32_t y,
+                                char ch, uint32_t fg,
+                                const comp_rect_t *clip)
+{
+    (void)self;
+    comp_glyph_clip(x, y, ch, fg, clip);
+}
+
+static void renderer_glyph(cs_renderer_t *self, uint32_t x, uint32_t y,
+                           char ch, uint32_t fg)
+{
+    (void)self;
+    comp_glyph(x, y, ch, fg);
+}
+
+static uint32_t renderer_text_clip(cs_renderer_t *self, uint32_t x, uint32_t y,
+                                   const char *s, unsigned long n,
+                                   uint32_t fg, const comp_rect_t *clip)
+{
+    (void)self;
+    return comp_text_clip(x, y, s, n, fg, clip);
+}
+
+static uint32_t renderer_text_width(cs_renderer_t *self, const char *s,
+                                    unsigned long n)
+{
+    (void)self;
+    return comp_text_width(s, n);
+}
+
+static void renderer_blit_rect(cs_renderer_t *self, uint32_t sx, uint32_t sy,
+                               uint32_t w, uint32_t h, uint32_t dx, uint32_t dy)
+{
+    (void)self;
+    blit_rect(sx, sy, w, h, dx, dy);
+}
+
+static uint32_t renderer_title_h(cs_renderer_t *self)
+{
+    (void)self;
+    return title_h();
+}
+
+void cs_renderer_init(cs_renderer_t *self, cs_compositor_t *owner)
+{
+    memset(self, 0, sizeof(*self));
+    self->owner = owner;
+    self->scale = 1;
+    self->init = renderer_init;
+    self->present = renderer_present;
+    self->clear = renderer_clear;
+    self->poll_reinit = renderer_poll_reinit;
+    self->paint_desktop_rect = renderer_paint_desktop_rect;
+    self->paint_move_gap = renderer_paint_move_gap;
+    self->paint_grow_gap = renderer_paint_grow_gap;
+    self->composite_pending = renderer_composite_pending;
+    self->repaint_all_composite = renderer_repaint_all_composite;
+    self->fill = renderer_fill;
+    self->fill_clip = renderer_fill_clip;
+    self->fill_round_clip = renderer_fill_round_clip;
+    self->round_contains = renderer_round_contains;
+    self->round_span = renderer_round_span;
+    self->glyph_clip = renderer_glyph_clip;
+    self->glyph = renderer_glyph;
+    self->text_clip = renderer_text_clip;
+    self->text_width = renderer_text_width;
+    self->blit_rect = renderer_blit_rect;
+    self->title_h = renderer_title_h;
 }

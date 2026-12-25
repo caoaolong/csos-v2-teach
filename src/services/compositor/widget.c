@@ -32,9 +32,9 @@ static void paint_flat_face(const comp_rect_t *r, uint32_t radius,
     if (face == 0 || r->w == 0 || r->h == 0)
         return;
     if (radius == 0)
-        comp_fill_clip(r->x, r->y, r->w, r->h, face, clip);
+        g_compositor.renderer.fill_clip(&g_compositor.renderer, r->x, r->y, r->w, r->h, face, clip);
     else
-        comp_fill_round_clip(r->x, r->y, r->w, r->h, radius,
+        g_compositor.renderer.fill_round_clip(&g_compositor.renderer, r->x, r->y, r->w, r->h, radius,
                              COMP_ROUND_ALL, face, clip);
 }
 
@@ -47,65 +47,65 @@ static void icon_close(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
     {
         uint32_t px;
 
-        comp_fill_clip(x + i, y + i, t, 1, color, clip);
+        g_compositor.renderer.fill_clip(&g_compositor.renderer, x + i, y + i, t, 1, color, clip);
         px = x + n - t - i;
         if (i > n - t)
             px = x;
-        comp_fill_clip(px, y + i, t, 1, color, clip);
+        g_compositor.renderer.fill_clip(&g_compositor.renderer, px, y + i, t, 1, color, clip);
     }
 }
 
 static void icon_min(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
                      uint32_t color, const comp_rect_t *clip)
 {
-    comp_fill_clip(x, y + n / 2 - t / 2, n, t, color, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y + n / 2 - t / 2, n, t, color, clip);
 }
 
 static void icon_max(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
                      uint32_t color, const comp_rect_t *clip)
 {
-    comp_fill_clip(x, y, n, t, color, clip);
-    comp_fill_clip(x, y + n - t, n, t, color, clip);
-    comp_fill_clip(x, y, t, n, color, clip);
-    comp_fill_clip(x + n - t, y, t, n, color, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y, n, t, color, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y + n - t, n, t, color, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y, t, n, color, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x + n - t, y, t, n, color, clip);
 }
 
 static void icon_restore(uint32_t x, uint32_t y, uint32_t n, uint32_t t,
                          uint32_t color, uint32_t face,
                          const comp_rect_t *clip)
 {
-    uint32_t d = 2 * g_scale;
+    uint32_t d = 2 * g_compositor.renderer.scale;
     uint32_t m;
 
     if (d * 2 >= n)
         d = n / 4;
     m = n - d;
     icon_max(x + d, y, m, t, color, clip);
-    comp_fill_clip(x, y + d, m, m, face, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y + d, m, m, face, clip);
     icon_max(x, y + d, m, t, color, clip);
 }
 
 static void icon_gear(uint32_t x, uint32_t y, uint32_t fg,
                       const comp_rect_t *clip)
 {
-    uint32_t s = g_scale < 1 ? 1 : g_scale;
+    uint32_t s = g_compositor.renderer.scale < 1 ? 1 : g_compositor.renderer.scale;
 
-    comp_fill_clip(x, y + 2 * s, 12 * s, 2 * s, fg, clip);
-    comp_fill_clip(x, y + 8 * s, 12 * s, 2 * s, fg, clip);
-    comp_fill_clip(x, y + 2 * s, 2 * s, 8 * s, fg, clip);
-    comp_fill_clip(x + 10 * s, y + 2 * s, 2 * s, 8 * s, fg, clip);
-    comp_fill_clip(x + 5 * s, y, 2 * s, 2 * s, fg, clip);
-    comp_fill_clip(x + 5 * s, y + 10 * s, 2 * s, 2 * s, fg, clip);
-    comp_fill_clip(x, y + 5 * s, 2 * s, 2 * s, fg, clip);
-    comp_fill_clip(x + 10 * s, y + 5 * s, 2 * s, 2 * s, fg, clip);
-    comp_fill_clip(x + 5 * s, y + 5 * s, 2 * s, 2 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y + 2 * s, 12 * s, 2 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y + 8 * s, 12 * s, 2 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y + 2 * s, 2 * s, 8 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x + 10 * s, y + 2 * s, 2 * s, 8 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x + 5 * s, y, 2 * s, 2 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x + 5 * s, y + 10 * s, 2 * s, 2 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y + 5 * s, 2 * s, 2 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x + 10 * s, y + 5 * s, 2 * s, 2 * s, fg, clip);
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x + 5 * s, y + 5 * s, 2 * s, 2 * s, fg, clip);
 }
 
 static void paint_label(const cs_button_t *b, const comp_rect_t *clip)
 {
-    uint32_t pad = 6 * g_scale;
-    uint32_t cw = COMP_FONT_W * g_scale;
-    uint32_t ch = COMP_FONT_H * g_scale;
+    uint32_t pad = 6 * g_compositor.renderer.scale;
+    uint32_t cw = COMP_FONT_W * g_compositor.renderer.scale;
+    uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
     uint32_t maxw;
     uint32_t x;
     uint32_t y;
@@ -132,10 +132,10 @@ static void paint_label(const cs_button_t *b, const comp_rect_t *clip)
             nb = 4;
         else
             nb = 1;
-        wone = comp_text_width(b->label + bi, nb);
+        wone = g_compositor.renderer.text_width(&g_compositor.renderer, b->label + bi, nb);
         if (wone == 0 || wone > maxw)
             break;
-        comp_text_clip(x, y, b->label + bi, nb, b->fg, clip);
+        g_compositor.renderer.text_clip(&g_compositor.renderer, x, y, b->label + bi, nb, b->fg, clip);
         x += wone;
         maxw -= wone;
         bi += nb;
@@ -185,12 +185,12 @@ static void button_paint_impl(const cs_button_t *b)
         return;
     clip.x = 0;
     clip.y = 0;
-    clip.w = g_width;
-    clip.h = g_height;
+    clip.w = g_compositor.renderer.width;
+    clip.h = g_compositor.renderer.height;
 
     pressed = (b->state == BTN_STATE_PRESSED);
     face = b->base;
-    radius = 4u * g_scale;
+    radius = 4u * g_compositor.renderer.scale;
     if (b->muted)
         face = shade(face, -10);
     if (b->style == BTN_STYLE_CAPTION)
@@ -205,7 +205,7 @@ static void button_paint_impl(const cs_button_t *b)
     }
     else if (b->style == BTN_STYLE_SETTINGS)
     {
-        radius = 5u * g_scale;
+        radius = 5u * g_compositor.renderer.scale;
         if (b->state == BTN_STATE_IDLE)
             face = 0;
         else if (b->state == BTN_STATE_HOVER)
@@ -218,7 +218,7 @@ static void button_paint_impl(const cs_button_t *b)
     else
     {
         if (b->style != BTN_STYLE_CAPTION)
-            radius = 5u * g_scale;
+            radius = 5u * g_compositor.renderer.scale;
         if (b->state == BTN_STATE_HOVER)
             face = shade(face, 12);
         else if (pressed)
@@ -233,7 +233,7 @@ static void button_paint_impl(const cs_button_t *b)
         icon_fg = 0x00FFFFFFu;
     if (b->icon == BTN_ICON_GEAR)
     {
-        uint32_t s = g_scale < 1 ? 1 : g_scale;
+        uint32_t s = g_compositor.renderer.scale < 1 ? 1 : g_compositor.renderer.scale;
         uint32_t gx = b->r.x + (b->r.w > 12 * s ? (b->r.w - 12 * s) / 2 : 0);
         uint32_t gy = b->r.y + (b->r.h > 12 * s ? (b->r.h - 12 * s) / 2 : 0);
 
@@ -241,12 +241,12 @@ static void button_paint_impl(const cs_button_t *b)
         return;
     }
 
-    n = 10 * g_scale;
-    if (n + 4 * g_scale > b->r.w)
-        n = b->r.w > 4 * g_scale ? b->r.w - 4 * g_scale : b->r.w;
-    if (n + 4 * g_scale > b->r.h)
-        n = b->r.h > 4 * g_scale ? b->r.h - 4 * g_scale : b->r.h;
-    t = g_scale < 1 ? 1 : g_scale;
+    n = 10 * g_compositor.renderer.scale;
+    if (n + 4 * g_compositor.renderer.scale > b->r.w)
+        n = b->r.w > 4 * g_compositor.renderer.scale ? b->r.w - 4 * g_compositor.renderer.scale : b->r.w;
+    if (n + 4 * g_compositor.renderer.scale > b->r.h)
+        n = b->r.h > 4 * g_compositor.renderer.scale ? b->r.h - 4 * g_compositor.renderer.scale : b->r.h;
+    t = g_compositor.renderer.scale < 1 ? 1 : g_compositor.renderer.scale;
     if (t * 4 > n)
         t = n / 4 > 0 ? n / 4 : 1;
     ix = b->r.x + (b->r.w > n ? (b->r.w - n) / 2 : 0);

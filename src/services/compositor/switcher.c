@@ -1,6 +1,5 @@
 #include "comp.h"
 #include "switcher.h"
-#include "fatal.h"
 #include "i18n.h"
 #include "tfont.h"
 #include <stdio.h>
@@ -28,7 +27,7 @@ static int g_layer_valid;
 
 static int sscale(void)
 {
-    return g_scale < 1 ? 1 : (int)g_scale;
+    return g_compositor.renderer.scale < 1 ? 1 : (int)g_compositor.renderer.scale;
 }
 
 static void lpx_blend(int x, int y, uint32_t color, uint32_t alpha)
@@ -176,7 +175,7 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
     unsigned long len = 0;
     unsigned long i = 0;
     uint32_t dx = 0;
-    uint32_t ch = COMP_FONT_H * g_scale;
+    uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
 
     while (p[len] != '\0')
         len++;
@@ -195,17 +194,17 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
             cp = '?';
             nb = 1;
         }
-        a = tfont_glyph_cp(cp, g_scale, &cells);
+        a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
         if (a == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        cw = (uint32_t)cells * COMP_FONT_W * g_scale;
+        cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         for (r = 0; r < ch; r++)
         {
             int ly = y - (int)g_layer_y + (int)r;
@@ -232,7 +231,7 @@ static uint32_t text_width(const char *s)
 
     while (s[n] != '\0')
         n++;
-    return comp_text_width(s, n);
+    return g_compositor.renderer.text_width(&g_compositor.renderer, s, n);
 }
 
 static void rebuild_layer(void)
@@ -262,13 +261,13 @@ static void rebuild_layer(void)
     w = maxw + 36u * (uint32_t)s;
     if (w < 240u * (uint32_t)s)
         w = 240u * (uint32_t)s;
-    if (g_width > 40u * (uint32_t)s && w > g_width - 40u * (uint32_t)s)
-        w = g_width - 40u * (uint32_t)s;
-    work_h = g_height > taskbar_h() ? g_height - taskbar_h() : g_height;
+    if (g_compositor.renderer.width > 40u * (uint32_t)s && w > g_compositor.renderer.width - 40u * (uint32_t)s)
+        w = g_compositor.renderer.width - 40u * (uint32_t)s;
+    work_h = g_compositor.renderer.height > g_compositor.taskbar.height(&g_compositor.taskbar) ? g_compositor.renderer.height - g_compositor.taskbar.height(&g_compositor.taskbar) : g_compositor.renderer.height;
     h = (uint32_t)g_count * row_h + 2u * pad;
     if (h > work_h)
         h = work_h;
-    x = g_width > w ? (g_width - w) / 2u : 0u;
+    x = g_compositor.renderer.width > w ? (g_compositor.renderer.width - w) / 2u : 0u;
     y = work_h > h ? (work_h - h) / 2u : 0u;
     g_layer_x = x;
     g_layer_y = y;
@@ -299,7 +298,7 @@ static void rebuild_layer(void)
         uint32_t ry = y + pad + (uint32_t)i * row_h;
         uint32_t rx = x + pad;
         uint32_t rw = w - 2u * pad;
-        uint32_t ch = COMP_FONT_H * g_scale;
+        uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
         int ty = (int)ry + (int)((row_h > ch ? (row_h - ch) / 2u : 0u));
         uint32_t tw = text_width(g_titles[i]);
         int tx = (int)rx + (int)((rw > tw ? (rw - tw) / 2u : 0u));
@@ -321,7 +320,7 @@ static void gather_windows(void)
     int n = 0;
 
     g_count = 0;
-    for (w = win_first(); w != NULL && n < SWITCH_MAX; w = win_next(w))
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL && n < SWITCH_MAX; w = g_compositor.desktop.next_window(&g_compositor.desktop, w))
     {
         g_seqs[g_count] = w->seq;
         {
@@ -348,11 +347,11 @@ void switcher_open(int reverse)
     gather_windows();
     if (g_count <= 0)
         return;
-    if (g_desktop.focused_window != NULL)
+    if (g_compositor.desktop.focused_window != NULL)
     {
         for (i = 0; i < g_count; i++)
         {
-            if (g_seqs[i] == g_desktop.focused_window->seq)
+            if (g_seqs[i] == g_compositor.desktop.focused_window->seq)
             {
                 focus_idx = i;
                 break;
@@ -365,7 +364,7 @@ void switcher_open(int reverse)
         g_sel = reverse ? g_count - 1 : 0;
     g_open = 1;
     rebuild_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 void switcher_cycle(int reverse)
@@ -374,7 +373,7 @@ void switcher_cycle(int reverse)
         return;
     g_sel = (g_sel + (reverse ? -1 : 1) + g_count) % g_count;
     rebuild_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 void switcher_commit(void)
@@ -384,12 +383,12 @@ void switcher_commit(void)
     if (!g_open)
         return;
     if (g_count > 0 && g_sel >= 0 && g_sel < g_count)
-        target = win_by_seq(g_seqs[g_sel]);
+        target = g_compositor.desktop.by_sequence(&g_compositor.desktop, g_seqs[g_sel]);
     g_open = 0;
     g_layer_valid = 0;
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
     if (target != NULL)
-        (void)win_focus_raise(target);
+        (void)g_compositor.desktop.focus_raise(&g_compositor.desktop, target);
 }
 
 void switcher_cancel(void)
@@ -398,7 +397,7 @@ void switcher_cancel(void)
         return;
     g_open = 0;
     g_layer_valid = 0;
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 int switcher_active(void)

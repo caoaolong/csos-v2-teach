@@ -804,14 +804,14 @@ static const cs_desk_icon_style_t g_desk_styles[3] = {
 
 static int desk_scale(void)
 {
-    return g_scale < 1 ? 1 : (int)g_scale;
+    return g_compositor.renderer.scale < 1 ? 1 : (int)g_compositor.renderer.scale;
 }
 
 static uint32_t desk_work_h(void)
 {
-    uint32_t bh = taskbar_h();
+    uint32_t bh = g_compositor.taskbar.height(&g_compositor.taskbar);
 
-    return g_height > bh ? g_height - bh : g_height;
+    return g_compositor.renderer.height > bh ? g_compositor.renderer.height - bh : g_compositor.renderer.height;
 }
 
 static void desk_bounds(cs_desktop_t *self, uint32_t *cell_w, uint32_t *cell_h, uint32_t *step_x,
@@ -851,7 +851,7 @@ static void desk_clamp_item(cs_desktop_t *self, desk_item_t *it)
     int32_t maxy;
 
     desk_bounds(self, &cw, &ch, &sx, &sy, &ox, &oy);
-    maxx = g_width > cw ? (int32_t)(g_width - cw) : 0;
+    maxx = g_compositor.renderer.width > cw ? (int32_t)(g_compositor.renderer.width - cw) : 0;
     maxy = wh > ch ? (int32_t)(wh - ch) : 0;
     it->x = clamp_i32(it->x, maxx);
     it->y = clamp_i32(it->y, maxy);
@@ -871,7 +871,7 @@ static void desk_snap_item(cs_desktop_t *self, desk_item_t *it)
     int32_t maxy;
 
     desk_bounds(self, &cw, &ch, &sx, &sy, &ox, &oy);
-    maxx = g_width > cw ? (int32_t)(g_width - cw) : 0;
+    maxx = g_compositor.renderer.width > cw ? (int32_t)(g_compositor.renderer.width - cw) : 0;
     maxy = wh > ch ? (int32_t)(wh - ch) : 0;
     rows = sy != 0 ? (wh > oy ? (wh - oy) / sy : 0) : 0;
     if (rows < 1)
@@ -1052,20 +1052,20 @@ static void desk_item_ops_folder_open(const desk_item_t *self)
 {
     if (self == NULL)
         return;
-    if (spawn_busy(SPAWN_SLOT_EXPLORER, g_desktop.now_ms))
+    if (g_compositor.ipc.spawn_busy(&g_compositor.ipc, SPAWN_SLOT_EXPLORER, g_compositor.desktop.now_ms))
         return;
     log_success("COMP", "desktop open folder %s\n", self->name);
-    spawn_explorer();
+    g_compositor.ipc.spawn_explorer(&g_compositor.ipc);
 }
 
 static void desk_item_ops_file_open(const desk_item_t *self)
 {
     if (self == NULL)
         return;
-    if (spawn_busy(SPAWN_SLOT_NOTEPAD, g_desktop.now_ms))
+    if (g_compositor.ipc.spawn_busy(&g_compositor.ipc, SPAWN_SLOT_NOTEPAD, g_compositor.desktop.now_ms))
         return;
     log_success("COMP", "desktop open file %s\n", self->name);
-    spawn_notepad();
+    g_compositor.ipc.spawn_notepad(&g_compositor.ipc);
 }
 
 static const desk_item_ops_t g_desk_item_app_ops = {
@@ -1306,12 +1306,12 @@ static int desktop_icons_bbox(cs_desktop_t *self, comp_rect_t *r)
                 x0 = 0;
             if (ir.x + ir.w + pad > x1)
                 x1 = ir.x + ir.w + pad;
-            if (x1 > g_width)
-                x1 = g_width;
+            if (x1 > g_compositor.renderer.width)
+                x1 = g_compositor.renderer.width;
             if (ir.y + ir.h + 4u * (uint32_t)desk_scale() > y1)
                 y1 = ir.y + ir.h + 4u * (uint32_t)desk_scale();
-            if (y1 > g_height)
-                y1 = g_height;
+            if (y1 > g_compositor.renderer.height)
+                y1 = g_compositor.renderer.height;
         }
     }
     r->x = x0;
@@ -1479,7 +1479,7 @@ static int desktop_drag_move(cs_desktop_t *self, uint32_t mx, uint32_t my)
             int32_t maxy;
 
             desk_bounds(self, &cw, &ch, &sx, &sy, &ox, &oy);
-            maxx = g_width > cw ? (int32_t)(g_width - cw) : 0;
+            maxx = g_compositor.renderer.width > cw ? (int32_t)(g_compositor.renderer.width - cw) : 0;
             maxy = wh > ch ? (int32_t)(wh - ch) : 0;
             nx = clamp_i32(nx, maxx);
             ny = clamp_i32(ny, maxy);
@@ -1952,9 +1952,10 @@ static void desktop_init(cs_desktop_t *self, uint32_t width, uint32_t height)
     desktop_reload(self);
 }
 
-void cs_desktop_init()
+void cs_desktop_init(cs_desktop_t *self)
 {
-    cs_desktop_t *self = &g_desktop;
+    if (self == NULL)
+        return;
 
     self->button_id = -1;
     self->resize_mode = -1;

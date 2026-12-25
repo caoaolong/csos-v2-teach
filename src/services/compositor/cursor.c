@@ -11,8 +11,8 @@
 #include <gfx/cursors/nesw.h>
 #include <gfx/cursors/nwse.h>
 
-/* 光标作为独立 overlay：只在 present_frame() 时叠加到前台缓冲区，
- * 不修改场景缓冲区 g_px，因此各绘制路径不再需要擦/画光标。 */
+/* 光标作为独立 overlay：只在 g_compositor.renderer.present() 时叠加到前台缓冲区，
+ * 不修改场景缓冲区 g_compositor.renderer.px，因此各绘制路径不再需要擦/画光标。 */
 
 /* 共享协议里的形状编号必须与这里枚举顺序一致 */
 typedef char cursor_shape_id_check[(COMP_CURSOR_COUNT == CURSOR_SHAPE_COUNT) ? 1 : -1];
@@ -45,15 +45,13 @@ static const struct cursor_shape g_shapes[CURSOR_SHAPE_COUNT] = {
      CURSOR_NWSE_HOTSPOT_X, CURSOR_NWSE_HOTSPOT_Y},
 };
 
-/* 即将要渲染的鼠标状态 */
-static int g_cursor_cur = CURSOR_SHAPE_ARROW;
-
-/* 把当前光标叠加到目标缓冲区。dst 通常是前台显存/最终呈现缓冲区；
+/* 把当前光标叠加到目标缓冲区。dst 通常是前台显存/最终呈现缓冲区。
  * 透明像素（0）跳过，不保存背景。 */
-void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
-                    uint32_t height, uint32_t cx, uint32_t cy)
+static void cursor_overlay_impl(cs_cursor_t *self, uint32_t *dst,
+                                uint32_t stride, uint32_t width,
+                                uint32_t height, uint32_t cx, uint32_t cy)
 {
-    const struct cursor_shape *s = &g_shapes[g_cursor_cur];
+    const struct cursor_shape *s = &g_shapes[self->shape];
     int ox = (int)cx - s->hx;
     int oy = (int)cy - s->hy;
     uint32_t i;
@@ -81,9 +79,10 @@ void cursor_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
     }
 }
 
-void cursor_current_rect(comp_rect_t *out)
+static void cursor_current_rect_impl(cs_cursor_t *self, comp_rect_t *out)
 {
-    const struct cursor_shape *s = &g_shapes[g_cursor_cur];
+    const struct cursor_shape *s = &g_shapes[self->shape];
+    cs_renderer_t *r = &self->owner->renderer;
     int x0;
     int y0;
     int x1;
@@ -91,18 +90,18 @@ void cursor_current_rect(comp_rect_t *out)
 
     if (out == NULL)
         return;
-    x0 = (int)g_cx - s->hx;
-    y0 = (int)g_cy - s->hy;
+    x0 = (int)r->cx - s->hx;
+    y0 = (int)r->cy - s->hy;
     x1 = x0 + (int)s->w;
     y1 = y0 + (int)s->h;
     if (x0 < 0)
         x0 = 0;
     if (y0 < 0)
         y0 = 0;
-    if (x1 > (int)g_width)
-        x1 = (int)g_width;
-    if (y1 > (int)g_height)
-        y1 = (int)g_height;
+    if (x1 > (int)r->width)
+        x1 = (int)r->width;
+    if (y1 > (int)r->height)
+        y1 = (int)r->height;
     if (x1 <= x0 || y1 <= y0)
     {
         out->x = 0;
@@ -117,15 +116,15 @@ void cursor_current_rect(comp_rect_t *out)
     out->h = (uint32_t)(y1 - y0);
 }
 
-void cursor_init()
+static void cursor_init_impl(cs_cursor_t *self)
 {
-    g_cursor_cur = CURSOR_SHAPE_ARROW;
+    self->shape = CURSOR_SHAPE_ARROW;
 }
 
-void cursor_invalidate()
+static void cursor_invalidate_impl(cs_cursor_t *self)
 {
-    /* 光标位置/形状变化：让主循环重新 present 一次 */
-    g_dirty = 1;
+    /* 光标位置/形状变化：让主循环重画并 present 一次 */
+    self->owner->renderer.dirty = 1;
 }
 
 static int resize_shape(int hit)
@@ -139,20 +138,23 @@ static int resize_shape(int hit)
     return CURSOR_SHAPE_NESW;
 }
 
-static int cursor_pick()
+static int cursor_pick(cs_cursor_t *self)
 {
+    cs_compositor_t *c = self->owner;
+    cs_renderer_t *r = &c->renderer;
     cs_window_t *w;
 
-    if (g_desktop.resize_window != NULL)
-        return resize_shape(g_desktop.resize_mode);
-    if (g_desktop.drag_window != NULL || g_desktop.drag_active(&g_desktop))
+    if (c->desktop.resize_window != NULL)
+        return resize_shape(c->desktop.resize_mode);
+    if (c->desktop.drag_window != NULL ||
+        c->desktop.drag_active(&c->desktop))
         return CURSOR_SHAPE_MOVE;
     if (menu_is_open())
         return CURSOR_SHAPE_ARROW;
-    w = hit_top(g_cx, g_cy);
+    w = g_compositor.desktop.hit_test(&g_compositor.desktop, r->cx, r->cy);
     if (w != NULL)
     {
-        int hit = frame_hit(w, g_cx, g_cy);
+        int hit = frame_hit(w, r->cx, r->cy);
 
         if (hit == FRAME_HIT_CAPTION)
             return CURSOR_SHAPE_HAND;
@@ -166,19 +168,32 @@ static int cursor_pick()
             return resize_shape(hit);
         return CURSOR_SHAPE_ARROW;
     }
-    if (g_settings_btn.hit(&g_settings_btn, g_cx, g_cy))
+    if (c->taskbar.settings_hit(&c->taskbar, r->cx, r->cy))
         return CURSOR_SHAPE_HAND;
-    if (winbtn_at(g_cx, g_cy) >= 0)
+    if (c->taskbar.win_at(&c->taskbar, r->cx, r->cy) >= 0)
         return CURSOR_SHAPE_HAND;
     return CURSOR_SHAPE_ARROW;
 }
 
-void cursor_update()
+static void cursor_update_impl(cs_cursor_t *self)
 {
-    int s = cursor_pick();
+    int s = cursor_pick(self);
 
-    if (s == g_cursor_cur)
+    if (s == self->shape)
         return;
-    g_cursor_cur = s;
-    g_dirty = 1;
+    self->shape = s;
+    self->owner->renderer.dirty = 1;
+}
+
+void cs_cursor_init(cs_cursor_t *self, cs_compositor_t *owner)
+{
+    if (self == NULL)
+        return;
+    self->owner = owner;
+    self->shape = CURSOR_SHAPE_ARROW;
+    self->init = cursor_init_impl;
+    self->update = cursor_update_impl;
+    self->invalidate = cursor_invalidate_impl;
+    self->overlay = cursor_overlay_impl;
+    self->current_rect = cursor_current_rect_impl;
 }

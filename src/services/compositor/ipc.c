@@ -5,24 +5,12 @@
 #include <unistd.h>
 #include <string.h>
 
-static int g_listenfd = -1;
-#define COMP_MAX_PENDING 8
-static int g_pending[COMP_MAX_PENDING] = {-1, -1, -1, -1, -1, -1, -1, -1};
-static uint8_t g_payload[COMP_MAX_PAYLOAD];
-static comp_hdr_t g_cmdh;
-static uint8_t g_sendb[COMP_MAX_PAYLOAD + sizeof(comp_hdr_t)];
-
-static int evt_send_fd(int fd, uint16_t type, const void *payload,
-                       unsigned long len)
+static int evt_send_fd(cs_ipc_t *self, int fd, uint16_t type,
+                       const void *payload, unsigned long len)
 {
     int retries;
     int r;
 
-    /* 逐帧/光标可丢；FRAME_DONE 必须让 composite_ack() 看到失败后重试，
-     * 否则客户端会一直停在 g_frame_inflight=1，后续 EXPOSE/缩放不再重画。
-     * 其余控制帧（ASSIGN/GEOM/EXPOSE/CLOSE）也只给很短的窗口：
-     * 对端正常时一拍就能写入；对端已死时快速放弃，绝不能在这里
-     * 用 sleep 把 compositor 主循环卡住（曾经是 500*2 tick ≈ 10s）。 */
     if (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR ||
         type == COMP_MSG_FRAME_DONE)
         retries = 0;
@@ -30,16 +18,14 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
         retries = 10;
     for (;;)
     {
-        r = comp_try_send(fd, type, payload, len, g_sendb);
+        r = comp_try_send(fd, type, payload, len, self->sendb);
         if (r == 0)
             return 0;
-        /* r==-2（对端暂无读者）在握手阶段是正常的：GEOM/ASSIGN 之后客户端才
-         * 打开私有 evt 读端，但主循环的 pending 补发会兜底。 */
         if (retries-- <= 0)
         {
-            g_desktop.event_drops++;
+            self->owner->desktop.event_drops++;
             return (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR) ? 0
-                                                                       : -1;
+                                                                      : -1;
         }
         sleep(2);
     }
@@ -48,9 +34,11 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
 int evt_send_on(cs_window_t *w, uint16_t type, const void *payload,
                 unsigned long len)
 {
+    cs_ipc_t *ipc = &g_compositor.ipc;
+
     if (w == NULL || w->evtfd < 0)
         return -1;
-    return evt_send_fd(w->evtfd, type, payload, len);
+    return evt_send_fd(ipc, w->evtfd, type, payload, len);
 }
 
 int forward_events(cs_window_t *w, const input_event_t *evs, long nev)
@@ -60,41 +48,42 @@ int forward_events(cs_window_t *w, const input_event_t *evs, long nev)
 }
 
 /* 语言变化：非阻塞广播给所有窗口（客户端据此重绘本地化文本） */
-void ipc_broadcast_locale(uint8_t lang)
+static void ipc_broadcast_locale(cs_ipc_t *self, uint8_t lang)
 {
     cs_window_t *w;
 
-    for (w = win_first(); w != NULL; w = win_next(w))
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL; w = g_compositor.desktop.next_window(&g_compositor.desktop, w))
     {
         if (w->evtfd >= 0)
-            (void)comp_try_send(w->evtfd, COMP_MSG_LOCALE, &lang, 1, g_sendb);
+            (void)comp_try_send(w->evtfd, COMP_MSG_LOCALE, &lang, 1, self->sendb);
     }
 }
 
 int send_cursor(cs_window_t *w)
 {
+    cs_ipc_t *ipc = &g_compositor.ipc;
     comp_cursor_t c;
 
     if (w == NULL)
         return 0;
-    if (w->cursor_sent && w->sent_cx == g_cx && w->sent_cy == g_cy)
+    if (w->cursor_sent && w->sent_cx == g_compositor.renderer.cx && w->sent_cy == g_compositor.renderer.cy)
         return 0;
-    c.x = g_cx;
-    c.y = g_cy;
+    c.x = g_compositor.renderer.cx;
+    c.y = g_compositor.renderer.cy;
     {
         int r = comp_try_send(w->evtfd, COMP_MSG_CURSOR, &c, sizeof(c),
-                              g_sendb);
+                              ipc->sendb);
 
         if (r == 0)
         {
-            w->sent_cx = g_cx;
-            w->sent_cy = g_cy;
+            w->sent_cx = g_compositor.renderer.cx;
+            w->sent_cy = g_compositor.renderer.cy;
             w->cursor_sent = 1;
             return 0;
         }
         if (r > 0)
         {
-            g_desktop.event_drops++;
+            g_compositor.desktop.event_drops++;
             return 0;
         }
         if (r == -2)
@@ -107,7 +96,7 @@ void ipc_send_focus(cs_window_t *w, uint32_t on)
 {
     if (w == NULL || w->evtfd < 0)
         return;
-    (void)comp_try_send(w->evtfd, COMP_MSG_FOCUS, &on, sizeof(on), g_sendb);
+    (void)comp_try_send(w->evtfd, COMP_MSG_FOCUS, &on, sizeof(on), g_compositor.ipc.sendb);
 }
 
 /* 拖动/缩放/最大化/恢复期间只登记，不阻塞等待客户端消费；主循环用
@@ -131,7 +120,7 @@ int send_win_geom_move(cs_window_t *w)
     return 0;
 }
 
-static int try_send_geom(cs_window_t *w)
+static int try_send_geom(cs_ipc_t *self, cs_window_t *w)
 {
     comp_win_t gw;
     int r;
@@ -140,8 +129,8 @@ static int try_send_geom(cs_window_t *w)
     gw.y = w->win.y;
     gw.w = w->win.w;
     gw.h = w->win.h;
-    gw.scale = g_scale;
-    r = comp_try_send(w->evtfd, COMP_MSG_WIN_GEOM, &gw, sizeof(gw), g_sendb);
+    gw.scale = g_compositor.renderer.scale;
+    r = comp_try_send(w->evtfd, COMP_MSG_WIN_GEOM, &gw, sizeof(gw), self->sendb);
     if (r == 0)
     {
         w->geom_pending = 0;
@@ -150,7 +139,7 @@ static int try_send_geom(cs_window_t *w)
     return r == -2 ? -2 : -1;
 }
 
-static int try_send_expose(cs_window_t *w)
+static int try_send_expose(cs_ipc_t *self, cs_window_t *w)
 {
     comp_rect_t dmg;
     int r;
@@ -159,7 +148,7 @@ static int try_send_expose(cs_window_t *w)
     dmg.y = 0;
     dmg.w = 0;
     dmg.h = 0;
-    r = comp_try_send(w->evtfd, COMP_MSG_EXPOSE, &dmg, sizeof(dmg), g_sendb);
+    r = comp_try_send(w->evtfd, COMP_MSG_EXPOSE, &dmg, sizeof(dmg), self->sendb);
     if (r == 0)
     {
         w->expose_pending = 0;
@@ -168,37 +157,37 @@ static int try_send_expose(cs_window_t *w)
     return r == -2 ? -2 : -1;
 }
 
-void ipc_flush_geoms()
+static void ipc_flush_geoms(cs_ipc_t *self)
 {
     cs_window_t *w;
     cs_window_t *nx;
 
-    for (w = win_first(); w != NULL; w = nx)
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL; w = nx)
     {
-        nx = win_next(w);
+        nx = g_compositor.desktop.next_window(&g_compositor.desktop, w);
         if (w->evtfd < 0)
             continue;
         if (w->geom_pending)
         {
-            if (try_send_geom(w) != 0)
+            if (try_send_geom(self, w) != 0)
                 continue;
             (void)send_cursor(w);
         }
         if (w->expose_pending)
-            (void)try_send_expose(w);
+            (void)try_send_expose(self, w);
     }
 }
 
-void composite_ack()
+static void composite_ack(cs_ipc_t *self)
 {
     cs_window_t *w;
     cs_window_t *nx;
 
-    for (w = win_first(); w != NULL; w = nx)
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL; w = nx)
     {
         uint32_t seq;
 
-        nx = win_next(w);
+        nx = g_compositor.desktop.next_window(&g_compositor.desktop, w);
         if (!w->damage_shown)
             continue;
         if (w->shown_seq == w->acked_seq)
@@ -214,7 +203,8 @@ void composite_ack()
     }
 }
 
-static int on_create(const uint8_t *p, unsigned long len, int fd)
+static int on_create(cs_ipc_t *self, const uint8_t *p, unsigned long len,
+                     int fd)
 {
     uint32_t want_w;
     uint32_t want_h;
@@ -227,7 +217,7 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
 
     if (fd < 0)
         return -1;
-    w = win_new();
+    w = g_compositor.desktop.new_window(&g_compositor.desktop);
     if (w == NULL)
     {
         log_failure("COMP", "CREATE ignored (out of memory)\n");
@@ -253,7 +243,7 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
         wid = (uint32_t)id;
         ua[0] = wid;
         ua[1] = cookie;
-        ar = evt_send_fd(fd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua));
+        ar = evt_send_fd(self, fd, COMP_MSG_WIN_ASSIGN, ua, sizeof(ua));
         if (ar != 0)
         {
             log_failure("COMP", "ASSIGN failed\n");
@@ -287,35 +277,35 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
         w->title[3] = '\0';
     }
     /* 窗口已经建起来了：清掉对应的"启动中"槽位，后续点击可以再开一个 */
-    spawn_clear_by_title(w->title);
+    self->spawn_clear_by_title(self, w->title);
     {
-        uint32_t dh = g_height > taskbar_h() ? g_height - taskbar_h()
-                                             : g_height;
+        uint32_t dh = g_compositor.renderer.height > g_compositor.taskbar.height(&g_compositor.taskbar) ? g_compositor.renderer.height - g_compositor.taskbar.height(&g_compositor.taskbar)
+                                                                                                        : g_compositor.renderer.height;
         int off;
         int cx0;
         int cy0;
 
-        cw = want_w != 0 ? want_w : g_width * 3 / 4;
+        cw = want_w != 0 ? want_w : g_compositor.renderer.width * 3 / 4;
         ch = want_h != 0 ? want_h : dh * 3 / 4;
-        if (cw > g_width)
-            cw = g_width;
+        if (cw > g_compositor.renderer.width)
+            cw = g_compositor.renderer.width;
         if (ch > dh)
             ch = dh;
         w->frame.w = cw + 2 * COMP_BORDER;
-        w->frame.h = ch + 2 * COMP_BORDER + title_h();
-        if (w->frame.w > g_width)
-            w->frame.w = g_width;
+        w->frame.h = ch + 2 * COMP_BORDER + g_compositor.renderer.title_h(&g_compositor.renderer);
+        if (w->frame.w > g_compositor.renderer.width)
+            w->frame.w = g_compositor.renderer.width;
         if (w->frame.h > dh)
             w->frame.h = dh;
-        off = (int)((unsigned)g_desktop.window_count * 48u) % 240 - 120;
-        cx0 = (int)((g_width - w->frame.w) / 2) + off;
+        off = (int)((unsigned)g_compositor.desktop.window_count * 48u) % 240 - 120;
+        cx0 = (int)((g_compositor.renderer.width - w->frame.w) / 2) + off;
         cy0 = (int)((dh - w->frame.h) / 2) + off;
         if (cx0 < 0)
             cx0 = 0;
         if (cy0 < 0)
             cy0 = 0;
-        if ((uint32_t)cx0 + w->frame.w > g_width)
-            cx0 = (int)(g_width - w->frame.w);
+        if ((uint32_t)cx0 + w->frame.w > g_compositor.renderer.width)
+            cx0 = (int)(g_compositor.renderer.width - w->frame.w);
         if ((uint32_t)cy0 + w->frame.h > dh)
             cy0 = (int)(dh - w->frame.h);
         if (cx0 < 0)
@@ -331,9 +321,9 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
         win_teardown(w, "buffer OOM");
         return -1;
     }
-    win_focus_raise(w);
+    g_compositor.desktop.focus_raise(&g_compositor.desktop, w);
     log_success("COMP", "window %lu '%s' %ux%u scale %u (phys %umm)\n",
-                w->seq, w->title, w->win.w, w->win.h, g_scale, g_phys_w_mm);
+                w->seq, w->title, w->win.w, w->win.h, g_compositor.renderer.scale, g_compositor.renderer.phys_w_mm);
     /* 客户端可能还没打开 evt 读端；不在建窗路径阻塞等待，也不因此拆窗：
      * GEOM 未到客户端无法完成握手，用主循环的非阻塞补发保证必达。 */
     w->geom_pending = 1;
@@ -341,24 +331,27 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
     return 0;
 }
 
-void spawn_terminal(void)
+static void spawn_prog(cs_ipc_t *self, const char *path, const char *name,
+                       int slot);
+
+static void spawn_terminal(cs_ipc_t *self)
 {
-    spawn_prog("/bin/terminal", "terminal", SPAWN_SLOT_TERMINAL);
+    spawn_prog(self, "/bin/terminal", "terminal", SPAWN_SLOT_TERMINAL);
 }
 
-void spawn_explorer(void)
+static void spawn_explorer(cs_ipc_t *self)
 {
-    spawn_prog("/bin/explorer", "explorer", SPAWN_SLOT_EXPLORER);
+    spawn_prog(self, "/bin/explorer", "explorer", SPAWN_SLOT_EXPLORER);
 }
 
-void spawn_settings(void)
+static void spawn_settings(cs_ipc_t *self)
 {
-    spawn_prog("/bin/settings", "settings", SPAWN_SLOT_SETTINGS);
+    spawn_prog(self, "/bin/settings", "settings", SPAWN_SLOT_SETTINGS);
 }
 
-void spawn_notepad(void)
+static void spawn_notepad(cs_ipc_t *self)
 {
-    spawn_prog("/bin/notepad", "notepad", SPAWN_SLOT_NOTEPAD);
+    spawn_prog(self, "/bin/notepad", "notepad", SPAWN_SLOT_NOTEPAD);
 }
 
 /* 槽位 -> 程序名 / 窗口默认标题。客户端建窗时用的名字可能与 argv[0]
@@ -374,16 +367,18 @@ static const struct
     {"notepad", "notepad"},
 };
 
-int spawn_busy(int slot, uint64_t now_ms)
+static int spawn_busy(cs_ipc_t *self, int slot, uint64_t now_ms)
 {
+    cs_desktop_t *d = &self->owner->desktop;
+
     if (slot < 0 || slot >= SPAWN_SLOT_N)
         return 0;
-    if ((g_desktop.spawn_pending & (1 << slot)) == 0)
+    if ((d->spawn_pending & (1 << slot)) == 0)
         return 0;
-    if (g_desktop.spawn_deadline[slot] != 0 && now_ms >= g_desktop.spawn_deadline[slot])
+    if (d->spawn_deadline[slot] != 0 && now_ms >= d->spawn_deadline[slot])
     {
-        g_desktop.spawn_pending &= ~(1 << slot);
-        g_desktop.spawn_deadline[slot] = 0;
+        d->spawn_pending &= ~(1 << slot);
+        d->spawn_deadline[slot] = 0;
         log_failure("COMP", "spawn %s timeout, no window\n",
                     g_spawn_slot_def[slot].name);
         return 0;
@@ -391,8 +386,9 @@ int spawn_busy(int slot, uint64_t now_ms)
     return 1;
 }
 
-void spawn_clear_by_title(const char *title)
+static void spawn_clear_by_title(cs_ipc_t *self, const char *title)
 {
+    cs_desktop_t *d = &self->owner->desktop;
     int i;
 
     if (title == NULL)
@@ -402,32 +398,29 @@ void spawn_clear_by_title(const char *title)
         if (g_spawn_slot_def[i].title[0] == title[0] &&
             strcmp(g_spawn_slot_def[i].title, title) == 0)
         {
-            g_desktop.spawn_pending &= ~(1 << i);
-            g_desktop.spawn_deadline[i] = 0;
+            d->spawn_pending &= ~(1 << i);
+            d->spawn_deadline[i] = 0;
             return;
         }
     }
 }
 
-static uint32_t g_spawn_req_id;
-static int g_spawn_fd = -1;
-
-static void spawn_disconnect()
+static void spawn_disconnect(cs_ipc_t *self)
 {
-    if (g_spawn_fd >= 0)
-        close(g_spawn_fd);
-    g_spawn_fd = -1;
+    if (self->spawn_fd >= 0)
+        close(self->spawn_fd);
+    self->spawn_fd = -1;
 }
 
-static int spawn_connect()
+static int spawn_connect(cs_ipc_t *self)
 {
     struct sockaddr_un addr;
     int tries;
 
-    if (g_spawn_fd >= 0)
+    if (self->spawn_fd >= 0)
         return 0;
-    g_spawn_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
-    if (g_spawn_fd < 0)
+    self->spawn_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
+    if (self->spawn_fd < 0)
         return -1;
 
     memset(&addr, 0, sizeof(addr));
@@ -435,27 +428,27 @@ static int spawn_connect()
     strncpy(addr.sun_path, COMP_SPAWN_SOCK, sizeof(addr.sun_path) - 1);
     for (tries = 0; tries < 600; tries++)
     {
-        if (connect(g_spawn_fd, (const struct sockaddr *)&addr,
+        if (connect(self->spawn_fd, (const struct sockaddr *)&addr,
                     sizeof(addr)) == 0)
             return 0;
         sleep(50);
     }
-    spawn_disconnect();
+    spawn_disconnect(self);
     return -1;
 }
 
-static int spawn_send(const void *buf, unsigned long len)
+static int spawn_send(cs_ipc_t *self, const void *buf, unsigned long len)
 {
     int tries;
 
-    if (spawn_connect() != 0)
+    if (spawn_connect(self) != 0)
         return -1;
     for (tries = 0; tries < 100; tries++)
     {
         long w;
 
         errno = 0;
-        w = write(g_spawn_fd, buf, len);
+        w = write(self->spawn_fd, buf, len);
         if (w == (long)len)
             return 0;
         if (w < 0 && errno == EAGAIN)
@@ -463,57 +456,59 @@ static int spawn_send(const void *buf, unsigned long len)
             sleep(2);
             continue;
         }
-        spawn_disconnect();
+        spawn_disconnect(self);
         return -1;
     }
     return -1;
 }
 
-void spawn_prog(const char *path, const char *name, int slot)
+static void spawn_prog(cs_ipc_t *self, const char *path, const char *name,
+                       int slot)
 {
+    cs_desktop_t *d = &self->owner->desktop;
     spawn_req_t req;
     memset(&req, 0, sizeof(req));
     req.magic = COMP_SPAWN_MAGIC;
     req.version = COMP_SPAWN_VERSION;
     req.op = COMP_SPAWN_OP;
-    req.req_id = ++g_spawn_req_id;
+    req.req_id = ++self->spawn_req_id;
     strncpy(req.path, path, sizeof(req.path) - 1);
     strncpy(req.name, name, sizeof(req.name) - 1);
-    if (spawn_send(&req, sizeof(req)) != 0)
+    if (spawn_send(self, &req, sizeof(req)) != 0)
     {
         log_failure("COMP", "spawn request write failed\n");
         return;
     }
     if (slot >= 0 && slot < SPAWN_SLOT_N)
     {
-        g_desktop.spawn_pending |= 1 << slot;
-        g_desktop.spawn_deadline[slot] = g_desktop.now_ms + SPAWN_TIMEOUT_MS;
+        d->spawn_pending |= 1 << slot;
+        d->spawn_deadline[slot] = d->now_ms + SPAWN_TIMEOUT_MS;
     }
     log_success("COMP", "spawn %s requested\n", name);
 }
 
-/* 读取 init 的启动结果 */
-void spawn_poll_resp()
+/* ?? init ????? */
+static void spawn_poll_resp(cs_ipc_t *self)
 {
     spawn_resp_t resp;
 
-    if (g_spawn_fd < 0)
+    if (self->spawn_fd < 0)
         return;
     for (;;)
     {
         long n;
 
         errno = 0;
-        n = read(g_spawn_fd, &resp, sizeof(resp));
+        n = read(self->spawn_fd, &resp, sizeof(resp));
         if (n == 0)
         {
-            spawn_disconnect();
+            spawn_disconnect(self);
             break;
         }
         if (n < 0)
         {
             if (errno != EAGAIN)
-                spawn_disconnect();
+                spawn_disconnect(self);
             break;
         }
         if (n != (long)sizeof(resp) || resp.magic != COMP_SPAWN_MAGIC ||
@@ -536,51 +531,51 @@ void do_close(cs_window_t *w)
         return;
     id = (unsigned)w->seq;
     log_success("COMP", "window %u close requested\n", id);
-    g_desktop.button_window = NULL;
-    g_desktop.button_id = -1;
-    g_desktop.drag_window = NULL;
-    g_desktop.resize_window = NULL;
-    g_desktop.resize_mode = -1;
+    g_compositor.desktop.button_window = NULL;
+    g_compositor.desktop.button_id = -1;
+    g_compositor.desktop.drag_window = NULL;
+    g_compositor.desktop.resize_window = NULL;
+    g_compositor.desktop.resize_mode = -1;
     if (w->evtfd >= 0)
     {
-        (void)evt_send_fd(w->evtfd, COMP_MSG_CLOSE, NULL, 0);
+        (void)evt_send_fd(&g_compositor.ipc, w->evtfd, COMP_MSG_CLOSE, NULL, 0);
     }
     win_teardown(w, "closed");
-    if (g_desktop.focused_window == NULL && g_desktop.window_count > 0)
+    if (g_compositor.desktop.focused_window == NULL && g_compositor.desktop.window_count > 0)
     {
-        cs_window_t *top = g_desktop.z_order[g_desktop.window_count - 1];
+        cs_window_t *top = g_compositor.desktop.z_order[g_compositor.desktop.window_count - 1];
 
         if (top != NULL)
         {
             top->focused = 1;
-            g_desktop.focused_window = top;
+            g_compositor.desktop.focused_window = top;
             ipc_send_focus(top, 1);
         }
     }
     layout_changed();
 }
 
-int ipc_listen()
+static int ipc_listen(cs_ipc_t *self)
 {
     struct sockaddr_un addr;
     int i;
     int rc;
 
     /* 重置全局窗口状态 */
-    g_desktop.window_count = 0;
-    g_desktop.focused_window = NULL;
-    g_desktop.drag_window = NULL;
-    g_desktop.button_window = NULL;
-    g_desktop.button_id = -1;
-    g_desktop.resize_window = NULL;
-    g_desktop.resize_mode = -1;
-    g_desktop.event_drops = 0;
-    for (i = 0; i < COMP_MAX_PENDING; i++)
-        g_pending[i] = -1;
+    g_compositor.desktop.window_count = 0;
+    g_compositor.desktop.focused_window = NULL;
+    g_compositor.desktop.drag_window = NULL;
+    g_compositor.desktop.button_window = NULL;
+    g_compositor.desktop.button_id = -1;
+    g_compositor.desktop.resize_window = NULL;
+    g_compositor.desktop.resize_mode = -1;
+    g_compositor.desktop.event_drops = 0;
+    for (i = 0; i < COMP_IPC_MAX_PENDING; i++)
+        self->pending[i] = -1;
 
     /* 初始化 socketpair */
-    g_listenfd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
-    if (g_listenfd < 0)
+    self->listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0);
+    if (self->listen_fd < 0)
     {
         log_failure("COMP", "socket listen failed errno=%d\n", errno);
         return -1;
@@ -589,40 +584,40 @@ int ipc_listen()
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     strncpy(addr.sun_path, COMP_SOCK, sizeof(addr.sun_path) - 1);
-    rc = bind(g_listenfd, (const struct sockaddr *)&addr, sizeof(addr));
+    rc = bind(self->listen_fd, (const struct sockaddr *)&addr, sizeof(addr));
     if (rc != 0)
     {
         log_failure("COMP", "bind %s failed errno=%d\n", COMP_SOCK, errno);
-        close(g_listenfd);
-        g_listenfd = -1;
+        close(self->listen_fd);
+        self->listen_fd = -1;
         return -1;
     }
     /* 监听 socket */
-    rc = listen(g_listenfd, 8);
+    rc = listen(self->listen_fd, 8);
     if (rc != 0)
     {
         log_failure("COMP", "listen failed errno=%d\n", errno);
-        close(g_listenfd);
-        g_listenfd = -1;
+        close(self->listen_fd);
+        self->listen_fd = -1;
         return -1;
     }
     log_success("COMP", "listening on %s\n", COMP_SOCK);
     return 0;
 }
 
-static int pending_slot()
+static int pending_slot(cs_ipc_t *self)
 {
     int i;
 
-    for (i = 0; i < COMP_MAX_PENDING; i++)
+    for (i = 0; i < COMP_IPC_MAX_PENDING; i++)
     {
-        if (g_pending[i] < 0)
+        if (self->pending[i] < 0)
             return i;
     }
     return -1;
 }
 
-int ipc_collect_poll_fds(int *fds, int max)
+static int ipc_collect_poll_fds(cs_ipc_t *self, int *fds, int max)
 {
     int n = 0;
     int i;
@@ -630,16 +625,16 @@ int ipc_collect_poll_fds(int *fds, int max)
 
     if (fds == NULL || max <= 0)
         return 0;
-    if (g_listenfd >= 0 && n < max)
-        fds[n++] = g_listenfd;
-    if (g_spawn_fd >= 0 && n < max)
-        fds[n++] = g_spawn_fd;
-    for (i = 0; i < COMP_MAX_PENDING && n < max; i++)
+    if (self->listen_fd >= 0 && n < max)
+        fds[n++] = self->listen_fd;
+    if (self->spawn_fd >= 0 && n < max)
+        fds[n++] = self->spawn_fd;
+    for (i = 0; i < COMP_IPC_MAX_PENDING && n < max; i++)
     {
-        if (g_pending[i] >= 0)
-            fds[n++] = g_pending[i];
+        if (self->pending[i] >= 0)
+            fds[n++] = self->pending[i];
     }
-    for (w = win_first(); w != NULL && n < max; w = win_next(w))
+    for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL && n < max; w = g_compositor.desktop.next_window(&g_compositor.desktop, w))
     {
         if (w->cmdfd >= 0)
             fds[n++] = w->cmdfd;
@@ -647,46 +642,46 @@ int ipc_collect_poll_fds(int *fds, int max)
     return n;
 }
 
-int ipc_poll_accept()
+static int ipc_poll_accept(cs_ipc_t *self)
 {
     int busy = 0;
     int i;
 
-    if (g_listenfd < 0)
+    if (self->listen_fd < 0)
         return 0;
 
     for (;;)
     {
-        int fd = accept(g_listenfd);
+        int fd = accept(self->listen_fd);
         int slot;
 
         if (fd < 0)
             break;
-        slot = pending_slot();
+        slot = pending_slot(self);
         if (slot < 0)
         {
             log_failure("COMP", "too many pending clients\n");
             close(fd);
             continue;
         }
-        g_pending[slot] = fd;
+        self->pending[slot] = fd;
         busy = 1;
     }
 
-    for (i = 0; i < COMP_MAX_PENDING; i++)
+    for (i = 0; i < COMP_IPC_MAX_PENDING; i++)
     {
-        int fd = g_pending[i];
-        uint8_t *raw = g_payload;
+        int fd = self->pending[i];
+        uint8_t *raw = self->payload;
         long n;
 
         if (fd < 0)
             continue;
         errno = 0;
-        n = read(fd, raw, sizeof(g_payload));
+        n = read(fd, raw, sizeof(self->payload));
         if (n == 0)
         {
             close(fd);
-            g_pending[i] = -1;
+            self->pending[i] = -1;
             continue;
         }
         if (n < 0)
@@ -694,29 +689,29 @@ int ipc_poll_accept()
             if (errno == EAGAIN)
                 continue;
             close(fd);
-            g_pending[i] = -1;
+            self->pending[i] = -1;
             continue;
         }
         busy = 1;
-        g_pending[i] = -1;
+        self->pending[i] = -1;
         if (n < (long)sizeof(comp_hdr_t))
         {
             close(fd);
             continue;
         }
-        g_cmdh.magic = (uint32_t)raw[0] | ((uint32_t)raw[1] << 8) |
+        self->cmdh.magic = (uint32_t)raw[0] | ((uint32_t)raw[1] << 8) |
                        ((uint32_t)raw[2] << 16) | ((uint32_t)raw[3] << 24);
-        g_cmdh.type = (uint16_t)(raw[4] | ((uint16_t)raw[5] << 8));
-        g_cmdh.len = (uint16_t)(raw[6] | ((uint16_t)raw[7] << 8));
-        if (g_cmdh.magic != COMP_IPC_MAGIC ||
-            g_cmdh.type != COMP_MSG_CREATE ||
-            (long)g_cmdh.len > n - (long)sizeof(comp_hdr_t))
+        self->cmdh.type = (uint16_t)(raw[4] | ((uint16_t)raw[5] << 8));
+        self->cmdh.len = (uint16_t)(raw[6] | ((uint16_t)raw[7] << 8));
+        if (self->cmdh.magic != COMP_IPC_MAGIC ||
+            self->cmdh.type != COMP_MSG_CREATE ||
+            (long)self->cmdh.len > n - (long)sizeof(comp_hdr_t))
         {
             log_failure("COMP", "bad CREATE frame n=%ld\n", n);
             close(fd);
             continue;
         }
-        if (on_create(raw + sizeof(comp_hdr_t), g_cmdh.len, fd) != 0)
+        if (on_create(self, raw + sizeof(comp_hdr_t), self->cmdh.len, fd) != 0)
             log_failure("COMP", "CREATE failed\n");
     }
     return busy;
@@ -724,30 +719,30 @@ int ipc_poll_accept()
 
 #define COMP_PRIV_FRAME_BUDGET 64
 
-int ipc_poll_privates()
+static int ipc_poll_privates(cs_ipc_t *self)
 {
     int busy = 0;
-    comp_hdr_t *h = &g_cmdh;
-    uint8_t *payload = g_payload;
+    comp_hdr_t *h = &self->cmdh;
+    uint8_t *payload = self->payload;
     int fr;
     cs_window_t *cw;
     cs_window_t *nx;
 
-    for (cw = win_first(); cw != NULL; cw = nx)
+    for (cw = g_compositor.desktop.first_window(&g_compositor.desktop); cw != NULL; cw = nx)
     {
         int budget = COMP_PRIV_FRAME_BUDGET;
 
-        nx = win_next(cw);
+        nx = g_compositor.desktop.next_window(&g_compositor.desktop, cw);
         if (cw->cmdfd < 0)
             continue;
-        g_desktop.current_window = cw;
+        g_compositor.desktop.current_window = cw;
         for (;;)
         {
             if (budget-- <= 0)
                 break;
             errno = 0;
             fr = comp_reader_feed(&cw->cmdr, cw->cmdfd, h, payload,
-                                  sizeof(g_payload));
+                                  sizeof(self->payload));
             if (fr == 0)
             {
                 cw->eof_grace = 0;
@@ -758,7 +753,7 @@ int ipc_poll_privates()
                 if (cw->established || ++cw->eof_grace > 5000)
                 {
                     win_teardown(cw, "cmd EOF");
-                    refocus_top();
+                    g_compositor.desktop.refocus_top(&g_compositor.desktop);
                     layout_changed();
                 }
                 break;
@@ -780,7 +775,7 @@ int ipc_poll_privates()
             {
                 /* 客户端主动退出：属于正常关闭，不该按失败上报 */
                 win_teardown(cw, "closed");
-                refocus_top();
+                g_compositor.desktop.refocus_top(&g_compositor.desktop);
                 layout_changed();
                 break;
             }
@@ -789,8 +784,8 @@ int ipc_poll_privates()
                 if (h->len >= 1 && payload[0] < COMP_CURSOR_COUNT)
                 {
                     cw->cursor_hint = payload[0];
-                    if (hit_top(g_cx, g_cy) == cw)
-                        cursor_update();
+                    if (g_compositor.desktop.hit_test(&g_compositor.desktop, g_compositor.renderer.cx, g_compositor.renderer.cy) == cw)
+                        g_compositor.cursor.update(&g_compositor.cursor);
                 }
             }
             else if (h->type == COMP_MSG_SET_LOCALE)
@@ -807,7 +802,7 @@ int ipc_poll_privates()
                                         ((uint32_t)payload[2] << 16) |
                                         ((uint32_t)payload[3] << 24));
 
-                    comp_set_timezone(minutes);
+                    g_compositor.taskbar.set_timezone(&g_compositor.taskbar, minutes);
                 }
             }
             else if (h->type == COMP_MSG_MOVE_REQ)
@@ -827,7 +822,37 @@ int ipc_poll_privates()
                 }
             }
         }
-        g_desktop.current_window = NULL;
+        g_compositor.desktop.current_window = NULL;
     }
     return busy;
+}
+
+void cs_ipc_init(cs_ipc_t *self, cs_compositor_t *owner)
+{
+    int i;
+
+    if (self == NULL)
+        return;
+    memset(self, 0, sizeof(*self));
+    self->owner = owner;
+    self->listen_fd = -1;
+    self->spawn_fd = -1;
+    for (i = 0; i < COMP_IPC_MAX_PENDING; i++)
+        self->pending[i] = -1;
+
+    self->listen = ipc_listen;
+    self->collect_poll_fds = ipc_collect_poll_fds;
+    self->poll_accept = ipc_poll_accept;
+    self->poll_privates = ipc_poll_privates;
+    self->flush_geoms = ipc_flush_geoms;
+    self->composite_ack = composite_ack;
+    self->broadcast_locale = ipc_broadcast_locale;
+    self->spawn_prog = spawn_prog;
+    self->spawn_terminal = spawn_terminal;
+    self->spawn_explorer = spawn_explorer;
+    self->spawn_settings = spawn_settings;
+    self->spawn_notepad = spawn_notepad;
+    self->spawn_busy = spawn_busy;
+    self->spawn_clear_by_title = spawn_clear_by_title;
+    self->spawn_poll_resp = spawn_poll_resp;
 }

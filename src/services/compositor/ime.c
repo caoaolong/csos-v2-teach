@@ -1,6 +1,5 @@
 #include "comp.h"
 #include "ime.h"
-#include "fatal.h"
 #include "i18n.h"
 #include "startmenu.h"
 #include "tfont.h"
@@ -553,7 +552,7 @@ static int g_layer_valid;
 
 static int sscale(void)
 {
-    return g_scale < 1 ? 1 : (int)g_scale;
+    return g_compositor.renderer.scale < 1 ? 1 : (int)g_compositor.renderer.scale;
 }
 
 static int syl_find(const char *p, int len)
@@ -853,7 +852,7 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
     unsigned long len = 0;
     unsigned long i = 0;
     uint32_t dx = 0;
-    uint32_t ch = COMP_FONT_H * g_scale;
+    uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
 
     if (p == NULL)
         return;
@@ -874,17 +873,17 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
             cp = '?';
             nb = 1;
         }
-        a = tfont_glyph_cp(cp, g_scale, &cells);
+        a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
         if (a == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        cw = (uint32_t)cells * COMP_FONT_W * g_scale;
+        cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         for (r = 0; r < ch; r++)
         {
             int ly = y - (int)g_layer_y + (int)r;
@@ -922,16 +921,16 @@ static uint32_t raw_text_w(const char *s, int n)
             cp = '?';
             nb = 1;
         }
-        if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+        if (tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells) == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        dx += (uint32_t)cells * COMP_FONT_W * g_scale;
+        dx += (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         i += nb;
     }
     return dx;
@@ -940,8 +939,8 @@ static uint32_t raw_text_w(const char *s, int n)
 static void bar_rect(comp_rect_t *r)
 {
     int s = sscale();
-    uint32_t bh = taskbar_h();
-    uint32_t work_h = g_height > bh ? g_height - bh : g_height;
+    uint32_t bh = g_compositor.taskbar.height(&g_compositor.taskbar);
+    uint32_t work_h = g_compositor.renderer.height > bh ? g_compositor.renderer.height - bh : g_compositor.renderer.height;
     uint32_t h = IME_BAR_H * (uint32_t)s;
     uint32_t w;
     uint32_t pre_w = raw_text_w(g_buf, g_buf_len);
@@ -954,7 +953,7 @@ static void bar_rect(comp_rect_t *r)
         {
             uint32_t cw = raw_text_w(g_cands[i], (int)strlen(g_cands[i]));
 
-            body_w += 4u * (uint32_t)s + (uint32_t)COMP_FONT_W * g_scale +
+            body_w += 4u * (uint32_t)s + (uint32_t)COMP_FONT_W * g_compositor.renderer.scale +
                       4u * (uint32_t)s + cw + 4u * (uint32_t)s;
             if (i + 1 < g_ncand)
                 body_w += 4u * (uint32_t)s;
@@ -967,13 +966,13 @@ static void bar_rect(comp_rect_t *r)
         body_w = raw_text_w(hint, (int)strlen(hint));
     }
     w = 2u * IME_PAD * (uint32_t)s + pre_w + 10u * (uint32_t)s + body_w;
-    if (w > g_width)
-        w = g_width;
-    if (w < 60u * (uint32_t)s && g_width >= 60u * (uint32_t)s)
+    if (w > g_compositor.renderer.width)
+        w = g_compositor.renderer.width;
+    if (w < 60u * (uint32_t)s && g_compositor.renderer.width >= 60u * (uint32_t)s)
         w = 60u * (uint32_t)s;
     r->w = w;
     r->h = h;
-    r->x = g_width > w ? (g_width - w) / 2u : 0u;
+    r->x = g_compositor.renderer.width > w ? (g_compositor.renderer.width - w) / 2u : 0u;
     r->y = work_h > h + 8u * (uint32_t)s ? work_h - h - 8u * (uint32_t)s
                                           : 0u;
 }
@@ -982,7 +981,7 @@ static void rebuild_layer(void)
 {
     int s = sscale();
     comp_rect_t p;
-    uint32_t fh = COMP_FONT_H * g_scale;
+    uint32_t fh = COMP_FONT_H * g_compositor.renderer.scale;
     uint32_t pre_w;
     int ty;
     int x;
@@ -1040,7 +1039,7 @@ static void rebuild_layer(void)
             const char *cand = g_cands[i];
             uint32_t cw = raw_text_w(cand, (int)strlen(cand));
             int item_w = (int)((12u * (uint32_t)s) +
-                               (uint32_t)COMP_FONT_W * g_scale + cw);
+                               (uint32_t)COMP_FONT_W * g_compositor.renderer.scale + cw);
             int ix = x + 4 * s;
             char idx[2];
 
@@ -1072,7 +1071,7 @@ static void rebuild_candidates(void)
     {
         g_composing = 0;
         g_layer_valid = 0;
-        g_dirty = 1;
+        g_compositor.renderer.dirty = 1;
         return;
     }
     g_composing = 1;
@@ -1101,7 +1100,7 @@ static void rebuild_candidates(void)
     if (!found)
         g_prefix_len = 0;
     rebuild_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 static void clear_composition(void)
@@ -1115,7 +1114,7 @@ static void clear_composition(void)
     g_prefix_len = 0;
     g_composing = 0;
     g_layer_valid = 0;
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 static void deliver_utf8(const char *s)
@@ -1136,7 +1135,7 @@ static void deliver_utf8(const char *s)
         }
         return;
     }
-    if (g_desktop.rename_active(&g_desktop))
+    if (g_compositor.desktop.rename_active(&g_compositor.desktop))
     {
         while (pos < len)
         {
@@ -1145,12 +1144,12 @@ static void deliver_utf8(const char *s)
 
             pos += nb;
             if (cp >= 0x20u)
-                (void)g_desktop.rename_text_cp(&g_desktop, cp);
+                (void)g_compositor.desktop.rename_text_cp(&g_compositor.desktop, cp);
         }
         repaint_desktop_icons();
         return;
     }
-    if (g_desktop.focused_window != NULL)
+    if (g_compositor.desktop.focused_window != NULL)
     {
         input_event_t evs[24];
         int n = 0;
@@ -1163,18 +1162,18 @@ static void deliver_utf8(const char *s)
             pos += nb;
             if (cp < 0x20u)
                 continue;
-            evs[n].time_ms = g_desktop.now_ms;
+            evs[n].time_ms = g_compositor.desktop.now_ms;
             evs[n].type = INPUT_EV_TEXT;
             evs[n].code = 0;
             evs[n].value = (int32_t)cp;
             n++;
         }
-        if (n > 0 && forward_events(g_desktop.focused_window, evs, n) != 0)
+        if (n > 0 && forward_events(g_compositor.desktop.focused_window, evs, n) != 0)
         {
-            cs_window_t *fw = g_desktop.focused_window;
+            cs_window_t *fw = g_compositor.desktop.focused_window;
 
             win_teardown(fw, "evt write");
-            refocus_top();
+            g_compositor.desktop.refocus_top(&g_compositor.desktop);
             layout_changed();
         }
     }
@@ -1322,7 +1321,7 @@ int ime_on_key(uint16_t code, int value)
             {
                 g_sel = (g_sel + g_ncand - 1) % g_ncand;
                 rebuild_layer();
-                g_dirty = 1;
+                g_compositor.renderer.dirty = 1;
             }
             return 1;
         }
@@ -1332,7 +1331,7 @@ int ime_on_key(uint16_t code, int value)
             {
                 g_sel = (g_sel + 1) % g_ncand;
                 rebuild_layer();
-                g_dirty = 1;
+                g_compositor.renderer.dirty = 1;
             }
             return 1;
         }

@@ -2,7 +2,6 @@
 #include "startmenu.h"
 #include "app_icons.h"
 #include "desk_icon.h"
-#include "fatal.h"
 #include "i18n.h"
 #include "tfont.h"
 #include <stdio.h>
@@ -97,14 +96,14 @@ static int g_layer_valid;
 
 static int sscale(void)
 {
-    return g_scale < 1 ? 1 : (int)g_scale;
+    return g_compositor.renderer.scale < 1 ? 1 : (int)g_compositor.renderer.scale;
 }
 
 static uint32_t work_h(void)
 {
-    uint32_t bh = taskbar_h();
+    uint32_t bh = g_compositor.taskbar.height(&g_compositor.taskbar);
 
-    return g_height > bh ? g_height - bh : g_height;
+    return g_compositor.renderer.height > bh ? g_compositor.renderer.height - bh : g_compositor.renderer.height;
 }
 
 static void panel_rect(comp_rect_t *r)
@@ -119,12 +118,12 @@ static void panel_rect(comp_rect_t *r)
     uint32_t x = 4u * (uint32_t)s;
     uint32_t y;
 
-    if (w > g_width)
-        w = g_width;
+    if (w > g_compositor.renderer.width)
+        w = g_compositor.renderer.width;
     if (h > wh)
         h = wh;
-    if (x + w > g_width)
-        x = g_width > w ? g_width - w : 0u;
+    if (x + w > g_compositor.renderer.width)
+        x = g_compositor.renderer.width > w ? g_compositor.renderer.width - w : 0u;
     y = wh > h + 4u * (uint32_t)s ? wh - h - 4u * (uint32_t)s : 0u;
     r->x = x;
     r->y = y;
@@ -398,7 +397,7 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
     unsigned long len = 0;
     unsigned long i = 0;
     uint32_t dx = 0;
-    uint32_t ch = COMP_FONT_H * g_scale;
+    uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
 
     if (p == NULL)
         return;
@@ -419,17 +418,17 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
             cp = '?';
             nb = 1;
         }
-        a = tfont_glyph_cp(cp, g_scale, &cells);
+        a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
         if (a == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        cw = (uint32_t)cells * COMP_FONT_W * g_scale;
+        cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         for (r = 0; r < ch; r++)
         {
             int ly = y - (int)g_layer_y + (int)r;
@@ -458,7 +457,7 @@ static uint32_t text_w(const char *s)
         return 0;
     while (s[n] != '\0')
         n++;
-    return comp_text_width(s, n);
+    return g_compositor.renderer.text_width(&g_compositor.renderer, s, n);
 }
 
 static void draw_mask(int x, int y, const char *bmp, uint32_t fg)
@@ -558,7 +557,7 @@ static void rebuild_layer(void)
     if (sr.w > 2u * (uint32_t)s && sr.h > 2u * (uint32_t)s)
         fill_round((int)sr.x + s, (int)sr.y + s, (int)sr.w - 2 * s,
                    (int)sr.h - 2 * s, 3u * (uint32_t)s, 0x001B1B1Bu, 255);
-    fh = COMP_FONT_H * g_scale;
+    fh = COMP_FONT_H * g_compositor.renderer.scale;
     {
         int sx = (int)sr.x + 8 * s;
         int ty = (int)sr.y + (int)((sr.h > fh ? (sr.h - fh) / 2u : 0u));
@@ -655,13 +654,13 @@ static void launch_app(int app_id)
     }
     if (app_id == 3)
     {
-        if (spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms))
+        if (g_compositor.ipc.spawn_busy(&g_compositor.ipc, SPAWN_SLOT_SETTINGS, g_compositor.desktop.now_ms))
         {
             log_failure("COMP", "settings still launching, click ignored\n");
             return;
         }
         log_success("COMP", "start menu open settings\n");
-        spawn_settings();
+        g_compositor.ipc.spawn_settings(&g_compositor.ipc);
     }
 }
 
@@ -674,7 +673,7 @@ void startmenu_open(void)
     g_open = 1;
     apply_filter();
     rebuild_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 void startmenu_close(void)
@@ -683,7 +682,7 @@ void startmenu_close(void)
         return;
     g_open = 0;
     g_layer_valid = 0;
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 void startmenu_toggle(void)
@@ -717,7 +716,7 @@ int startmenu_on_click(uint32_t x, uint32_t y)
     {
         g_search_focus = 1;
         rebuild_layer();
-        g_dirty = 1;
+        g_compositor.renderer.dirty = 1;
         return 1;
     }
     if (target >= SM_T_APP_BASE && target < SM_T_APP_BASE + SM_NAPP)
@@ -748,7 +747,7 @@ int startmenu_on_click(uint32_t x, uint32_t y)
     }
     g_search_focus = 0;
     rebuild_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
     return 1;
 }
 
@@ -763,7 +762,7 @@ int startmenu_on_motion(uint32_t x, uint32_t y)
     {
         g_hover = target;
         rebuild_layer();
-        g_dirty = 1;
+        g_compositor.renderer.dirty = 1;
     }
     return 1;
 }
@@ -799,7 +798,7 @@ int startmenu_on_key(uint16_t code, int value)
         apply_filter();
         g_hover = SM_T_NONE;
         rebuild_layer();
-        g_dirty = 1;
+        g_compositor.renderer.dirty = 1;
         return 1;
     }
     if (code == INPUT_KEY_ENTER)
@@ -822,7 +821,7 @@ int startmenu_on_key(uint16_t code, int value)
         apply_filter();
         g_hover = SM_T_NONE;
         rebuild_layer();
-        g_dirty = 1;
+        g_compositor.renderer.dirty = 1;
     }
     return 1;
 }
@@ -845,7 +844,7 @@ int startmenu_text_cp(uint32_t cp)
     apply_filter();
     g_hover = SM_T_NONE;
     rebuild_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
     return 1;
 }
 

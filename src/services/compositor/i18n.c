@@ -87,8 +87,8 @@ void comp_set_language(int lang)
         return;
     g_lang = lang;
     menu_close();
-    repaint_all_composite();
-    ipc_broadcast_locale((uint8_t)g_lang);
+    g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
+    g_compositor.ipc.broadcast_locale(&g_compositor.ipc, (uint8_t)g_lang);
     log_success("COMP", "language switched to %s\n",
                 g_lang ? "zh" : "en");
 }

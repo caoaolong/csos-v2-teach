@@ -1,6 +1,5 @@
 #include "comp.h"
 #include "calendar.h"
-#include "fatal.h"
 #include "lunar.h"
 #include "tfont.h"
 #include <stdio.h>
@@ -8,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-/* 逻辑像素；实际坐标乘 g_scale */
+/* 逻辑像素；实际坐标乘 g_compositor.renderer.scale */
 #define CAL_W 304u
 #define CAL_H 440u
 #define CAL_COLLAPSED_H 60u
@@ -64,7 +63,7 @@ static int g_layer_valid;
 
 static int cal_scale(void)
 {
-    return g_scale < 1 ? 1 : (int)g_scale;
+    return g_compositor.renderer.scale < 1 ? 1 : (int)g_compositor.renderer.scale;
 }
 
 static long floor_div(long a, long b)
@@ -92,17 +91,17 @@ static void panel_rect(comp_rect_t *p)
     int s = cal_scale();
     uint32_t w = CAL_W * (uint32_t)s;
     uint32_t h = (g_collapsed ? CAL_COLLAPSED_H : CAL_H) * (uint32_t)s;
-    uint32_t bh = taskbar_h();
+    uint32_t bh = g_compositor.taskbar.height(&g_compositor.taskbar);
     uint32_t margin = 8u * (uint32_t)s;
 
-    if (w > g_width)
-        w = g_width;
-    if (g_width > w + margin)
-        p->x = g_width - w - margin;
+    if (w > g_compositor.renderer.width)
+        w = g_compositor.renderer.width;
+    if (g_compositor.renderer.width > w + margin)
+        p->x = g_compositor.renderer.width - w - margin;
     else
         p->x = 0;
-    if (g_height > bh + h + margin)
-        p->y = g_height - bh - h - margin;
+    if (g_compositor.renderer.height > bh + h + margin)
+        p->y = g_compositor.renderer.height - bh - h - margin;
     else
         p->y = 0;
     p->w = w;
@@ -124,10 +123,10 @@ static void bounds_rect(comp_rect_t *b)
     y0 = p.y > pad ? p.y - pad : 0u;
     x1 = p.x + p.w + pad;
     y1 = p.y + p.h + pad;
-    if (x1 > g_width)
-        x1 = g_width;
-    if (y1 > g_height)
-        y1 = g_height;
+    if (x1 > g_compositor.renderer.width)
+        x1 = g_compositor.renderer.width;
+    if (y1 > g_compositor.renderer.height)
+        y1 = g_compositor.renderer.height;
     b->x = x0;
     b->y = y0;
     b->w = x1 > x0 ? x1 - x0 : 0u;
@@ -383,7 +382,7 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
     unsigned long len = 0;
     unsigned long i = 0;
     uint32_t dx = 0;
-    uint32_t ch = COMP_FONT_H * g_scale;
+    uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
 
     if (p == NULL)
         return;
@@ -404,11 +403,11 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
             cp = '?';
             nb = 1;
         }
-        a = tfont_glyph_cp(cp, g_scale, &cells);
+        a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
         if (a == NULL)
         {
             cells = cp >= 0x2E80u ? 2 : 1;
-            dx += (uint32_t)cells * COMP_FONT_W * g_scale;
+            dx += (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
             i += nb;
             continue;
         }
@@ -416,7 +415,7 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        cw = (uint32_t)cells * COMP_FONT_W * g_scale;
+        cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         for (r = 0; r < ch; r++)
         {
             int ly = y - (int)g_layer_y + (int)r;
@@ -459,13 +458,13 @@ static uint32_t text_w(const char *s)
             cp = '?';
             nb = 1;
         }
-        if (tfont_glyph_cp(cp, g_scale, &cells) == NULL)
+        if (tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells) == NULL)
             cells = cp >= 0x2E80u ? 2 : 1;
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        dx += (uint32_t)cells * COMP_FONT_W * g_scale;
+        dx += (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
         i += nb;
     }
     return dx;
@@ -654,7 +653,7 @@ static void rebuild_layer(void)
                    (CAL_RADIUS > 1u ? (CAL_RADIUS - 1u) * (uint32_t)s : 0u),
                    CAL_BG, 255u);
 
-    local = comp_local_wall_time();
+    local = g_compositor.taskbar.local_wall_time(&g_compositor.taskbar);
     if (local < 0)
         local = 0;
     today_days = floor_div(local, 86400L);
@@ -907,12 +906,12 @@ static void rebuild_layer(void)
 static void state_changed(void)
 {
     rebuild_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 static void update_view_for_today(void)
 {
-    long local = comp_local_wall_time();
+    long local = g_compositor.taskbar.local_wall_time(&g_compositor.taskbar);
     long days;
     int y;
     int m;
@@ -942,7 +941,7 @@ void calendar_close(void)
     g_open = 0;
     g_hover = CAL_HIT_NONE;
     g_layer_valid = 0;
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 void calendar_toggle(void)
@@ -1109,7 +1108,7 @@ void calendar_tick(void)
     }
     if (!g_open)
         return;
-    local = comp_local_wall_time();
+    local = g_compositor.taskbar.local_wall_time(&g_compositor.taskbar);
     if (local < 0)
         local = 0;
     days = floor_div(local, 86400L);
@@ -1118,7 +1117,7 @@ void calendar_tick(void)
     if (changed)
     {
         rebuild_layer();
-        g_dirty = 1;
+        g_compositor.renderer.dirty = 1;
     }
 }
 

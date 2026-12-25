@@ -1,13 +1,12 @@
 #include "comp.h"
 #include "menu.h"
-#include "fatal.h"
 #include "i18n.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- 视觉参数（逻辑像素，渲染时乘 g_scale） ---- */
+/* ---- 视觉参数（逻辑像素，渲染时乘 g_compositor.renderer.scale） ---- */
 #define MENU_MAX_DEPTH 4
 #define MENU_RADIUS 8u
 #define MENU_SHADOW_PAD 14u
@@ -71,7 +70,7 @@ static size_t g_layer_cap;
 
 static int mscale(void)
 {
-    return g_scale < 1 ? 1 : (int)g_scale;
+    return g_compositor.renderer.scale < 1 ? 1 : (int)g_compositor.renderer.scale;
 }
 
 /* ---- 16x16 单色图标位图 ---- */
@@ -560,18 +559,18 @@ static void layer_text(menu_layer_t *L, int x, int y, const char *s, uint32_t fg
             cp = '?';
             nb = 1;
         }
-        a = tfont_glyph_cp(cp, g_scale, &cells);
+        a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
         if (a == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            comp_fatal("font: glyph unavailable");
+            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
         {
-            uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_scale;
+            uint32_t cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
             uint32_t r;
             uint32_t c;
 
@@ -692,25 +691,25 @@ static int menu_cmd_checked(uint16_t cmd)
     switch (cmd)
     {
     case MENU_CMD_VIEW_LARGE:
-        return g_desktop.get_icon_size(&g_desktop) == DESK_SIZE_LARGE;
+        return g_compositor.desktop.get_icon_size(&g_compositor.desktop) == DESK_SIZE_LARGE;
     case MENU_CMD_VIEW_MEDIUM:
-        return g_desktop.get_icon_size(&g_desktop) == DESK_SIZE_MEDIUM;
+        return g_compositor.desktop.get_icon_size(&g_compositor.desktop) == DESK_SIZE_MEDIUM;
     case MENU_CMD_VIEW_SMALL:
-        return g_desktop.get_icon_size(&g_desktop) == DESK_SIZE_SMALL;
+        return g_compositor.desktop.get_icon_size(&g_compositor.desktop) == DESK_SIZE_SMALL;
     case MENU_CMD_VIEW_AUTO_ARRANGE:
-        return g_desktop.get_auto_arrange(&g_desktop);
+        return g_compositor.desktop.get_auto_arrange(&g_compositor.desktop);
     case MENU_CMD_VIEW_ALIGN_GRID:
-        return g_desktop.get_align_grid(&g_desktop);
+        return g_compositor.desktop.get_align_grid(&g_compositor.desktop);
     case MENU_CMD_VIEW_SHOW_ICONS:
-        return g_desktop.get_show_icons(&g_desktop);
+        return g_compositor.desktop.get_show_icons(&g_compositor.desktop);
     case MENU_CMD_SORT_NAME:
-        return g_desktop.get_sort(&g_desktop) == DESK_SORT_NAME;
+        return g_compositor.desktop.get_sort(&g_compositor.desktop) == DESK_SORT_NAME;
     case MENU_CMD_SORT_SIZE:
-        return g_desktop.get_sort(&g_desktop) == DESK_SORT_SIZE;
+        return g_compositor.desktop.get_sort(&g_compositor.desktop) == DESK_SORT_SIZE;
     case MENU_CMD_SORT_TYPE:
-        return g_desktop.get_sort(&g_desktop) == DESK_SORT_TYPE;
+        return g_compositor.desktop.get_sort(&g_compositor.desktop) == DESK_SORT_TYPE;
     case MENU_CMD_SORT_DATE:
-        return g_desktop.get_sort(&g_desktop) == DESK_SORT_DATE;
+        return g_compositor.desktop.get_sort(&g_compositor.desktop) == DESK_SORT_DATE;
     default:
         return 0;
     }
@@ -725,7 +724,7 @@ static uint32_t menu_text_width(const char *s)
         return 0;
     while (s[n] != '\0')
         n++;
-    return comp_text_width(s, n);
+    return g_compositor.renderer.text_width(&g_compositor.renderer, s, n);
 }
 
 static void menu_measure(const cs_menu_t *def, uint32_t *out_w,
@@ -779,9 +778,9 @@ static void menu_measure(const cs_menu_t *def, uint32_t *out_w,
 
 static uint32_t menu_work_h(void)
 {
-    uint32_t bh = taskbar_h();
+    uint32_t bh = g_compositor.taskbar.height(&g_compositor.taskbar);
 
-    return g_height > bh ? g_height - bh : g_height;
+    return g_compositor.renderer.height > bh ? g_compositor.renderer.height - bh : g_compositor.renderer.height;
 }
 
 static int menu_item_y(const menu_level_t *lv, int idx)
@@ -869,14 +868,14 @@ static void menu_place_root(const cs_menu_t *def, uint32_t ax, uint32_t ay)
     uint32_t y;
 
     menu_measure(def, &w, &h, &hi, &ha);
-    if (w > g_width)
-        w = g_width;
+    if (w > g_compositor.renderer.width)
+        w = g_compositor.renderer.width;
     if (h > work_h)
         h = work_h;
     x = ax;
     y = ay;
-    if (x + w > g_width)
-        x = g_width > w ? g_width - w : 0;
+    if (x + w > g_compositor.renderer.width)
+        x = g_compositor.renderer.width > w ? g_compositor.renderer.width - w : 0;
     if (y + h > work_h)
         y = work_h > h ? work_h - h : 0;
     lv->def = def;
@@ -917,7 +916,7 @@ static int menu_place_sub(int parent_idx, int item_idx)
     lv = &g_menu.levels[parent_idx + 1];
     item_y = menu_item_y(p, item_idx);
     x = (int)p->rect.x + (int)p->rect.w - s;
-    if (x + (int)w > (int)g_width)
+    if (x + (int)w > (int)g_compositor.renderer.width)
         x = (int)p->rect.x - (int)w + s;
     if (x < 0)
         x = 0;
@@ -1103,10 +1102,10 @@ static void menu_build_layer(void)
         x0 = 0;
     if (y0 < 0)
         y0 = 0;
-    if (x1 > (int)g_width)
-        x1 = (int)g_width;
-    if (y1 > (int)g_height)
-        y1 = (int)g_height;
+    if (x1 > (int)g_compositor.renderer.width)
+        x1 = (int)g_compositor.renderer.width;
+    if (y1 > (int)g_compositor.renderer.height)
+        y1 = (int)g_compositor.renderer.height;
     if (x1 <= x0 || y1 <= y0)
         return;
     w = (uint32_t)(x1 - x0);
@@ -1136,7 +1135,7 @@ static void menu_build_layer(void)
 static void menu_rebuild(void)
 {
     menu_build_layer();
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 /* ---- 交互 ---- */
@@ -1147,12 +1146,12 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
     switch (cmd)
     {
     case MENU_CMD_REFRESH:
-        g_desktop.refresh(&g_desktop);
-        repaint_all_composite();
+        g_compositor.desktop.refresh(&g_compositor.desktop);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop refresh\n");
         break;
     case MENU_CMD_DISPLAY_SETTINGS:
-        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms);
+        slot_busy = g_compositor.ipc.spawn_busy(&g_compositor.ipc, SPAWN_SLOT_SETTINGS, g_compositor.desktop.now_ms);
         if (slot_busy)
         {
             log_failure("COMP", "settings still launching, click ignored\n");
@@ -1160,11 +1159,11 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         else
         {
             log_success("COMP", "menu open display settings\n");
-            spawn_settings();
+            g_compositor.ipc.spawn_settings(&g_compositor.ipc);
         }
         break;
     case MENU_CMD_PERSONALIZE:
-        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms);
+        slot_busy = g_compositor.ipc.spawn_busy(&g_compositor.ipc, SPAWN_SLOT_SETTINGS, g_compositor.desktop.now_ms);
         if (slot_busy)
         {
             log_failure("COMP", "settings still launching, click ignored\n");
@@ -1172,28 +1171,28 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         else
         {
             log_success("COMP", "menu open personalize\n");
-            spawn_settings();
+            g_compositor.ipc.spawn_settings(&g_compositor.ipc);
         }
         break;
     case MENU_CMD_OPEN_ICON:
-        g_desktop.open_item(&g_desktop, (int)user);
+        g_compositor.desktop.open_item(&g_compositor.desktop, (int)user);
         break;
     case MENU_CMD_RENAME_ICON:
-        if (g_desktop.rename_begin(&g_desktop, (int)user))
+        if (g_compositor.desktop.rename_begin(&g_compositor.desktop, (int)user))
         {
             repaint_desktop_icons();
             log_success("COMP", "desktop rename begin %d\n", (int)user);
         }
         break;
     case MENU_CMD_DELETE_ICON:
-        if (g_desktop.delete_item(&g_desktop, (int)user))
-            repaint_all_composite();
+        if (g_compositor.desktop.delete_item(&g_compositor.desktop, (int)user))
+            g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         break;
     case MENU_CMD_PROPERTIES:
         log_success("COMP", "icon properties\n");
         break;
     case MENU_CMD_TASKBAR_SETTINGS:
-        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms);
+        slot_busy = g_compositor.ipc.spawn_busy(&g_compositor.ipc, SPAWN_SLOT_SETTINGS, g_compositor.desktop.now_ms);
         if (slot_busy)
         {
             log_failure("COMP", "settings still launching, click ignored\n");
@@ -1201,14 +1200,14 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         else
         {
             log_success("COMP", "taskbar open settings\n");
-            spawn_settings();
+            g_compositor.ipc.spawn_settings(&g_compositor.ipc);
         }
         break;
     case MENU_CMD_SHOW_DESKTOP:
     {
         cs_window_t *w;
 
-        for (w = win_first(); w != NULL; w = win_next(w))
+        for (w = g_compositor.desktop.first_window(&g_compositor.desktop); w != NULL; w = g_compositor.desktop.next_window(&g_compositor.desktop, w))
         {
             if (!w->minimized)
                 win_minimize(w);
@@ -1217,68 +1216,68 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         break;
     }
     case MENU_CMD_VIEW_LARGE:
-        g_desktop.set_icon_size(&g_desktop, DESK_SIZE_LARGE);
-        repaint_all_composite();
+        g_compositor.desktop.set_icon_size(&g_compositor.desktop, DESK_SIZE_LARGE);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop view large\n");
         break;
     case MENU_CMD_VIEW_MEDIUM:
-        g_desktop.set_icon_size(&g_desktop, DESK_SIZE_MEDIUM);
-        repaint_all_composite();
+        g_compositor.desktop.set_icon_size(&g_compositor.desktop, DESK_SIZE_MEDIUM);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop view medium\n");
         break;
     case MENU_CMD_VIEW_SMALL:
-        g_desktop.set_icon_size(&g_desktop, DESK_SIZE_SMALL);
-        repaint_all_composite();
+        g_compositor.desktop.set_icon_size(&g_compositor.desktop, DESK_SIZE_SMALL);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop view small\n");
         break;
     case MENU_CMD_VIEW_AUTO_ARRANGE:
-        g_desktop.toggle_auto_arrange(&g_desktop);
-        repaint_all_composite();
+        g_compositor.desktop.toggle_auto_arrange(&g_compositor.desktop);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop auto arrange %d\n",
-                    g_desktop.get_auto_arrange(&g_desktop));
+                    g_compositor.desktop.get_auto_arrange(&g_compositor.desktop));
         break;
     case MENU_CMD_VIEW_ALIGN_GRID:
-        g_desktop.toggle_align_grid(&g_desktop);
-        repaint_all_composite();
+        g_compositor.desktop.toggle_align_grid(&g_compositor.desktop);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop align grid %d\n",
-                    g_desktop.get_align_grid(&g_desktop));
+                    g_compositor.desktop.get_align_grid(&g_compositor.desktop));
         break;
     case MENU_CMD_VIEW_SHOW_ICONS:
-        g_desktop.toggle_show_icons(&g_desktop);
-        repaint_all_composite();
+        g_compositor.desktop.toggle_show_icons(&g_compositor.desktop);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop show icons %d\n",
-                    g_desktop.get_show_icons(&g_desktop));
+                    g_compositor.desktop.get_show_icons(&g_compositor.desktop));
         break;
     case MENU_CMD_SORT_NAME:
-        g_desktop.set_sort(&g_desktop, DESK_SORT_NAME);
-        repaint_all_composite();
+        g_compositor.desktop.set_sort(&g_compositor.desktop, DESK_SORT_NAME);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop sort name\n");
         break;
     case MENU_CMD_SORT_SIZE:
-        g_desktop.set_sort(&g_desktop, DESK_SORT_SIZE);
-        repaint_all_composite();
+        g_compositor.desktop.set_sort(&g_compositor.desktop, DESK_SORT_SIZE);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop sort size\n");
         break;
     case MENU_CMD_SORT_TYPE:
-        g_desktop.set_sort(&g_desktop, DESK_SORT_TYPE);
-        repaint_all_composite();
+        g_compositor.desktop.set_sort(&g_compositor.desktop, DESK_SORT_TYPE);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop sort type\n");
         break;
     case MENU_CMD_SORT_DATE:
-        g_desktop.set_sort(&g_desktop, DESK_SORT_DATE);
-        repaint_all_composite();
+        g_compositor.desktop.set_sort(&g_compositor.desktop, DESK_SORT_DATE);
+        g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         log_success("COMP", "desktop sort date\n");
         break;
     case MENU_CMD_NEW_FOLDER:
-        if (g_desktop.new_item(&g_desktop, DESK_KIND_FOLDER))
-            repaint_all_composite();
+        if (g_compositor.desktop.new_item(&g_compositor.desktop, DESK_KIND_FOLDER))
+            g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         break;
     case MENU_CMD_NEW_SHORTCUT:
         log_success("COMP", "desktop new shortcut\n");
         break;
     case MENU_CMD_NEW_DOCUMENT:
-        if (g_desktop.new_item(&g_desktop, DESK_KIND_FILE))
-            repaint_all_composite();
+        if (g_compositor.desktop.new_item(&g_compositor.desktop, DESK_KIND_FILE))
+            g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
         break;
     default:
         break;
@@ -1340,7 +1339,7 @@ void menu_open_desktop_icon(uint32_t x, uint32_t y, int icon)
 {
     if (icon < 0)
         return;
-    menu_open_root(g_desktop.item_is_app(&g_desktop, icon) ? &g_icon_app_menu
+    menu_open_root(g_compositor.desktop.item_is_app(&g_compositor.desktop, icon) ? &g_icon_app_menu
                                              : &g_icon_file_menu,
                    x, y, (uint32_t)icon);
 }
@@ -1359,7 +1358,7 @@ void menu_close(void)
     g_menu.press_level = -1;
     g_menu.press_item = -1;
     g_layer.valid = 0;
-    g_dirty = 1;
+    g_compositor.renderer.dirty = 1;
 }
 
 int menu_is_open(void)
