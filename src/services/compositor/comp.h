@@ -8,7 +8,7 @@
 #include <errno.h>
 #include <input.h>
 #include <comp_ipc.h>
-#include "widget.h"
+#include <widgets/button.h>
 #include "desk_icon.h"
 
 /* Windows 11 深色风格调色板 */
@@ -408,7 +408,7 @@ void cs_renderer_init(cs_renderer_t *self, cs_compositor_t *owner);
 struct cs_taskbar
 {
     cs_compositor_t *owner;
-    cs_button_t settings_btn;
+    cw_button_t settings_btn;
     int muted;
     int battery_cached;
     int tz_minutes;
@@ -496,6 +496,79 @@ struct cs_ipc
 
 void cs_ipc_init(cs_ipc_t *self, cs_compositor_t *owner);
 
+#define SWITCHER_MAX 16
+typedef struct cs_switcher cs_switcher_t;
+
+/* Alt+Tab 窗口切换器对象：窗口列表、选中项和离屏浮层 */
+struct cs_switcher
+{
+    cs_compositor_t *owner;
+    int opened;
+    int count;
+    int sel;
+    unsigned long seqs[SWITCHER_MAX];
+    char titles[SWITCHER_MAX][64];
+
+    uint32_t *layer_px;
+    size_t layer_cap;
+    uint32_t layer_x;
+    uint32_t layer_y;
+    uint32_t layer_w;
+    uint32_t layer_h;
+    int layer_valid;
+
+    void (*open)(cs_switcher_t *self, int reverse);
+    void (*cycle)(cs_switcher_t *self, int reverse);
+    void (*commit)(cs_switcher_t *self);
+    void (*cancel)(cs_switcher_t *self);
+    int (*active)(cs_switcher_t *self);
+    int (*bounds)(cs_switcher_t *self, comp_rect_t *r);
+    void (*draw_overlay)(cs_switcher_t *self, uint32_t *dst, uint32_t stride,
+                         uint32_t width, uint32_t height);
+};
+
+void cs_switcher_init(cs_switcher_t *self, cs_compositor_t *owner);
+
+#define STARTMENU_SEARCH_MAX 48
+#define STARTMENU_APP_MAX 4
+typedef struct cs_startmenu cs_startmenu_t;
+
+/* 开始菜单对象：搜索框、应用列表、电源操作和离屏浮层 */
+struct cs_startmenu
+{
+    cs_compositor_t *owner;
+    int opened;
+    int hover;
+    int search_focus;
+    int search_len;
+    int shift;
+    int filtered[STARTMENU_APP_MAX];
+    int nfiltered;
+    char search[STARTMENU_SEARCH_MAX];
+
+    uint32_t *layer_px;
+    size_t layer_cap;
+    uint32_t layer_x;
+    uint32_t layer_y;
+    uint32_t layer_w;
+    uint32_t layer_h;
+    int layer_valid;
+
+    void (*open)(cs_startmenu_t *self);
+    void (*close)(cs_startmenu_t *self);
+    void (*toggle)(cs_startmenu_t *self);
+    int (*active)(cs_startmenu_t *self);
+    int (*text_cp)(cs_startmenu_t *self, uint32_t cp);
+    int (*on_click)(cs_startmenu_t *self, uint32_t x, uint32_t y);
+    int (*on_motion)(cs_startmenu_t *self, uint32_t x, uint32_t y);
+    int (*on_key)(cs_startmenu_t *self, uint16_t code, int value);
+    int (*bounds)(cs_startmenu_t *self, comp_rect_t *r);
+    void (*draw_overlay)(cs_startmenu_t *self, uint32_t *dst, uint32_t stride,
+                         uint32_t width, uint32_t height);
+};
+
+void cs_startmenu_init(cs_startmenu_t *self, cs_compositor_t *owner);
+
 /* 合成器服务 */
 struct cs_compositor
 {
@@ -504,6 +577,8 @@ struct cs_compositor
     cs_taskbar_t taskbar;
     cs_cursor_t cursor;
     cs_ipc_t ipc;
+    cs_switcher_t switcher;
+    cs_startmenu_t startmenu;
 
     /* 输入设备 fd */
     int mouse_fd;

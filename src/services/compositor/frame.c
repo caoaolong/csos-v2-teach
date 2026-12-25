@@ -57,24 +57,33 @@ void frame_caption_rect(cs_window_t *w, int id, comp_rect_t *r)
     r->h = th;
 }
 
-void frame_caption_button(cs_window_t *w, int id, cs_button_t *b)
+void frame_caption_button(cs_window_t *w, int id, cw_button_t *b)
 {
     comp_rect_t r;
     uint8_t icon;
+    uint32_t s = g_compositor.renderer.scale < 1 ? 1 : g_compositor.renderer.scale;
 
     frame_caption_rect(w, id, &r);
     if (id == CAP_MIN)
-        icon = BTN_ICON_MIN;
+        icon = CW_BTN_ICON_MIN;
     else if (id == CAP_MAX)
-        icon = w->maximized ? BTN_ICON_RESTORE : BTN_ICON_MAX;
+        icon = w->maximized ? CW_BTN_ICON_RESTORE : CW_BTN_ICON_MAX;
     else
-        icon = BTN_ICON_CLOSE;
-    cs_button_init(b, &r, icon, NULL, BTN_STYLE_CAPTION);
-    b->base = w->focused ? COMP_TITLE_ACTIVE : COMP_TITLE_IDLE;
+        icon = CW_BTN_ICON_CLOSE;
+    cw_button_init(b, r.x, r.y, r.w, r.h, NULL, icon,
+                   (uint8_t)(COMP_FONT_W * s), (uint8_t)(COMP_FONT_H * s),
+                   (uint8_t)s);
+    b->base = 0;
+    b->base_hover = id == CAP_CLOSE ? 0x00C42B1Cu : 0x002F2F2Fu;
+    b->base_pressed = id == CAP_CLOSE ? 0x00A0121Au : 0x00242424u;
+    b->base_disabled = 0;
+    b->radius = 0;
     b->fg = w->focused ? COMP_FG_RGB : 0x00A8A8A8u;
-    b->danger = (id == CAP_CLOSE) ? 1 : 0;
-    b->set_state(b, b->hit(b, g_compositor.renderer.cx, g_compositor.renderer.cy),
-                 g_compositor.desktop.button_window == w && g_compositor.desktop.button_id == id, 0);
+    b->fg_hover = id == CAP_CLOSE ? 0x00FFFFFFu : b->fg;
+    b->fg_pressed = id == CAP_CLOSE ? 0x00FFFFFFu : b->fg;
+    b->fg_disabled = b->fg;
+    cw_button_set_state(b, cw_button_hit(b, g_compositor.renderer.cx, g_compositor.renderer.cy),
+                        g_compositor.desktop.button_window == w && g_compositor.desktop.button_id == id, 0);
 }
 
 /* 检测坐标落在哪个标题栏按钮上 */
@@ -86,10 +95,10 @@ int frame_caption_at(cs_window_t *w, uint32_t x, uint32_t y)
         return CAP_NONE;
     for (id = CAP_MIN; id <= CAP_CLOSE; id++)
     {
-        cs_button_t b;
+        cw_button_t b;
 
         frame_caption_button(w, id, &b);
-        if (b.hit(&b, x, y))
+        if (cw_button_hit(&b, x, y))
             return id;
     }
     return CAP_NONE;
@@ -160,7 +169,7 @@ static void paint_caption_body(cs_window_t *w)
     comp_rect_t mb;
     const char *title = comp_window_title(w->title);
     uint32_t i;
-    cs_button_t b;
+    cw_button_t b;
     static const int ids[3] = {CAP_MIN, CAP_MAX, CAP_CLOSE};
 
     clip.x = 0;
@@ -219,7 +228,7 @@ static void paint_caption_body(cs_window_t *w)
     for (i = 0; i < 3; i++)
     {
         frame_caption_button(w, ids[i], &b);
-        b.paint(&b);
+        cw_button_paint(&b);
     }
 }
 

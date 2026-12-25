@@ -11,6 +11,7 @@ void cw_text(uint32_t x, uint32_t y, uint32_t color,
 
 /* 通用基础组件（实现见 src/widgets/，逐组件独立文件） */
 #include <widgets/panel.h>
+#include <widgets/button.h>
 #include <widgets/row.h>
 #include <widgets/sidebar.h>
 #include <widgets/radio.h>

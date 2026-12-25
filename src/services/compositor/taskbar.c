@@ -2,7 +2,6 @@
 #include "calendar.h"
 #include "i18n.h"
 #include "ime.h"
-#include "startmenu.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +15,44 @@
 #define WINBTN_LABEL_MINW 44
 #define TRAY_BTN_W 34u
 #define TRAY_BTN_GAP 2u
+
+static uint32_t taskbar_button_shade(uint32_t c, int pct)
+{
+    int r = (int)((c >> 16) & 0xFFu);
+    int g = (int)((c >> 8) & 0xFFu);
+    int b = (int)(c & 0xFFu);
+
+    r += r * pct / 100;
+    g += g * pct / 100;
+    b += b * pct / 100;
+    if (r < 0)
+        r = 0;
+    if (r > 255)
+        r = 255;
+    if (g < 0)
+        g = 0;
+    if (g > 255)
+        g = 255;
+    if (b < 0)
+        b = 0;
+    if (b > 255)
+        b = 255;
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+static void taskbar_button_set_colors(cw_button_t *b, uint32_t base,
+                                      uint32_t fg)
+{
+    b->base = base;
+    b->base_hover = taskbar_button_shade(base, 12);
+    b->base_pressed = taskbar_button_shade(base, -16);
+    b->base_disabled = taskbar_button_shade(base, -10);
+    b->fg = fg;
+    b->fg_hover = fg;
+    b->fg_pressed = fg;
+    b->fg_disabled = fg;
+    b->muted = 0;
+}
 
 static uint32_t taskbar_height(cs_taskbar_t *self)
 {
@@ -282,17 +319,27 @@ static void taskbar_settings_rect(cs_taskbar_t *self, comp_rect_t *r)
 
 static int taskbar_settings_hit(cs_taskbar_t *self, uint32_t x, uint32_t y)
 {
-    return self->settings_btn.hit(&self->settings_btn, x, y);
+    return cw_button_hit(&self->settings_btn, x, y);
 }
 
-static void taskbar_settings_build(cs_taskbar_t *self, cs_button_t *b)
+static void taskbar_settings_build(cs_taskbar_t *self, cw_button_t *b)
 {
     comp_rect_t r;
+    uint32_t s = self->owner->renderer.scale < 1 ? 1 : self->owner->renderer.scale;
 
     taskbar_settings_rect(self, &r);
-    cs_button_init(b, &r, BTN_ICON_GEAR, NULL, BTN_STYLE_SETTINGS);
-    b->base = TASKBTN_FACE;
+    cw_button_init(b, r.x, r.y, r.w, r.h, NULL, CW_BTN_ICON_GEAR,
+                   (uint8_t)(COMP_FONT_W * s), (uint8_t)(COMP_FONT_H * s),
+                   (uint8_t)s);
+    b->base = 0;
+    b->base_hover = 0x00353535u;
+    b->base_pressed = 0x00212121u;
+    b->base_disabled = 0;
+    b->radius = 5u * s;
     b->fg = COMP_FG_RGB;
+    b->fg_hover = COMP_FG_RGB;
+    b->fg_pressed = COMP_FG_RGB;
+    b->fg_disabled = COMP_FG_RGB;
 }
 
 static int taskbar_win_at(cs_taskbar_t *self, uint32_t x, uint32_t y)
@@ -618,7 +665,7 @@ static void taskbar_paint(cs_taskbar_t *self)
 {
     comp_rect_t r;
     comp_rect_t clip;
-    cs_button_t b;
+    cw_button_t b;
     uint32_t sbh = taskbar_height(self);
     uint32_t sbh2 = sbh > 8 * self->owner->renderer.scale ? sbh - 8 * self->owner->renderer.scale : sbh;
     int n;
@@ -637,11 +684,11 @@ static void taskbar_paint(cs_taskbar_t *self)
         uint32_t lx = r.x + (r.w > total ? (r.w - total) / 2u : 0u);
         uint32_t ly = r.y + (r.h > total ? (r.h - total) / 2u : 0u);
 
-        if (startmenu_active() || taskbar_start_hit(self, self->owner->renderer.cx, self->owner->renderer.cy))
+        if (g_compositor.startmenu.active(&g_compositor.startmenu) || taskbar_start_hit(self, self->owner->renderer.cx, self->owner->renderer.cy))
         {
             g_compositor.renderer.fill_round_clip(&g_compositor.renderer, r.x, r.y, r.w, r.h, 4u * s,
                                  COMP_ROUND_ALL,
-                                 startmenu_active() ? 0x003A3A3Au
+                                 g_compositor.startmenu.active(&g_compositor.startmenu) ? 0x003A3A3Au
                                                     : 0x00323232u,
                                  &clip);
         }
@@ -660,26 +707,26 @@ static void taskbar_paint(cs_taskbar_t *self)
         taskbar_win_rect(self, n, &r);
         if (r.w == 0)
             break;
-        cs_button_init(&b, &r, BTN_ICON_TEXT, comp_window_title(w->title),
-                       BTN_STYLE_TASKBAR);
-        if (w->focused)
         {
-            b.base = 0x00383838u;
-            b.fg = 0x00FFFFFFu;
+            uint32_t s = self->owner->renderer.scale < 1 ? 1 : self->owner->renderer.scale;
+
+            cw_button_init(&b, r.x, r.y, r.w, r.h, comp_window_title(w->title),
+                           CW_BTN_ICON_TEXT, (uint8_t)(COMP_FONT_W * s),
+                           (uint8_t)(COMP_FONT_H * s), (uint8_t)s);
+            b.radius = 5u * s;
+            b.align = CW_BTN_ALIGN_LEFT;
+            if (w->focused)
+                taskbar_button_set_colors(&b, 0x00383838u, 0x00FFFFFFu);
+            else if (w->minimized)
+                taskbar_button_set_colors(&b, taskbar_button_shade(0x00202020u, -10),
+                                          0x00888888u);
+            else
+                taskbar_button_set_colors(&b, 0x002B2B2Bu, 0x00D8D8D8u);
+            cw_button_set_state(&b, cw_button_hit(&b, self->owner->renderer.cx,
+                                                  self->owner->renderer.cy),
+                                0, 0);
+            cw_button_paint(&b);
         }
-        else if (w->minimized)
-        {
-            b.base = 0x00202020u;
-            b.fg = 0x00888888u;
-            b.muted = 1;
-        }
-        else
-        {
-            b.base = 0x002B2B2Bu;
-            b.fg = 0x00D8D8D8u;
-        }
-        b.set_state(&b, b.hit(&b, self->owner->renderer.cx, self->owner->renderer.cy), 0, 0);
-        b.paint(&b);
         if (w->focused && r.w > 24u * self->owner->renderer.scale)
         {
             g_compositor.renderer.fill_round_clip(&g_compositor.renderer, r.x + 10u * self->owner->renderer.scale,

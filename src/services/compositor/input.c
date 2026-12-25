@@ -4,8 +4,6 @@
 #include "frame.h"
 #include "ime.h"
 #include "menu.h"
-#include "startmenu.h"
-#include "switcher.h"
 #include <stdio.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -182,10 +180,10 @@ int poll_mouse(int mfd)
                         mhave = 1;
                         continue;
                     }
-                    if (startmenu_active())
+                    if (g_compositor.startmenu.active(&g_compositor.startmenu))
                     {
-                        (void)startmenu_on_click(g_compositor.renderer.cx, g_compositor.renderer.cy);
-                        if (!startmenu_active())
+                        (void)g_compositor.startmenu.on_click(&g_compositor.startmenu, g_compositor.renderer.cx, g_compositor.renderer.cy);
+                        if (!g_compositor.startmenu.active(&g_compositor.startmenu))
                             ime_cancel_composition();
                         g_menu_capture_buttons |= 0x01u;
                         g_compositor.taskbar.repaint(&g_compositor.taskbar);
@@ -265,7 +263,7 @@ int poll_mouse(int mfd)
                     /* 点击了开始按钮 */
                     else if (g_compositor.taskbar.start_hit(&g_compositor.taskbar, g_compositor.renderer.cx, g_compositor.renderer.cy))
                     {
-                        startmenu_toggle();
+                        g_compositor.startmenu.toggle(&g_compositor.startmenu);
                         g_compositor.taskbar.repaint(&g_compositor.taskbar);
                         g_menu_capture_buttons |= 0x01u;
                         swallow_evs = 1;
@@ -554,9 +552,9 @@ int poll_mouse(int mfd)
                     ime_cancel_composition();
                     if (menu_is_open())
                         menu_close();
-                    if (startmenu_active())
+                    if (g_compositor.startmenu.active(&g_compositor.startmenu))
                     {
-                        startmenu_close();
+                        g_compositor.startmenu.close(&g_compositor.startmenu);
                         ime_cancel_composition();
                         g_compositor.taskbar.repaint(&g_compositor.taskbar);
                     }
@@ -678,9 +676,9 @@ int poll_mouse(int mfd)
                 (void)menu_on_motion(g_compositor.renderer.cx, g_compositor.renderer.cy);
                 swallow_evs = 1;
             }
-            else if (startmenu_active())
+            else if (g_compositor.startmenu.active(&g_compositor.startmenu))
             {
-                (void)startmenu_on_motion(g_compositor.renderer.cx, g_compositor.renderer.cy);
+                (void)g_compositor.startmenu.on_motion(&g_compositor.startmenu, g_compositor.renderer.cx, g_compositor.renderer.cy);
                 swallow_evs = 1;
             }
             else if (calendar_active())
@@ -737,7 +735,7 @@ int poll_mouse(int mfd)
             g_compositor.desktop.resize_mode = -1;
         }
     }
-    if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
+    if (!swallow_evs && !menu_is_open() && !g_compositor.startmenu.active(&g_compositor.startmenu) &&
         !calendar_active() && g_menu_capture_buttons == 0 &&
         !g_desk_dragging && !g_desk_band_active)
     {
@@ -758,7 +756,7 @@ int poll_mouse(int mfd)
             return 1;
         }
     }
-    if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
+    if (!swallow_evs && !menu_is_open() && !g_compositor.startmenu.active(&g_compositor.startmenu) &&
         !calendar_active() && !g_desk_dragging && !g_desk_band_active &&
         !g_compositor.desktop.rename_active(&g_compositor.desktop))
     {
@@ -819,7 +817,7 @@ int poll_keyboard(int kfd)
                         g_kbd_shift = 0;
                         /* Shift 单击（期间未按其他键）切换中英文输入法 */
                         if (g_kbd_shift_tap && !g_kbd_ctrl && !g_kbd_alt &&
-                            !switcher_active())
+                            !g_compositor.switcher.active(&g_compositor.switcher))
                         {
                             ime_toggle();
                             g_compositor.taskbar.repaint(&g_compositor.taskbar);
@@ -842,23 +840,23 @@ int poll_keyboard(int kfd)
                 else
                 {
                     g_kbd_alt = 0;
-                    if (switcher_active())
-                        switcher_commit();
+                    if (g_compositor.switcher.active(&g_compositor.switcher))
+                        g_compositor.switcher.commit(&g_compositor.switcher);
                 }
                 swallow = 1;
                 continue;
             }
-            if (kc == INPUT_KEY_TAB && (g_kbd_alt || switcher_active()))
+            if (kc == INPUT_KEY_TAB && (g_kbd_alt || g_compositor.switcher.active(&g_compositor.switcher)))
             {
                 if (kv == INPUT_KEY_PRESS)
                 {
-                    if (!switcher_active())
+                    if (!g_compositor.switcher.active(&g_compositor.switcher))
                     {
                         if (menu_is_open())
                             menu_close();
-                        if (startmenu_active())
+                        if (g_compositor.startmenu.active(&g_compositor.startmenu))
                         {
-                            startmenu_close();
+                            g_compositor.startmenu.close(&g_compositor.startmenu);
                             ime_cancel_composition();
                             g_compositor.taskbar.repaint(&g_compositor.taskbar);
                         }
@@ -868,20 +866,20 @@ int poll_keyboard(int kfd)
                             ime_cancel_composition();
                             repaint_desktop_icons();
                         }
-                        switcher_open(g_kbd_shift);
+                        g_compositor.switcher.open(&g_compositor.switcher, g_kbd_shift);
                     }
                     else
                     {
-                        switcher_cycle(g_kbd_shift);
+                        g_compositor.switcher.cycle(&g_compositor.switcher, g_kbd_shift);
                     }
                 }
                 swallow = 1;
                 continue;
             }
-            if (switcher_active())
+            if (g_compositor.switcher.active(&g_compositor.switcher))
             {
                 if (kc == INPUT_KEY_ESC && kv == INPUT_KEY_PRESS)
-                    switcher_cancel();
+                    g_compositor.switcher.cancel(&g_compositor.switcher);
                 if (kc != INPUT_KEY_LEFTSHIFT &&
                     kc != INPUT_KEY_RIGHTSHIFT)
                     swallow = 1;
@@ -905,7 +903,7 @@ int poll_keyboard(int kfd)
             }
         }
         if (kevs[i].type == INPUT_EV_KEY && !menu_is_open() &&
-            (startmenu_active() || g_compositor.desktop.rename_active(&g_compositor.desktop) ||
+            (g_compositor.startmenu.active(&g_compositor.startmenu) || g_compositor.desktop.rename_active(&g_compositor.desktop) ||
              g_compositor.desktop.focused_window != NULL))
         {
             uint16_t ikc = kevs[i].code;
@@ -934,14 +932,14 @@ int poll_keyboard(int kfd)
             swallow = 1;
             continue;
         }
-        if (kevs[i].type == INPUT_EV_KEY && startmenu_active())
+        if (kevs[i].type == INPUT_EV_KEY && g_compositor.startmenu.active(&g_compositor.startmenu))
         {
             if (kevs[i].value == INPUT_KEY_PRESS)
                 g_menu_captured_key = kevs[i].code;
             else if (kevs[i].code == g_menu_captured_key)
                 g_menu_captured_key = 0;
-            (void)startmenu_on_key(kevs[i].code, kevs[i].value);
-            if (!startmenu_active())
+            (void)g_compositor.startmenu.on_key(&g_compositor.startmenu, kevs[i].code, kevs[i].value);
+            if (!g_compositor.startmenu.active(&g_compositor.startmenu))
                 ime_cancel_composition();
             g_compositor.taskbar.repaint(&g_compositor.taskbar);
             swallow = 1;

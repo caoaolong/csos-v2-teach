@@ -2,7 +2,7 @@
 #define CSOS_COMP_FRAME_H
 
 #include "comp.h"
-#include "widget.h"
+#include <widgets/button.h>
 
 /* 窗框命中区域：frame_hit() 的返回值，标识光标压在窗口的哪一部分 */
 #define FRAME_HIT_NONE 0       /* 未命中 */
@@ -37,7 +37,7 @@ int frame_contains_point(const cs_window_t *w, uint32_t x, uint32_t y);
 void frame_caption_rect(cs_window_t *w, int id, comp_rect_t *r);
 
 /* 组好一个按钮（几何 + 图标 + 状态），供绘制/命中复用 */
-void frame_caption_button(cs_window_t *w, int id, cs_button_t *b);
+void frame_caption_button(cs_window_t *w, int id, cw_button_t *b);
 
 /* 指针落在哪个标题栏按钮上：CAP_* 或 CAP_NONE */
 int frame_caption_at(cs_window_t *w, uint32_t x, uint32_t y);

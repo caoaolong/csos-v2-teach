@@ -1,7 +1,6 @@
 #include "comp.h"
 #include "ime.h"
 #include "i18n.h"
-#include "startmenu.h"
 #include "tfont.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1122,7 +1121,7 @@ static void deliver_utf8(const char *s)
     unsigned long len = strlen(s);
     unsigned long pos = 0;
 
-    if (startmenu_active())
+    if (g_compositor.startmenu.active(&g_compositor.startmenu))
     {
         while (pos < len)
         {
@@ -1131,7 +1130,7 @@ static void deliver_utf8(const char *s)
 
             pos += nb;
             if (cp >= 0x20u)
-                (void)startmenu_text_cp(cp);
+                (void)g_compositor.startmenu.text_cp(&g_compositor.startmenu, cp);
         }
         return;
     }

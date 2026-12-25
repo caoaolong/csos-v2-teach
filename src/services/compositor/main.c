@@ -99,6 +99,8 @@ static int compositor_init(cs_compositor_t *self)
     cs_renderer_init(&self->renderer, self);
     cs_cursor_init(&self->cursor, self);
     cs_ipc_init(&self->ipc, self);
+    cs_switcher_init(&self->switcher, self);
+    cs_startmenu_init(&self->startmenu, self);
     comp_i18n_init();
     ime_init(g_lang ? 1 : 0);
 

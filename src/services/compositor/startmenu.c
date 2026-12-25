@@ -1,5 +1,4 @@
 #include "comp.h"
-#include "startmenu.h"
 #include "app_icons.h"
 #include "desk_icon.h"
 #include "i18n.h"
@@ -77,53 +76,36 @@ static const char g_icon_restart[] =
     "................"
     "................";
 
-static int g_open;
-static int g_hover = SM_T_NONE;
-static int g_search_focus;
-static char g_search[SM_SEARCH_MAX];
-static int g_search_len;
-static int g_shift;
-static int g_filtered[SM_NAPP];
-static int g_nfiltered;
-
-static uint32_t *g_layer_px;
-static size_t g_layer_cap;
-static uint32_t g_layer_x;
-static uint32_t g_layer_y;
-static uint32_t g_layer_w;
-static uint32_t g_layer_h;
-static int g_layer_valid;
-
-static int sscale(void)
+static int sscale(cs_startmenu_t *self)
 {
-    return g_compositor.renderer.scale < 1 ? 1 : (int)g_compositor.renderer.scale;
+    return self->owner->renderer.scale < 1 ? 1 : (int)self->owner->renderer.scale;
 }
 
-static uint32_t work_h(void)
+static uint32_t work_h(cs_startmenu_t *self)
 {
-    uint32_t bh = g_compositor.taskbar.height(&g_compositor.taskbar);
+    uint32_t bh = self->owner->taskbar.height(&self->owner->taskbar);
 
-    return g_compositor.renderer.height > bh ? g_compositor.renderer.height - bh : g_compositor.renderer.height;
+    return self->owner->renderer.height > bh ? self->owner->renderer.height - bh : self->owner->renderer.height;
 }
 
-static void panel_rect(comp_rect_t *r)
+static void panel_rect(cs_startmenu_t *self, comp_rect_t *r)
 {
-    int s = sscale();
+    int s = sscale(self);
     uint32_t w = SM_W * (uint32_t)s;
     uint32_t h = (SM_TOP + SM_SEARCH_H + SM_GAP + SM_NAPP * SM_ROW_H +
                   SM_SEP_GAP + 1u + SM_SEP_GAP + 2u * SM_POWER_H +
                   SM_BOTTOM) *
                  (uint32_t)s;
-    uint32_t wh = work_h();
+    uint32_t wh = work_h(self);
     uint32_t x = 4u * (uint32_t)s;
     uint32_t y;
 
-    if (w > g_compositor.renderer.width)
-        w = g_compositor.renderer.width;
+    if (w > self->owner->renderer.width)
+        w = self->owner->renderer.width;
     if (h > wh)
         h = wh;
-    if (x + w > g_compositor.renderer.width)
-        x = g_compositor.renderer.width > w ? g_compositor.renderer.width - w : 0u;
+    if (x + w > self->owner->renderer.width)
+        x = self->owner->renderer.width > w ? self->owner->renderer.width - w : 0u;
     y = wh > h + 4u * (uint32_t)s ? wh - h - 4u * (uint32_t)s : 0u;
     r->x = x;
     r->y = y;
@@ -131,9 +113,9 @@ static void panel_rect(comp_rect_t *r)
     r->h = h;
 }
 
-static void search_rect(const comp_rect_t *p, comp_rect_t *r)
+static void search_rect(cs_startmenu_t *self, const comp_rect_t *p, comp_rect_t *r)
 {
-    int s = sscale();
+    int s = sscale(self);
 
     r->x = p->x + SM_TOP * 0 + SM_TOP * (uint32_t)s;
     r->y = p->y + SM_TOP * (uint32_t)s;
@@ -143,23 +125,23 @@ static void search_rect(const comp_rect_t *p, comp_rect_t *r)
     r->h = SM_SEARCH_H * (uint32_t)s;
 }
 
-static uint32_t apps_y(const comp_rect_t *p)
+static uint32_t apps_y(cs_startmenu_t *self, const comp_rect_t *p)
 {
-    return p->y + (SM_TOP + SM_SEARCH_H + SM_GAP) * (uint32_t)sscale();
+    return p->y + (SM_TOP + SM_SEARCH_H + SM_GAP) * (uint32_t)sscale(self);
 }
 
-static uint32_t power_y(const comp_rect_t *p)
+static uint32_t power_y(cs_startmenu_t *self, const comp_rect_t *p)
 {
-    int s = sscale();
+    int s = sscale(self);
 
     return p->y + (SM_TOP + SM_SEARCH_H + SM_GAP + SM_NAPP * SM_ROW_H +
                    SM_SEP_GAP + 1u + SM_SEP_GAP) *
                       (uint32_t)s;
 }
 
-static uint32_t sep_y(const comp_rect_t *p)
+static uint32_t sep_y(cs_startmenu_t *self, const comp_rect_t *p)
 {
-    int s = sscale();
+    int s = sscale(self);
 
     return p->y + (SM_TOP + SM_SEARCH_H + SM_GAP + SM_NAPP * SM_ROW_H +
                    SM_SEP_GAP) *
@@ -202,45 +184,45 @@ static int icontains(const char *hay, const char *needle)
     return 0;
 }
 
-static void apply_filter(void)
+static void apply_filter(cs_startmenu_t *self)
 {
     int i;
 
-    g_nfiltered = 0;
+    self->nfiltered = 0;
     for (i = 0; i < SM_NAPP; i++)
     {
         const char *label = comp_tr(g_apps[i].str_id);
 
-        if (g_search_len == 0 || icontains(label, g_search) ||
-            icontains(g_apps[i].icon_name, g_search))
-            g_filtered[g_nfiltered++] = i;
+        if (self->search_len == 0 || icontains(label, self->search) ||
+            icontains(g_apps[i].icon_name, self->search))
+            self->filtered[self->nfiltered++] = i;
     }
 }
 
-static int hit_target(uint32_t x, uint32_t y)
+static int hit_target(cs_startmenu_t *self, uint32_t x, uint32_t y)
 {
     comp_rect_t p;
     comp_rect_t sr;
-    int s = sscale();
+    int s = sscale(self);
     int i;
     uint32_t ay;
     uint32_t py;
 
-    panel_rect(&p);
+    panel_rect(self, &p);
     if (x < p.x || x >= p.x + p.w || y < p.y || y >= p.y + p.h)
         return SM_T_NONE;
-    search_rect(&p, &sr);
+    search_rect(self, &p, &sr);
     if (x >= sr.x && x < sr.x + sr.w && y >= sr.y && y < sr.y + sr.h)
         return SM_T_SEARCH;
-    ay = apps_y(&p);
-    for (i = 0; i < g_nfiltered; i++)
+    ay = apps_y(self, &p);
+    for (i = 0; i < self->nfiltered; i++)
     {
         uint32_t ry = ay + (uint32_t)i * SM_ROW_H * (uint32_t)s;
 
         if (y >= ry && y < ry + SM_ROW_H * (uint32_t)s)
             return SM_T_APP_BASE + i;
     }
-    py = power_y(&p);
+    py = power_y(self, &p);
     for (i = 0; i < 2; i++)
     {
         uint32_t ry = py + (uint32_t)i * SM_POWER_H * (uint32_t)s;
@@ -252,7 +234,8 @@ static int hit_target(uint32_t x, uint32_t y)
 }
 
 /* ---- 预乘 ARGB 绘制 ---- */
-static void lpx_blend(int x, int y, uint32_t color, uint32_t alpha)
+static void lpx_blend(cs_startmenu_t *self, int x, int y, uint32_t color,
+                      uint32_t alpha)
 {
     uint32_t *p;
     uint32_t sr;
@@ -261,15 +244,15 @@ static void lpx_blend(int x, int y, uint32_t color, uint32_t alpha)
     uint32_t inv;
     uint32_t d;
 
-    if (x < 0 || y < 0 || (uint32_t)x >= g_layer_w ||
-        (uint32_t)y >= g_layer_h || alpha == 0)
+    if (x < 0 || y < 0 || (uint32_t)x >= self->layer_w ||
+        (uint32_t)y >= self->layer_h || alpha == 0)
         return;
     if (alpha > 255)
         alpha = 255;
     sr = ((color >> 16) & 0xFFu) * alpha / 255u;
     sg = ((color >> 8) & 0xFFu) * alpha / 255u;
     sb = (color & 0xFFu) * alpha / 255u;
-    p = &g_layer_px[(unsigned long)y * g_layer_w + (uint32_t)x];
+    p = &self->layer_px[(unsigned long)y * self->layer_w + (uint32_t)x];
     if (alpha == 255)
     {
         *p = 0xFF000000u | (sr << 16) | (sg << 8) | sb;
@@ -355,18 +338,18 @@ static uint32_t ccov(int px, int py, int w, int h, int r, int bit)
     return cov;
 }
 
-static void fill_round(int x, int y, int w, int h, uint32_t radius,
-                       uint32_t color, uint32_t alpha)
+static void fill_round(cs_startmenu_t *self, int x, int y, int w, int h,
+                       uint32_t radius, uint32_t color, uint32_t alpha)
 {
-    int lx0 = x - (int)g_layer_x;
-    int ly0 = y - (int)g_layer_y;
+    int lx0 = x - (int)self->layer_x;
+    int ly0 = y - (int)self->layer_y;
     int lx1 = lx0 + w;
     int ly1 = ly0 + h;
     int r = (int)radius;
     int cx0 = lx0 < 0 ? 0 : lx0;
     int cy0 = ly0 < 0 ? 0 : ly0;
-    int cx1 = lx1 > (int)g_layer_w ? (int)g_layer_w : lx1;
-    int cy1 = ly1 > (int)g_layer_h ? (int)g_layer_h : ly1;
+    int cx1 = lx1 > (int)self->layer_w ? (int)self->layer_w : lx1;
+    int cy1 = ly1 > (int)self->layer_h ? (int)self->layer_h : ly1;
     int i;
     int j;
 
@@ -386,18 +369,19 @@ static void fill_round(int x, int y, int w, int h, uint32_t radius,
             uint32_t cov = bit ? ccov(rx, ry, w, h, r, bit) : 16u;
 
             if (cov)
-                lpx_blend(i, j, color, alpha * cov / 16u);
+                lpx_blend(self, i, j, color, alpha * cov / 16u);
         }
     }
 }
 
-static void draw_text(int x, int y, const char *s, uint32_t fg)
+static void draw_text(cs_startmenu_t *self, int x, int y, const char *s,
+                      uint32_t fg)
 {
     const uint8_t *p = (const uint8_t *)s;
     unsigned long len = 0;
     unsigned long i = 0;
     uint32_t dx = 0;
-    uint32_t ch = COMP_FONT_H * g_compositor.renderer.scale;
+    uint32_t ch = COMP_FONT_H * self->owner->renderer.scale;
 
     if (p == NULL)
         return;
@@ -418,30 +402,30 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
             cp = '?';
             nb = 1;
         }
-        a = tfont_glyph_cp(cp, g_compositor.renderer.scale, &cells);
+        a = tfont_glyph_cp(cp, self->owner->renderer.scale, &cells);
         if (a == NULL)
         {
             log_failure("FONT", "glyph U+%x unavailable, halting\n", cp);
-            g_compositor.fatal(&g_compositor, "font: glyph unavailable");
+            self->owner->fatal(self->owner, "font: glyph unavailable");
         }
         if (cells < 1)
             cells = 1;
         if (cells > 2)
             cells = 2;
-        cw = (uint32_t)cells * COMP_FONT_W * g_compositor.renderer.scale;
+        cw = (uint32_t)cells * COMP_FONT_W * self->owner->renderer.scale;
         for (r = 0; r < ch; r++)
         {
-            int ly = y - (int)g_layer_y + (int)r;
+            int ly = y - (int)self->layer_y + (int)r;
 
-            if (ly < 0 || (uint32_t)ly >= g_layer_h)
+            if (ly < 0 || (uint32_t)ly >= self->layer_h)
                 continue;
             for (c = 0; c < cw; c++)
             {
                 uint32_t av = a[(unsigned long)r * cw + c];
-                int lx = x - (int)g_layer_x + (int)dx + (int)c;
+                int lx = x - (int)self->layer_x + (int)dx + (int)c;
 
                 if (av)
-                    lpx_blend(lx, ly, fg, av);
+                    lpx_blend(self, lx, ly, fg, av);
             }
         }
         dx += cw;
@@ -449,7 +433,7 @@ static void draw_text(int x, int y, const char *s, uint32_t fg)
     }
 }
 
-static uint32_t text_w(const char *s)
+static uint32_t text_w(cs_startmenu_t *self, const char *s)
 {
     unsigned long n = 0;
 
@@ -457,12 +441,13 @@ static uint32_t text_w(const char *s)
         return 0;
     while (s[n] != '\0')
         n++;
-    return g_compositor.renderer.text_width(&g_compositor.renderer, s, n);
+    return self->owner->renderer.text_width(&self->owner->renderer, s, n);
 }
 
-static void draw_mask(int x, int y, const char *bmp, uint32_t fg)
+static void draw_mask(cs_startmenu_t *self, int x, int y, const char *bmp,
+                      uint32_t fg)
 {
-    int s = sscale();
+    int s = sscale(self);
     int r;
     int c;
 
@@ -472,13 +457,13 @@ static void draw_mask(int x, int y, const char *bmp, uint32_t fg)
         {
             if (bmp[r * 16 + c] != '#')
                 continue;
-            fill_round(x + c * s, y + r * s, s, s, 0, fg, 255);
+            fill_round(self, x + c * s, y + r * s, s, s, 0, fg, 255);
         }
     }
 }
 
-static void draw_app_icon(const cs_app_icon_t *icon, int ix, int iy, int gw,
-                          int gh)
+static void draw_app_icon(cs_startmenu_t *self, const cs_app_icon_t *icon,
+                          int ix, int iy, int gw, int gh)
 {
     int dy;
     int dx;
@@ -500,16 +485,16 @@ static void draw_app_icon(const cs_app_icon_t *icon, int ix, int iy, int gw,
                 sx = (int)APP_ICON_GLYPH_W - 1;
             c = icon->pixels[(uint32_t)sy * APP_ICON_GLYPH_W + (uint32_t)sx];
             if (c != 0 && (c >> 24) != 0)
-                lpx_blend(ix - (int)g_layer_x + dx,
-                          iy - (int)g_layer_y + dy, c & 0x00FFFFFFu,
+                lpx_blend(self, ix - (int)self->layer_x + dx,
+                          iy - (int)self->layer_y + dy, c & 0x00FFFFFFu,
                           c >> 24);
         }
     }
 }
 
-static void rebuild_layer(void)
+static void rebuild_layer(cs_startmenu_t *self)
 {
-    int s = sscale();
+    int s = sscale(self);
     comp_rect_t p;
     comp_rect_t sr;
     uint32_t ay;
@@ -521,76 +506,76 @@ static void rebuild_layer(void)
     int height;
     uint32_t fh;
 
-    g_layer_valid = 0;
-    if (!g_open)
+    self->layer_valid = 0;
+    if (!self->opened)
         return;
-    panel_rect(&p);
+    panel_rect(self, &p);
     if (p.w < 8 || p.h < 8)
         return;
-    g_layer_x = p.x;
-    g_layer_y = p.y;
-    g_layer_w = p.w;
-    g_layer_h = p.h;
+    self->layer_x = p.x;
+    self->layer_y = p.y;
+    self->layer_w = p.w;
+    self->layer_h = p.h;
     need = (size_t)p.w * (size_t)p.h;
-    if (need > g_layer_cap)
+    if (need > self->layer_cap)
     {
         uint32_t *np = (uint32_t *)malloc(need * sizeof(uint32_t));
 
         if (np == NULL)
             return;
-        free(g_layer_px);
-        g_layer_px = np;
-        g_layer_cap = need;
+        free(self->layer_px);
+        self->layer_px = np;
+        self->layer_cap = need;
     }
-    memset(g_layer_px, 0, need * sizeof(uint32_t));
-    fill_round((int)p.x, (int)p.y, (int)p.w, (int)p.h,
+    memset(self->layer_px, 0, need * sizeof(uint32_t));
+    fill_round(self, (int)p.x, (int)p.y, (int)p.w, (int)p.h,
                SM_RADIUS * (uint32_t)s, 0x003F3F3Fu, 255);
     if (p.w > 2u * (uint32_t)s && p.h > 2u * (uint32_t)s)
-        fill_round((int)p.x + s, (int)p.y + s, (int)p.w - 2 * s,
+        fill_round(self, (int)p.x + s, (int)p.y + s, (int)p.w - 2 * s,
                    (int)p.h - 2 * s,
                    SM_RADIUS > 1u ? (SM_RADIUS - 1u) * (uint32_t)s : 0u,
                    0x00252525u, 255);
 
-    search_rect(&p, &sr);
-    fill_round((int)sr.x, (int)sr.y, (int)sr.w, (int)sr.h, 4u * (uint32_t)s,
-               g_search_focus ? COMP_ACCENT : 0x003C3C3Cu, 255);
+    search_rect(self, &p, &sr);
+    fill_round(self, (int)sr.x, (int)sr.y, (int)sr.w, (int)sr.h, 4u * (uint32_t)s,
+               self->search_focus ? COMP_ACCENT : 0x003C3C3Cu, 255);
     if (sr.w > 2u * (uint32_t)s && sr.h > 2u * (uint32_t)s)
-        fill_round((int)sr.x + s, (int)sr.y + s, (int)sr.w - 2 * s,
+        fill_round(self, (int)sr.x + s, (int)sr.y + s, (int)sr.w - 2 * s,
                    (int)sr.h - 2 * s, 3u * (uint32_t)s, 0x001B1B1Bu, 255);
-    fh = COMP_FONT_H * g_compositor.renderer.scale;
+    fh = COMP_FONT_H * self->owner->renderer.scale;
     {
         int sx = (int)sr.x + 8 * s;
         int ty = (int)sr.y + (int)((sr.h > fh ? (sr.h - fh) / 2u : 0u));
 
-        if (g_search_len > 0)
-            draw_text(sx, ty, g_search, 0x00F3F3F3u);
+        if (self->search_len > 0)
+            draw_text(self, sx, ty, self->search, 0x00F3F3F3u);
         else
-            draw_text(sx, ty, comp_tr(STR_START_SEARCH), 0x008A8A8Au);
-        if (g_search_focus)
+            draw_text(self, sx, ty, comp_tr(STR_START_SEARCH), 0x008A8A8Au);
+        if (self->search_focus)
         {
-            uint32_t tw = g_search_len > 0 ? text_w(g_search) : 0u;
+            uint32_t tw = self->search_len > 0 ? text_w(self, self->search) : 0u;
             uint32_t cx = (uint32_t)sx + tw;
             int cxm = (int)sr.x + (int)sr.w - 8 * s;
 
             if (cx > (uint32_t)cxm)
                 cx = cxm > 0 ? (uint32_t)cxm : 0u;
-            fill_round((int)cx, ty, 2 * s > 1 ? s : 1, (int)fh, 0,
+            fill_round(self, (int)cx, ty, 2 * s > 1 ? s : 1, (int)fh, 0,
                        0x00FFFFFFu, 255);
         }
     }
 
-    ay = apps_y(&p);
-    if (g_nfiltered == 0)
+    ay = apps_y(self, &p);
+    if (self->nfiltered == 0)
     {
-        uint32_t tw = text_w(comp_tr(STR_START_NO_RESULTS));
+        uint32_t tw = text_w(self, comp_tr(STR_START_NO_RESULTS));
         int tx = (int)p.x + ((int)p.w - (int)tw) / 2;
         int ty = (int)ay + (int)((SM_ROW_H * (uint32_t)s - fh) / 2u);
 
-        draw_text(tx, ty, comp_tr(STR_START_NO_RESULTS), 0x008A8A8Au);
+        draw_text(self, tx, ty, comp_tr(STR_START_NO_RESULTS), 0x008A8A8Au);
     }
-    for (i = 0; i < g_nfiltered; i++)
+    for (i = 0; i < self->nfiltered; i++)
     {
-        const start_app_t *ap = &g_apps[g_filtered[i]];
+        const start_app_t *ap = &g_apps[self->filtered[i]];
         const char *label = comp_tr(ap->str_id);
         uint32_t ry = ay + (uint32_t)i * SM_ROW_H * (uint32_t)s;
         int rx = (int)p.x + SM_PAD * s;
@@ -605,18 +590,18 @@ static void rebuild_layer(void)
                                       ? (SM_ROW_H * (uint32_t)s - fh) / 2u
                                       : 0u));
 
-        if (g_hover == SM_T_APP_BASE + i)
-            fill_round(rx, (int)ry, rw, rh, 4u * (uint32_t)s, 0x003A3A3Au,
+        if (self->hover == SM_T_APP_BASE + i)
+            fill_round(self, rx, (int)ry, rw, rh, 4u * (uint32_t)s, 0x003A3A3Au,
                        255);
-        draw_app_icon(app_icons_lookup(ap->icon_name), ix, iy, gw, gh);
-        draw_text(tx, ty, label, 0x00F3F3F3u);
+        draw_app_icon(self, app_icons_lookup(ap->icon_name), ix, iy, gw, gh);
+        draw_text(self, tx, ty, label, 0x00F3F3F3u);
     }
 
-    sy = sep_y(&p);
-    fill_round((int)p.x + 14 * s, (int)sy, (int)p.w - 28 * s,
+    sy = sep_y(self, &p);
+    fill_round(self, (int)p.x + 14 * s, (int)sy, (int)p.w - 28 * s,
                s > 0 ? s : 1, 0, 0x00404040u, 255);
 
-    py = power_y(&p);
+    py = power_y(self, &p);
     for (i = 0; i < 2; i++)
     {
         uint32_t ry = py + (uint32_t)i * SM_POWER_H * (uint32_t)s;
@@ -633,19 +618,19 @@ static void rebuild_layer(void)
                                       ? (SM_POWER_H * (uint32_t)s - fh) / 2u
                                       : 0u));
 
-        if (g_hover == target)
-            fill_round(rx, (int)ry, rw, rh, 4u * (uint32_t)s, 0x003A3A3Au,
+        if (self->hover == target)
+            fill_round(self, rx, (int)ry, rw, rh, 4u * (uint32_t)s, 0x003A3A3Au,
                        255);
-        draw_mask(ix, iy, i == 0 ? g_icon_power : g_icon_restart,
+        draw_mask(self, ix, iy, i == 0 ? g_icon_power : g_icon_restart,
                   0x00D8D8D8u);
-        draw_text(tx, ty, label, 0x00F3F3F3u);
+        draw_text(self, tx, ty, label, 0x00F3F3F3u);
     }
     (void)width;
     (void)height;
-    g_layer_valid = 1;
+    self->layer_valid = 1;
 }
 
-static void launch_app(int app_id)
+static void launch_app(cs_startmenu_t *self, int app_id)
 {
     if (app_id >= 0 && app_id <= 2)
     {
@@ -654,69 +639,70 @@ static void launch_app(int app_id)
     }
     if (app_id == 3)
     {
-        if (g_compositor.ipc.spawn_busy(&g_compositor.ipc, SPAWN_SLOT_SETTINGS, g_compositor.desktop.now_ms))
+        if (self->owner->ipc.spawn_busy(&self->owner->ipc, SPAWN_SLOT_SETTINGS, self->owner->desktop.now_ms))
         {
             log_failure("COMP", "settings still launching, click ignored\n");
             return;
         }
         log_success("COMP", "start menu open settings\n");
-        g_compositor.ipc.spawn_settings(&g_compositor.ipc);
+        self->owner->ipc.spawn_settings(&self->owner->ipc);
     }
 }
 
-void startmenu_open(void)
+static void startmenu_open(cs_startmenu_t *self)
 {
-    g_search_len = 0;
-    g_search[0] = '\0';
-    g_search_focus = 1;
-    g_hover = SM_T_NONE;
-    g_open = 1;
-    apply_filter();
-    rebuild_layer();
-    g_compositor.renderer.dirty = 1;
+    self->search_len = 0;
+    self->search[0] = '\0';
+    self->search_focus = 1;
+    self->hover = SM_T_NONE;
+    self->opened = 1;
+    apply_filter(self);
+    rebuild_layer(self);
+    self->owner->renderer.dirty = 1;
 }
 
-void startmenu_close(void)
+static void startmenu_close(cs_startmenu_t *self)
 {
-    if (!g_open && !g_layer_valid)
+    if (!self->opened && !self->layer_valid)
         return;
-    g_open = 0;
-    g_layer_valid = 0;
-    g_compositor.renderer.dirty = 1;
+    self->opened = 0;
+    self->layer_valid = 0;
+    self->owner->renderer.dirty = 1;
 }
 
-void startmenu_toggle(void)
+static void startmenu_toggle(cs_startmenu_t *self)
 {
-    if (g_open)
-        startmenu_close();
+    if (self->opened)
+        startmenu_close(self);
     else
-        startmenu_open();
+        startmenu_open(self);
 }
 
-int startmenu_active(void)
+static int startmenu_active(cs_startmenu_t *self)
 {
-    return g_open;
+    return self->opened;
 }
 
-int startmenu_on_click(uint32_t x, uint32_t y)
+static int startmenu_on_click(cs_startmenu_t *self, uint32_t x,
+                              uint32_t y)
 {
     comp_rect_t p;
     int target;
 
-    if (!g_open)
+    if (!self->opened)
         return 0;
-    panel_rect(&p);
+    panel_rect(self, &p);
     if (x < p.x || x >= p.x + p.w || y < p.y || y >= p.y + p.h)
     {
-        startmenu_close();
+        startmenu_close(self);
         return 1;
     }
-    target = hit_target(x, y);
+    target = hit_target(self, x, y);
     if (target == SM_T_SEARCH)
     {
-        g_search_focus = 1;
-        rebuild_layer();
-        g_compositor.renderer.dirty = 1;
+        self->search_focus = 1;
+        rebuild_layer(self);
+        self->owner->renderer.dirty = 1;
         return 1;
     }
     if (target >= SM_T_APP_BASE && target < SM_T_APP_BASE + SM_NAPP)
@@ -724,169 +710,172 @@ int startmenu_on_click(uint32_t x, uint32_t y)
         int idx = target - SM_T_APP_BASE;
         int app_id;
 
-        if (idx < 0 || idx >= g_nfiltered)
+        if (idx < 0 || idx >= self->nfiltered)
             return 1;
-        app_id = g_apps[g_filtered[idx]].app_id;
-        startmenu_close();
-        launch_app(app_id);
+        app_id = g_apps[self->filtered[idx]].app_id;
+        startmenu_close(self);
+        launch_app(self, app_id);
         return 1;
     }
     if (target == SM_T_SHUTDOWN)
     {
-        startmenu_close();
+        startmenu_close(self);
         log_success("COMP", "start menu shutdown\n");
         power_off();
         return 1;
     }
     if (target == SM_T_RESTART)
     {
-        startmenu_close();
+        startmenu_close(self);
         log_success("COMP", "start menu restart\n");
         reboot_system();
         return 1;
     }
-    g_search_focus = 0;
-    rebuild_layer();
-    g_compositor.renderer.dirty = 1;
+    self->search_focus = 0;
+    rebuild_layer(self);
+    self->owner->renderer.dirty = 1;
     return 1;
 }
 
-int startmenu_on_motion(uint32_t x, uint32_t y)
+static int startmenu_on_motion(cs_startmenu_t *self, uint32_t x,
+                               uint32_t y)
 {
     int target;
 
-    if (!g_open)
+    if (!self->opened)
         return 0;
-    target = hit_target(x, y);
-    if (target != g_hover)
+    target = hit_target(self, x, y);
+    if (target != self->hover)
     {
-        g_hover = target;
-        rebuild_layer();
-        g_compositor.renderer.dirty = 1;
+        self->hover = target;
+        rebuild_layer(self);
+        self->owner->renderer.dirty = 1;
     }
     return 1;
 }
 
-int startmenu_on_key(uint16_t code, int value)
+static int startmenu_on_key(cs_startmenu_t *self, uint16_t code,
+                            int value)
 {
     char ch;
 
-    if (!g_open)
+    if (!self->opened)
         return 0;
     if (code == INPUT_KEY_LEFTSHIFT || code == INPUT_KEY_RIGHTSHIFT)
     {
-        g_shift = value ? 1 : 0;
+        self->shift = value ? 1 : 0;
         return 1;
     }
     if (value != INPUT_KEY_PRESS)
         return 1;
     if (code == INPUT_KEY_ESC)
     {
-        startmenu_close();
+        startmenu_close(self);
         return 1;
     }
     if (code == INPUT_KEY_BACKSPACE)
     {
-        if (g_search_len > 0)
+        if (self->search_len > 0)
         {
-            g_search_len--;
-            while (g_search_len > 0 &&
-                   ((unsigned char)g_search[g_search_len] & 0xC0) == 0x80)
-                g_search_len--;
+            self->search_len--;
+            while (self->search_len > 0 &&
+                   ((unsigned char)self->search[self->search_len] & 0xC0) == 0x80)
+                self->search_len--;
         }
-        g_search[g_search_len] = '\0';
-        apply_filter();
-        g_hover = SM_T_NONE;
-        rebuild_layer();
-        g_compositor.renderer.dirty = 1;
+        self->search[self->search_len] = '\0';
+        apply_filter(self);
+        self->hover = SM_T_NONE;
+        rebuild_layer(self);
+        self->owner->renderer.dirty = 1;
         return 1;
     }
     if (code == INPUT_KEY_ENTER)
     {
-        if (g_nfiltered > 0)
+        if (self->nfiltered > 0)
         {
-            int app_id = g_apps[g_filtered[0]].app_id;
+            int app_id = g_apps[self->filtered[0]].app_id;
 
-            startmenu_close();
-            launch_app(app_id);
+            startmenu_close(self);
+            launch_app(self, app_id);
         }
         return 1;
     }
-    ch = input_key_to_ascii_shift(code, g_shift);
-    if (ch >= 0x20 && ch <= 0x7E && g_search_len + 1 < SM_SEARCH_MAX)
+    ch = input_key_to_ascii_shift(code, self->shift);
+    if (ch >= 0x20 && ch <= 0x7E && self->search_len + 1 < SM_SEARCH_MAX)
     {
-        g_search[g_search_len++] = ch;
-        g_search[g_search_len] = '\0';
-        g_search_focus = 1;
-        apply_filter();
-        g_hover = SM_T_NONE;
-        rebuild_layer();
-        g_compositor.renderer.dirty = 1;
+        self->search[self->search_len++] = ch;
+        self->search[self->search_len] = '\0';
+        self->search_focus = 1;
+        apply_filter(self);
+        self->hover = SM_T_NONE;
+        rebuild_layer(self);
+        self->owner->renderer.dirty = 1;
     }
     return 1;
 }
 
-int startmenu_text_cp(uint32_t cp)
+static int startmenu_text_cp(cs_startmenu_t *self, uint32_t cp)
 {
     char tmp[4];
     unsigned long nb;
     unsigned long i;
 
-    if (!g_open || cp < 0x20u || cp == 0x7Fu)
+    if (!self->opened || cp < 0x20u || cp == 0x7Fu)
         return 0;
     nb = input_utf8_encode(cp, tmp);
-    if (g_search_len + (int)nb >= SM_SEARCH_MAX)
+    if (self->search_len + (int)nb >= SM_SEARCH_MAX)
         return 0;
     for (i = 0; i < nb; i++)
-        g_search[g_search_len++] = tmp[i];
-    g_search[g_search_len] = '\0';
-    g_search_focus = 1;
-    apply_filter();
-    g_hover = SM_T_NONE;
-    rebuild_layer();
-    g_compositor.renderer.dirty = 1;
+        self->search[self->search_len++] = tmp[i];
+    self->search[self->search_len] = '\0';
+    self->search_focus = 1;
+    apply_filter(self);
+    self->hover = SM_T_NONE;
+    rebuild_layer(self);
+    self->owner->renderer.dirty = 1;
     return 1;
 }
 
-int startmenu_bounds(comp_rect_t *r)
+static int startmenu_bounds(cs_startmenu_t *self, comp_rect_t *r)
 {
-    if (r == NULL || !g_open || !g_layer_valid || g_layer_px == NULL)
+    if (r == NULL || !self->opened || !self->layer_valid || self->layer_px == NULL)
         return 0;
-    r->x = g_layer_x;
-    r->y = g_layer_y;
-    r->w = g_layer_w;
-    r->h = g_layer_h;
+    r->x = self->layer_x;
+    r->y = self->layer_y;
+    r->w = self->layer_w;
+    r->h = self->layer_h;
     return 1;
 }
 
-void startmenu_draw_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
-                            uint32_t height)
+static void startmenu_draw_overlay(cs_startmenu_t *self, uint32_t *dst,
+                                   uint32_t stride, uint32_t width,
+                                   uint32_t height)
 {
     uint32_t i;
     uint32_t j;
 
-    if (dst == NULL || !g_open || !g_layer_valid || g_layer_px == NULL)
+    if (dst == NULL || !self->opened || !self->layer_valid || self->layer_px == NULL)
         return;
-    for (j = 0; j < g_layer_h; j++)
+    for (j = 0; j < self->layer_h; j++)
     {
-        uint32_t sy = g_layer_y + j;
+        uint32_t sy = self->layer_y + j;
         unsigned long doff;
         unsigned long soff;
 
         if (sy >= height)
             continue;
-        doff = (unsigned long)sy * stride + g_layer_x;
-        soff = (unsigned long)j * g_layer_w;
-        for (i = 0; i < g_layer_w; i++)
+        doff = (unsigned long)sy * stride + self->layer_x;
+        soff = (unsigned long)j * self->layer_w;
+        for (i = 0; i < self->layer_w; i++)
         {
-            uint32_t sx = g_layer_x + i;
+            uint32_t sx = self->layer_x + i;
             uint32_t sp;
             uint32_t sa;
             uint32_t d;
 
             if (sx >= width)
                 break;
-            sp = g_layer_px[soff + i];
+            sp = self->layer_px[soff + i];
             sa = sp >> 24;
             if (sa == 0)
                 continue;
@@ -915,4 +904,23 @@ void startmenu_draw_overlay(uint32_t *dst, uint32_t stride, uint32_t width,
             }
         }
     }
+}
+
+void cs_startmenu_init(cs_startmenu_t *self, cs_compositor_t *owner)
+{
+    if (self == NULL)
+        return;
+    memset(self, 0, sizeof(*self));
+    self->owner = owner;
+    self->hover = SM_T_NONE;
+    self->open = startmenu_open;
+    self->close = startmenu_close;
+    self->toggle = startmenu_toggle;
+    self->active = startmenu_active;
+    self->text_cp = startmenu_text_cp;
+    self->on_click = startmenu_on_click;
+    self->on_motion = startmenu_on_motion;
+    self->on_key = startmenu_on_key;
+    self->bounds = startmenu_bounds;
+    self->draw_overlay = startmenu_draw_overlay;
 }

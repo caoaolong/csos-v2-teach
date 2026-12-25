@@ -6,9 +6,7 @@
 #include "i18n.h"
 #include "ime.h"
 #include "menu.h"
-#include "startmenu.h"
-#include "switcher.h"
-#include "widget.h"
+#include <cwidget.h>
 #include "tfont.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -323,8 +321,8 @@ static void present_frame()
      * 再叠加到前台；场景缓冲区始终不含这些 overlay 像素 */
     menu_vis = menu_bounds(&menu_rect);
     band_vis = desktop_band_rect(&band_rect);
-    sw_vis = switcher_bounds(&sw_rect);
-    sm_vis = startmenu_bounds(&sm_rect);
+    sw_vis = g_compositor.switcher.bounds(&g_compositor.switcher, &sw_rect);
+    sm_vis = g_compositor.startmenu.bounds(&g_compositor.startmenu, &sm_rect);
     ime_vis = ime_bounds(&ime_rect);
     cal_vis = calendar_bounds(&cal_rect);
     if (g_compositor.renderer.menu_shown_rect.w != 0 && g_compositor.renderer.menu_shown_rect.h != 0)
@@ -449,7 +447,7 @@ static void present_frame()
     }
     if (sw_vis)
     {
-        switcher_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
+        g_compositor.switcher.draw_overlay(&g_compositor.switcher, g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
         g_compositor.renderer.switcher_shown_rect = sw_rect;
     }
     else
@@ -461,7 +459,7 @@ static void present_frame()
     }
     if (sm_vis)
     {
-        startmenu_draw_overlay(g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
+        g_compositor.startmenu.draw_overlay(&g_compositor.startmenu, g_compositor.renderer.front, g_compositor.renderer.stride, g_compositor.renderer.width, g_compositor.renderer.height);
         g_compositor.renderer.startmenu_shown_rect = sm_rect;
     }
     else
@@ -2534,4 +2532,30 @@ void cs_renderer_init(cs_renderer_t *self, cs_compositor_t *owner)
     self->text_width = renderer_text_width;
     self->blit_rect = renderer_blit_rect;
     self->title_h = renderer_title_h;
+}
+
+/* cwidget ????/?????compositor ??? cw_button_t */
+void cw_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
+{
+    comp_rect_t clip;
+
+    clip.x = 0;
+    clip.y = 0;
+    clip.w = g_compositor.renderer.width;
+    clip.h = g_compositor.renderer.height;
+    g_compositor.renderer.fill_clip(&g_compositor.renderer, x, y, w, h,
+                                    color, &clip);
+}
+
+void cw_text(uint32_t x, uint32_t y, uint32_t color, const char *s,
+             unsigned long n)
+{
+    comp_rect_t clip;
+
+    clip.x = 0;
+    clip.y = 0;
+    clip.w = g_compositor.renderer.width;
+    clip.h = g_compositor.renderer.height;
+    g_compositor.renderer.text_clip(&g_compositor.renderer, x, y, s, n,
+                                    color, &clip);
 }
