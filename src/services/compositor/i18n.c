@@ -48,7 +48,7 @@ static const char *const g_i18n[][2] = {
     {"No match", "无匹配"},
 };
 
-void comp_i18n_init(void)
+void comp_i18n_init()
 {
     int lang = csos_lang_load();
 

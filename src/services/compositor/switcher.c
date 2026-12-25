@@ -348,11 +348,11 @@ void switcher_open(int reverse)
     gather_windows();
     if (g_count <= 0)
         return;
-    if (g_focus != NULL)
+    if (g_desktop.focused_window != NULL)
     {
         for (i = 0; i < g_count; i++)
         {
-            if (g_seqs[i] == g_focus->seq)
+            if (g_seqs[i] == g_desktop.focused_window->seq)
             {
                 focus_idx = i;
                 break;

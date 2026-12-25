@@ -9,6 +9,7 @@
 #include <input.h>
 #include <comp_ipc.h>
 #include "widget.h"
+#include "desk_icon.h"
 
 /* Windows 11 深色风格调色板 */
 #define COMP_BG_RGB 0x001A1A1Au
@@ -106,6 +107,84 @@ struct cs_window
 #define SPAWN_SLOT_N 4
 #define SPAWN_TIMEOUT_MS 4000u
 
+/* ---- 桌面（配置 / 壁纸 / 图标）数据结构 ---- */
+#define DESK_MAX_ITEMS 64
+#define DESK_NAME_MAX 64
+#define DESKTOP_BG_PATH_MAX 256
+
+enum
+{
+    DESK_KIND_APP = 0,
+    DESK_KIND_FOLDER,
+    DESK_KIND_FILE
+};
+
+enum
+{
+    DESK_SORT_NAME = 0,
+    DESK_SORT_SIZE,
+    DESK_SORT_TYPE,
+    DESK_SORT_DATE
+};
+
+enum
+{
+    DESK_SIZE_LARGE = 0,
+    DESK_SIZE_MEDIUM = 1,
+    DESK_SIZE_SMALL = 2
+};
+
+typedef enum desktop_bg_mode
+{
+    DESKTOP_BG_MODE_NONE = 0,
+    DESKTOP_BG_MODE_COVER = 1
+} desktop_bg_mode_t;
+
+typedef struct desk_item desk_item_t;
+
+typedef struct desk_item_ops
+{
+    const char *(*label)(const desk_item_t *self);
+    const char *(*app)(const desk_item_t *self);
+    void (*open)(const desk_item_t *self);
+} desk_item_ops_t;
+
+struct desk_item
+{
+    uint8_t kind;                   /* DESK_KIND_* */
+    const cs_desk_icon_t *app_icon; /* 内置应用图标对象；非应用为 NULL */
+    const desk_item_ops_t *ops;     /* 按类型分派的行为方法表 */
+    char name[DESK_NAME_MAX];
+    uint64_t size;
+    int64_t mtime;
+    int32_t x;
+    int32_t y;
+};
+
+/* 桌面应用图标统一规格 */
+typedef struct cs_desk_icon_style
+{
+    uint32_t cell_w;
+    uint32_t cell_h;
+    uint32_t glyph_w;
+    uint32_t glyph_h;
+    uint32_t label_gap;
+    uint32_t font_w;
+    uint32_t font_h;
+    uint32_t origin_x;
+    uint32_t origin_y;
+    uint32_t gap_x;
+    uint32_t gap_y;
+    uint32_t sel_bg;
+    uint32_t label_fg;
+    uint32_t label_sel_fg;
+} cs_desk_icon_style_t;
+
+/* 桌面图标项对象方法 */
+const char *desk_item_label(const desk_item_t *self);
+const char *desk_item_app(const desk_item_t *self);
+void desk_item_open(const desk_item_t *self);
+
 /* 桌面管理器 */
 struct cs_desktop
 {
@@ -139,6 +218,37 @@ struct cs_desktop
     unsigned long layout_generation;
     cs_window_t *current_window;
 
+    /* 桌面配置与壁纸状态 */
+    char background[DESKTOP_BG_PATH_MAX];
+    desktop_bg_mode_t background_mode;
+    uint32_t *bg_pixels;
+    uint32_t bg_width;
+    uint32_t bg_height;
+
+    /* 桌面图标状态 */
+    desk_item_t items[DESK_MAX_ITEMS];
+    int count;
+    uint8_t selected[DESK_MAX_ITEMS];
+    int selected_index;
+
+    int view_size;
+    int sort_mode;
+    int auto_arrange;
+    int align_grid;
+    int show_icons;
+
+    int dragging;
+    int32_t drag_mx0;
+    int32_t drag_my0;
+    int32_t drag_x0[DESK_MAX_ITEMS];
+    int32_t drag_y0[DESK_MAX_ITEMS];
+
+    int renaming;
+    int rename_idx;
+    char rename_buf[DESK_NAME_MAX];
+    int rename_buf_len;
+    int rename_shift;
+
     cs_window_t *(*new_window)(cs_desktop_t *self);
     cs_window_t *(*first_window)(cs_desktop_t *self);
     cs_window_t *(*next_window)(cs_desktop_t *self, cs_window_t *window);
@@ -149,36 +259,65 @@ struct cs_desktop
     cs_window_t *(*hit_test)(cs_desktop_t *self, uint32_t x, uint32_t y);
     cs_window_t *(*taskbar_nth)(cs_desktop_t *self, int n);
     int (*taskbar_count)(cs_desktop_t *self);
+
+    /* 桌面配置与壁纸方法 */
+    void (*init)(cs_desktop_t *self, uint32_t width, uint32_t height);
+    int (*load_config)(cs_desktop_t *self, const char *path);
+    int (*background_init)(cs_desktop_t *self, uint32_t width, uint32_t height);
+    int (*background_ready)(cs_desktop_t *self);
+    const uint32_t *(*background_pixels)(cs_desktop_t *self);
+    void (*background_free)(cs_desktop_t *self);
+
+    /* 桌面图标方法 */
+    void (*reload)(cs_desktop_t *self);
+    void (*refresh)(cs_desktop_t *self);
+    int (*icon_count)(cs_desktop_t *self);
+    const cs_desk_icon_style_t *(*icon_style)(cs_desktop_t *self);
+    void (*icon_rect)(cs_desktop_t *self, int n, comp_rect_t *r);
+    int (*icon_at)(cs_desktop_t *self, uint32_t x, uint32_t y);
+    int (*icons_bbox)(cs_desktop_t *self, comp_rect_t *r);
+    int (*item_kind)(cs_desktop_t *self, int n);
+    int (*item_is_app)(cs_desktop_t *self, int n);
+    const char *(*item_app)(cs_desktop_t *self, int n);
+    const char *(*item_label)(cs_desktop_t *self, int n);
+    int (*selected_count)(cs_desktop_t *self);
+    bool (*is_selected)(cs_desktop_t *self, int n);
+    void (*select_one)(cs_desktop_t *self, int n);
+    void (*clear_selection)(cs_desktop_t *self);
+    int (*select_band)(cs_desktop_t *self, uint32_t x0, uint32_t y0,
+                       uint32_t x1, uint32_t y1);
+    bool (*drag_active)(cs_desktop_t *self);
+    int (*drag_start)(cs_desktop_t *self, int anchor, uint32_t mx,
+                      uint32_t my);
+    int (*drag_move)(cs_desktop_t *self, uint32_t mx, uint32_t my);
+    void (*drag_end)(cs_desktop_t *self);
+    void (*open_item)(cs_desktop_t *self, int n);
+    int (*new_item)(cs_desktop_t *self, int kind);
+    int (*delete_item)(cs_desktop_t *self, int n);
+    int (*rename_begin)(cs_desktop_t *self, int n);
+    int (*rename_active)(cs_desktop_t *self);
+    int (*rename_active_for)(cs_desktop_t *self, int n);
+    const char *(*rename_text)(cs_desktop_t *self);
+    int (*rename_len)(cs_desktop_t *self);
+    int (*rename_key)(cs_desktop_t *self, uint16_t code, int value);
+    int (*rename_text_cp)(cs_desktop_t *self, uint32_t cp);
+    int (*rename_commit)(cs_desktop_t *self);
+    void (*rename_cancel)(cs_desktop_t *self);
+    int (*get_icon_size)(cs_desktop_t *self);
+    int (*get_sort)(cs_desktop_t *self);
+    int (*get_auto_arrange)(cs_desktop_t *self);
+    int (*get_align_grid)(cs_desktop_t *self);
+    int (*get_show_icons)(cs_desktop_t *self);
+    void (*set_icon_size)(cs_desktop_t *self, int size);
+    void (*set_sort)(cs_desktop_t *self, int sort);
+    void (*toggle_auto_arrange)(cs_desktop_t *self);
+    void (*toggle_align_grid)(cs_desktop_t *self);
+    void (*toggle_show_icons)(cs_desktop_t *self);
 };
 
 extern cs_desktop_t g_desktop;
 
-/* 构造/绑定桌面单例方法，并初始化非零默认值。 */
-void cs_desktop_init(void);
-
-/* 旧全局变量名兼容层：现有 input/ipc/render 等模块无需一次性改名。 */
-#define g_whead g_desktop.window_head
-#define g_wtail g_desktop.window_tail
-#define g_z g_desktop.z_order
-#define g_zcap g_desktop.z_capacity
-#define g_nwin g_desktop.window_count
-#define g_focus g_desktop.focused_window
-#define g_mbuttons g_desktop.mouse_buttons
-#define g_dragwin g_desktop.drag_window
-#define g_btnwin g_desktop.button_window
-#define g_btnid g_desktop.button_id
-#define g_resizewin g_desktop.resize_window
-#define g_resize_mode g_desktop.resize_mode
-#define g_settings_armed g_desktop.settings_armed
-#define g_spawn_pending g_desktop.spawn_pending
-#define g_spawn_deadline g_desktop.spawn_deadline
-#define g_now_ms g_desktop.now_ms
-#define g_drag_ox g_desktop.drag_offset_x
-#define g_drag_oy g_desktop.drag_offset_y
-#define g_evt_drops g_desktop.event_drops
-#define g_layout_gen g_desktop.layout_generation
-#define g_curw g_desktop.current_window
-#define g_win_seq g_desktop.window_sequence
+void cs_desktop_init();
 
 /* 该程序是否仍在启动中：已超时的槽位顺手清掉（并记一条失败日志） */
 int spawn_busy(int slot, uint64_t now_ms);
@@ -186,25 +325,6 @@ int spawn_busy(int slot, uint64_t now_ms);
 void spawn_clear_by_title(const char *title);
 
 #define DESK_DBL_MS 500
-
-/* 桌面应用图标统一规格 */
-typedef struct cs_desk_icon_style
-{
-    uint32_t cell_w;
-    uint32_t cell_h;
-    uint32_t glyph_w;
-    uint32_t glyph_h;
-    uint32_t label_gap;
-    uint32_t font_w;
-    uint32_t font_h;
-    uint32_t origin_x;
-    uint32_t origin_y;
-    uint32_t gap_x;
-    uint32_t gap_y;
-    uint32_t sel_bg;
-    uint32_t label_fg;
-    uint32_t label_sel_fg;
-} cs_desk_icon_style_t;
 
 /* 重画整列图标（选中态变化时用） */
 void repaint_desktop_icons(void);

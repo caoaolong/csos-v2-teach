@@ -22,9 +22,8 @@ $(BUILD_DIR)/services/compositor/tfont.o: $(SRC_DIR)/services/compositor/tfont.c
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -mno-mmx -mno-sse -Os -I$(COMP_DIR) -c -o $@ $<
 
-# desktop_bg.o 用 libjpeg-turbo 解码壁纸并做 3648x2736 -> 1920x1080 的
-# cover 双线性缩放，-O2 提速
-$(BUILD_DIR)/services/compositor/desktop_bg.o: $(SRC_DIR)/services/compositor/desktop_bg.c
+# desktop.o 同时负责桌面配置、libjpeg-turbo 壁纸解码和图标整理，-O2 提速。
+$(BUILD_DIR)/services/compositor/desktop.o: $(SRC_DIR)/services/compositor/desktop.c
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -O2 -I$(COMP_DIR) -I$(LIBJPEG_TURBO_DIR)/csos -I$(LIBJPEG_TURBO_DIR)/src -c -o $@ $<
 

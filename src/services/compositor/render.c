@@ -3,8 +3,6 @@
 #include "app_icons.h"
 #include "calendar.h"
 #include "cursor.h"
-#include "desktop_bg.h"
-#include "desktop.h"
 #include "frame.h"
 #include "i18n.h"
 #include "ime.h"
@@ -672,7 +670,7 @@ int display_poll_reinit()
     if (render_init(px, info.pitch / 4, info.width, info.height,
                     info.phys_w_mm) != 0)
         return -1;
-    (void)desktop_bg_init(g_width, g_height);
+    (void)g_desktop.background_init(&g_desktop, g_width, g_height);
     g_cx = clamp_u32((int)ocx, g_max_x);
     g_cy = clamp_u32((int)ocy, g_max_y);
     cursor_invalidate();
@@ -716,7 +714,7 @@ int display_poll_reinit()
         w->dirty_seq++;
         send_win_geom(w);
     }
-    g_layout_gen++;
+    g_desktop.layout_generation++;
     return 1;
 }
 
@@ -1011,9 +1009,9 @@ void comp_fill_round_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
 
 void comp_fill(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t color)
 {
-    if (g_curw == NULL)
+    if (g_desktop.current_window == NULL)
         return;
-    comp_fill_clip(x, y, w, h, color, &g_curw->win);
+    comp_fill_clip(x, y, w, h, color, &g_desktop.current_window->win);
 }
 
 /* 带 alpha 的矩形填充：图标资源像素使用 0xAARRGGBB，先与场景缓冲混合 */
@@ -1413,9 +1411,9 @@ static void paint_strips_skip(comp_rect_t *strips, int ns, cs_window_t *skip)
         int k;
 
         g_clip_a[0] = strips[s];
-        for (zi = 0; zi < g_nwin; zi++)
+        for (zi = 0; zi < g_desktop.window_count; zi++)
         {
-            cs_window_t *o = g_z[zi];
+            cs_window_t *o = g_desktop.z_order[zi];
             int m = 0;
 
             if (o == NULL || o == skip || o->minimized)
@@ -1472,9 +1470,9 @@ void paint_grow_gap(cs_window_t *w, const comp_rect_t *oldf)
 
 void comp_glyph(uint32_t x, uint32_t y, char ch, uint32_t fg)
 {
-    if (g_curw == NULL)
+    if (g_desktop.current_window == NULL)
         return;
-    comp_glyph_clip(x, y, ch, fg, &g_curw->win);
+    comp_glyph_clip(x, y, ch, fg, &g_desktop.current_window->win);
 }
 
 static int rect_inter(uint32_t ax, uint32_t ay, uint32_t aw, uint32_t ah,
@@ -1578,9 +1576,9 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
         return 0;
     g_clip_a[0] = first;
     n = 1;
-    for (zi = 0; zi < g_nwin; zi++)
+    for (zi = 0; zi < g_desktop.window_count; zi++)
     {
-        if (g_z[zi] == w)
+        if (g_desktop.z_order[zi] == w)
         {
             zpos = zi;
             break;
@@ -1588,9 +1586,9 @@ static int clip_visible(cs_window_t *w, uint32_t x, uint32_t y,
     }
     if (zpos < 0)
         return n;
-    for (zi = g_nwin - 1; zi > zpos; zi--)
+    for (zi = g_desktop.window_count - 1; zi > zpos; zi--)
     {
-        cs_window_t *o = g_z[zi];
+        cs_window_t *o = g_desktop.z_order[zi];
         int m = 0;
 
         if (o == NULL || o == w || o->minimized)
@@ -2430,7 +2428,7 @@ static void paint_file_glyph(uint32_t ix, uint32_t iy, uint32_t gw,
 static void paint_icon_label(const char *label, const comp_rect_t *card,
                              uint32_t s, int sel, const comp_rect_t *clip)
 {
-    const cs_desk_icon_style_t *st = g_desktop_icons.icon_style(&g_desktop_icons);
+    const cs_desk_icon_style_t *st = g_desktop.icon_style(&g_desktop);
     unsigned long len = 0;
     unsigned long bi = 0;
     uint32_t cells = 0;
@@ -2482,9 +2480,9 @@ static void paint_icon_label(const char *label, const comp_rect_t *card,
 static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
                              const comp_rect_t *clip)
 {
-    const cs_desk_icon_style_t *st = g_desktop_icons.icon_style(&g_desktop_icons);
-    const char *text = g_desktop_icons.rename_text(&g_desktop_icons);
-    unsigned long len = (unsigned long)g_desktop_icons.rename_len(&g_desktop_icons);
+    const cs_desk_icon_style_t *st = g_desktop.icon_style(&g_desktop);
+    const char *text = g_desktop.rename_text(&g_desktop);
+    unsigned long len = (unsigned long)g_desktop.rename_len(&g_desktop);
     uint32_t ch = COMP_FONT_H * s;
     uint32_t label_y = card->y + (st->glyph_h + st->label_gap) * s;
     uint32_t text_w = comp_text_width(text, len);
@@ -2531,7 +2529,7 @@ static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
 
 static void paint_icon_at(int n)
 {
-    const cs_desk_icon_style_t *st = g_desktop_icons.icon_style(&g_desktop_icons);
+    const cs_desk_icon_style_t *st = g_desktop.icon_style(&g_desktop);
     comp_rect_t r;
     comp_rect_t scr;
     comp_rect_t glyph_clip;
@@ -2543,9 +2541,9 @@ static void paint_icon_at(int n)
     bool sel;
     int kind;
 
-    if (n < 0 || n >= g_desktop_icons.icon_count(&g_desktop_icons))
+    if (n < 0 || n >= g_desktop.icon_count(&g_desktop))
         return;
-    g_desktop_icons.icon_rect(&g_desktop_icons, n, &r);
+    g_desktop.icon_rect(&g_desktop, n, &r);
     if (r.w == 0 || r.h == 0)
         return;
     s = icon_scale();
@@ -2553,7 +2551,7 @@ static void paint_icon_at(int n)
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    sel = g_desktop_icons.is_selected(&g_desktop_icons, n);
+    sel = g_desktop.is_selected(&g_desktop, n);
     if (sel)
         comp_fill_round_clip(r.x, r.y, r.w, r.h, 5u * s, COMP_ROUND_ALL,
                              st->sel_bg, &scr);
@@ -2565,10 +2563,10 @@ static void paint_icon_at(int n)
     glyph_clip.y = gy;
     glyph_clip.w = gw;
     glyph_clip.h = gh;
-    kind = g_desktop_icons.item_kind(&g_desktop_icons, n);
+    kind = g_desktop.item_kind(&g_desktop, n);
     if (kind == DESK_KIND_APP)
     {
-        const char *app = g_desktop_icons.item_app(&g_desktop_icons, n);
+        const char *app = g_desktop.item_app(&g_desktop, n);
         const cs_app_icon_t *res = app != NULL ? app_icons_lookup(app) : NULL;
 
         if (res != NULL)
@@ -2580,10 +2578,10 @@ static void paint_icon_at(int n)
         paint_folder_glyph(gx, gy, gw, gh, &glyph_clip);
     else
         paint_file_glyph(gx, gy, gw, gh, &glyph_clip);
-    if (g_desktop_icons.rename_active_for(&g_desktop_icons, n))
+    if (g_desktop.rename_active_for(&g_desktop, n))
         paint_rename_box(n, &r, s, &scr);
     else
-        paint_icon_label(g_desktop_icons.item_label(&g_desktop_icons, n), &r, s, sel, &scr);
+        paint_icon_label(g_desktop.item_label(&g_desktop, n), &r, s, sel, &scr);
 }
 
 static int rect_overlaps_window(const comp_rect_t *r)
@@ -2606,7 +2604,7 @@ void repaint_desktop_icons(void)
 {
     comp_rect_t nb;
     comp_rect_t u;
-    int have = g_desktop_icons.icons_bbox(&g_desktop_icons, &nb);
+    int have = g_desktop.icons_bbox(&g_desktop, &nb);
     int had = g_desk_last_bbox.w != 0 && g_desk_last_bbox.h != 0;
 
     if (!have && !had)
@@ -2664,7 +2662,7 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     scr.w = g_width;
     scr.h = g_height;
     {
-        const uint32_t *bg = desktop_bg_pixels();
+        const uint32_t *bg = g_desktop.background_pixels(&g_desktop);
 
         if (bg != NULL)
         {
@@ -2707,11 +2705,11 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
         int n;
 
         /* 重绘区只要和某个图标相交，就把该图标补画一遍 */
-        for (n = 0; n < g_desktop_icons.icon_count(&g_desktop_icons); n++)
+        for (n = 0; n < g_desktop.icon_count(&g_desktop); n++)
         {
             comp_rect_t ir;
 
-            g_desktop_icons.icon_rect(&g_desktop_icons, n, &ir);
+            g_desktop.icon_rect(&g_desktop, n, &ir);
             if (ir.w == 0 || ir.h == 0)
                 continue;
             if (x < ir.x + ir.w && ir.x < x + w && y < ir.y + ir.h &&
@@ -2885,7 +2883,7 @@ void exec_fill(const uint8_t *p)
                  ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
     uint32_t color = (uint32_t)p[16] | ((uint32_t)p[17] << 8) |
                      ((uint32_t)p[18] << 16) | ((uint32_t)p[19] << 24);
-    cs_window_t *cw = g_curw;
+    cs_window_t *cw = g_desktop.current_window;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -2910,7 +2908,7 @@ void exec_text(const uint8_t *p, unsigned long len)
     uint32_t cw;
     uint32_t chh;
     unsigned long n;
-    cs_window_t *w = g_curw;
+    cs_window_t *w = g_desktop.current_window;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -2978,7 +2976,7 @@ void exec_scroll(const uint8_t *p, unsigned long len)
     uint32_t hgt;
     uint32_t dy;
     uint32_t color;
-    cs_window_t *w = g_curw;
+    cs_window_t *w = g_desktop.current_window;
     uint32_t x0;
     uint32_t y0;
     uint32_t x1;
@@ -3095,8 +3093,8 @@ void composite_pending()
 {
     int zi;
 
-    for (zi = 0; zi < g_nwin; zi++)
-        composite_win(g_z[zi]);
+    for (zi = 0; zi < g_desktop.window_count; zi++)
+        composite_win(g_desktop.z_order[zi]);
 }
 
 void repaint_all_composite(void)
@@ -3104,9 +3102,9 @@ void repaint_all_composite(void)
     int zi;
 
     paint_desktop_rect(0, 0, g_width, g_height);
-    for (zi = 0; zi < g_nwin; zi++)
+    for (zi = 0; zi < g_desktop.window_count; zi++)
     {
-        cs_window_t *w = g_z[zi];
+        cs_window_t *w = g_desktop.z_order[zi];
 
         if (w == NULL || w->minimized)
             continue;
@@ -3123,5 +3121,5 @@ void repaint_all_composite(void)
         frame_paint(w);
     }
     paint_taskbar();
-    g_layout_gen++;
+    g_desktop.layout_generation++;
 }

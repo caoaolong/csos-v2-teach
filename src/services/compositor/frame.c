@@ -74,7 +74,7 @@ void frame_caption_button(cs_window_t *w, int id, cs_button_t *b)
     b->fg = w->focused ? COMP_FG_RGB : 0x00A8A8A8u;
     b->danger = (id == CAP_CLOSE) ? 1 : 0;
     b->set_state(b, b->hit(b, g_cx, g_cy),
-                 g_btnwin == w && g_btnid == id, 0);
+                 g_desktop.button_window == w && g_desktop.button_id == id, 0);
 }
 
 /* 检测坐标落在哪个标题栏按钮上 */

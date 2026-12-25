@@ -1,6 +1,5 @@
 #include "comp.h"
 #include "ime.h"
-#include "desktop.h"
 #include "fatal.h"
 #include "i18n.h"
 #include "startmenu.h"
@@ -1137,7 +1136,7 @@ static void deliver_utf8(const char *s)
         }
         return;
     }
-    if (g_desktop_icons.rename_active(&g_desktop_icons))
+    if (g_desktop.rename_active(&g_desktop))
     {
         while (pos < len)
         {
@@ -1146,12 +1145,12 @@ static void deliver_utf8(const char *s)
 
             pos += nb;
             if (cp >= 0x20u)
-                (void)g_desktop_icons.rename_text_cp(&g_desktop_icons, cp);
+                (void)g_desktop.rename_text_cp(&g_desktop, cp);
         }
         repaint_desktop_icons();
         return;
     }
-    if (g_focus != NULL)
+    if (g_desktop.focused_window != NULL)
     {
         input_event_t evs[24];
         int n = 0;
@@ -1164,15 +1163,15 @@ static void deliver_utf8(const char *s)
             pos += nb;
             if (cp < 0x20u)
                 continue;
-            evs[n].time_ms = g_now_ms;
+            evs[n].time_ms = g_desktop.now_ms;
             evs[n].type = INPUT_EV_TEXT;
             evs[n].code = 0;
             evs[n].value = (int32_t)cp;
             n++;
         }
-        if (n > 0 && forward_events(g_focus, evs, n) != 0)
+        if (n > 0 && forward_events(g_desktop.focused_window, evs, n) != 0)
         {
-            cs_window_t *fw = g_focus;
+            cs_window_t *fw = g_desktop.focused_window;
 
             win_teardown(fw, "evt write");
             refocus_top();

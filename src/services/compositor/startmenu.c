@@ -655,7 +655,7 @@ static void launch_app(int app_id)
     }
     if (app_id == 3)
     {
-        if (spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms))
+        if (spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms))
         {
             log_failure("COMP", "settings still launching, click ignored\n");
             return;

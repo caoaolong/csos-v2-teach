@@ -1,7 +1,6 @@
 #include "comp.h"
 #include "calendar.h"
 #include "cursor.h"
-#include "desktop.h"
 #include "frame.h"
 #include "ime.h"
 #include "menu.h"
@@ -86,21 +85,21 @@ static int open_desktop_context(uint32_t x, uint32_t y)
         return 0;
     if (g_settings_btn.hit(&g_settings_btn, x, y))
         return 0;
-    ic = g_desktop_icons.icon_at(&g_desktop_icons, x, y);
+    ic = g_desktop.icon_at(&g_desktop, x, y);
     if (ic >= 0)
     {
-        if (!g_desktop_icons.is_selected(&g_desktop_icons, ic))
+        if (!g_desktop.is_selected(&g_desktop, ic))
         {
-            g_desktop_icons.select_one(&g_desktop_icons, ic);
+            g_desktop.select_one(&g_desktop, ic);
             repaint_desktop_icons();
         }
         menu_open_desktop_icon(x, y, ic);
         log_success("COMP", "desktop icon menu %d @%u,%u\n", ic, x, y);
         return 1;
     }
-    if (g_desktop_icons.selected_count(&g_desktop_icons) > 0)
+    if (g_desktop.selected_count(&g_desktop) > 0)
     {
-        g_desktop_icons.clear_selection(&g_desktop_icons);
+        g_desktop.clear_selection(&g_desktop);
         repaint_desktop_icons();
     }
     menu_open_desktop(x, y);
@@ -121,7 +120,7 @@ int poll_mouse(int mfd)
     static int mx_acc;
     static int my_acc;
     long nev;
-    unsigned long gen0 = g_layout_gen;
+    unsigned long gen0 = g_desktop.layout_generation;
     int need_move = 0;
     int need_resize = 0;
     int swallow_evs = 0;
@@ -138,7 +137,7 @@ int poll_mouse(int mfd)
     for (i = 0; i < nev; i++)
     {
         if (mevs[i].time_ms != 0)
-            g_now_ms = mevs[i].time_ms;
+            g_desktop.now_ms = mevs[i].time_ms;
         /* 鼠标相对位移事件 */
         if (mevs[i].type == INPUT_EV_REL)
         {
@@ -163,8 +162,8 @@ int poll_mouse(int mfd)
                 /* 鼠标左键按下 */
                 if (mevs[i].value)
                 {
-                    /* g_mbuttons 中标记鼠标左键按下 */
-                    g_mbuttons |= 0x01u;
+                    /* g_desktop.mouse_buttons 中标记鼠标左键按下 */
+                    g_desktop.mouse_buttons |= 0x01u;
                     ime_cancel_composition();
                     if (menu_is_open())
                     {
@@ -194,9 +193,9 @@ int poll_mouse(int mfd)
                         mhave = 1;
                         continue;
                     }
-                    if (g_desktop_icons.rename_active(&g_desktop_icons))
+                    if (g_desktop.rename_active(&g_desktop))
                     {
-                        (void)g_desktop_icons.rename_commit(&g_desktop_icons);
+                        (void)g_desktop.rename_commit(&g_desktop);
                         ime_cancel_composition();
                         repaint_desktop_icons();
                     }
@@ -215,8 +214,8 @@ int poll_mouse(int mfd)
                         /* 点击了标题栏按钮 */
                         if (cap >= 0)
                         {
-                            g_btnwin = w;
-                            g_btnid = cap;
+                            g_desktop.button_window = w;
+                            g_desktop.button_id = cap;
                         }
                         /* 点击了标题栏：双击最大化/还原，单击开始拖动 */
                         else if (hit == FRAME_HIT_TITLE)
@@ -226,7 +225,7 @@ int poll_mouse(int mfd)
                                     WIN_DBL_MS)
                             {
                                 g_title_last_seq = 0;
-                                g_dragwin = NULL;
+                                g_desktop.drag_window = NULL;
                                 win_toggle_max(w);
                                 log_success("COMP", "window %lu title dblclick\n",
                                             w->seq);
@@ -237,22 +236,22 @@ int poll_mouse(int mfd)
                                 g_title_last_ms = mevs[i].time_ms;
                                 if (!w->maximized)
                                 {
-                                    g_dragwin = w;
-                                    g_drag_ox = (int)g_cx - (int)w->frame.x;
-                                    g_drag_oy = (int)g_cy - (int)w->frame.y;
+                                    g_desktop.drag_window = w;
+                                    g_desktop.drag_offset_x = (int)g_cx - (int)w->frame.x;
+                                    g_desktop.drag_offset_y = (int)g_cy - (int)w->frame.y;
                                     g_drag_orig_rect = w->frame;
                                     g_move_coal = 2;
                                     log_success("COMP",
                                                 "drag start off=%d,%d\n",
-                                                g_drag_ox, g_drag_oy);
+                                                g_desktop.drag_offset_x, g_desktop.drag_offset_y);
                                 }
                             }
                         }
                         /* 点击了可缩放区域 */
                         else if (FRAME_HIT_IS_RESIZE(hit) && !w->maximized)
                         {
-                            g_resizewin = w;
-                            g_resize_mode = hit;
+                            g_desktop.resize_window = w;
+                            g_desktop.resize_mode = hit;
                             g_move_coal = 2;
                             log_success("COMP", "resize start mode=%d\n",
                                         hit);
@@ -321,17 +320,17 @@ int poll_mouse(int mfd)
                     /* 点击了设置按钮 */
                     else if (g_settings_btn.hit(&g_settings_btn, g_cx, g_cy))
                     {
-                        g_settings_armed = 1;
+                        g_desktop.settings_armed = 1;
                         repaint_taskbar();
                         log_success("COMP", "settings armed @%u,%u\n",
                                     g_cx, g_cy);
                     }
                     /* 点击了桌面图标 */
-                    else if ((ic = g_desktop_icons.icon_at(&g_desktop_icons, g_cx, g_cy)) >= 0)
+                    else if ((ic = g_desktop.icon_at(&g_desktop, g_cx, g_cy)) >= 0)
                     {
-                        if (!g_desktop_icons.is_selected(&g_desktop_icons, ic))
+                        if (!g_desktop.is_selected(&g_desktop, ic))
                         {
-                            g_desktop_icons.select_one(&g_desktop_icons, ic);
+                            g_desktop.select_one(&g_desktop, ic);
                             repaint_desktop_icons();
                             log_success("COMP", "desktop select %d @%u,%u\n",
                                         ic, g_cx, g_cy);
@@ -351,7 +350,7 @@ int poll_mouse(int mfd)
 
                             if (tw != NULL)
                             {
-                                if (tw == g_focus && tw->focused &&
+                                if (tw == g_desktop.focused_window && tw->focused &&
                                     !tw->minimized)
                                 {
                                     log_success("COMP",
@@ -370,18 +369,18 @@ int poll_mouse(int mfd)
                         }
                         else if (g_height > bh && g_cy < g_height - bh)
                         {
-                            if (g_desktop_icons.selected_count(&g_desktop_icons) > 0)
+                            if (g_desktop.selected_count(&g_desktop) > 0)
                             {
-                                g_desktop_icons.clear_selection(&g_desktop_icons);
+                                g_desktop.clear_selection(&g_desktop);
                                 repaint_desktop_icons();
                             }
                             g_desk_band_press = 1;
                             g_desk_band_x0 = g_cx;
                             g_desk_band_y0 = g_cy;
                         }
-                        else if (g_desktop_icons.selected_count(&g_desktop_icons) > 0)
+                        else if (g_desktop.selected_count(&g_desktop) > 0)
                         {
-                            g_desktop_icons.clear_selection(&g_desktop_icons);
+                            g_desktop.clear_selection(&g_desktop);
                             repaint_desktop_icons();
                         }
                     }
@@ -389,7 +388,7 @@ int poll_mouse(int mfd)
                 /* 鼠标左键抬起 */
                 else
                 {
-                    g_mbuttons &= (uint32_t)~0x01u;
+                    g_desktop.mouse_buttons &= (uint32_t)~0x01u;
                     if (g_menu_capture_buttons & 0x01u)
                     {
                         g_menu_capture_buttons &= (uint32_t)~0x01u;
@@ -409,7 +408,7 @@ int poll_mouse(int mfd)
                     if (g_desk_dragging)
                     {
                         g_desk_dragging = 0;
-                        g_desktop_icons.drag_end(&g_desktop_icons);
+                        g_desktop.drag_end(&g_desktop);
                         repaint_desktop_icons();
                         log_success("COMP", "desktop drag end\n");
                         g_desk_press_ic = -1;
@@ -425,8 +424,8 @@ int poll_mouse(int mfd)
                             int cnt;
 
                             g_desk_band_active = 0;
-                            cnt = g_desktop_icons.select_band(
-                                &g_desktop_icons, g_desk_band_x0,
+                            cnt = g_desktop.select_band(
+                                &g_desktop, g_desk_band_x0,
                                 g_desk_band_y0, g_cx, g_cy);
                             repaint_desktop_icons();
                             log_success("COMP", "desktop band select %d\n",
@@ -446,9 +445,9 @@ int poll_mouse(int mfd)
                             mevs[i].time_ms - g_desk_last_ms < DESK_DBL_MS)
                         {
                             g_desk_last_ic = -1;
-                            g_desktop_icons.clear_selection(&g_desktop_icons);
+                            g_desktop.clear_selection(&g_desktop);
                             repaint_desktop_icons();
-                            g_desktop_icons.open_item(&g_desktop_icons, pic);
+                            g_desktop.open_item(&g_desktop, pic);
                         }
                         else
                         {
@@ -459,13 +458,13 @@ int poll_mouse(int mfd)
                         mhave = 1;
                         continue;
                     }
-                    if (g_btnwin != NULL)
+                    if (g_desktop.button_window != NULL)
                     {
-                        cs_window_t *bw = g_btnwin;
-                        int bid = g_btnid;
+                        cs_window_t *bw = g_desktop.button_window;
+                        int bid = g_desktop.button_id;
 
-                        g_btnwin = NULL;
-                        g_btnid = -1;
+                        g_desktop.button_window = NULL;
+                        g_desktop.button_id = -1;
                         /* 判断鼠标左键抬起时是否和按下时在同一个标题栏按钮上 */
                         if (frame_caption_at(bw, g_cx, g_cy) == bid)
                         {
@@ -491,21 +490,21 @@ int poll_mouse(int mfd)
                         }
                     }
                     /* 鼠标左键点击设置按钮并抬起 */
-                    else if (g_settings_armed)
+                    else if (g_desktop.settings_armed)
                     {
                         int ins = g_settings_btn.hit(&g_settings_btn, g_cx, g_cy);
 
-                        g_settings_armed = 0;
+                        g_desktop.settings_armed = 0;
                         repaint_taskbar();
-                        if (ins && !spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms))
+                        if (ins && !spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms))
                             spawn_settings();
                     }
-                    else if (g_dragwin != NULL)
+                    else if (g_desktop.drag_window != NULL)
                     {
-                        cs_window_t *dw = g_dragwin;
+                        cs_window_t *dw = g_desktop.drag_window;
                         int snapped = 0;
 
-                        g_dragwin = NULL;
+                        g_desktop.drag_window = NULL;
                         if ((int)g_cx <= SNAP_EDGE)
                             snapped = win_snap_window(dw, WIN_SNAP_LEFT,
                                                       &g_drag_orig_rect);
@@ -517,29 +516,29 @@ int poll_mouse(int mfd)
                                                       &g_drag_orig_rect);
                         if (!snapped)
                         {
-                            move_window(dw, (int)g_cx - g_drag_ox,
-                                        (int)g_cy - g_drag_oy);
+                            move_window(dw, (int)g_cx - g_desktop.drag_offset_x,
+                                        (int)g_cy - g_desktop.drag_offset_y);
                             send_win_geom_move(dw); /* 最终位置必发 */
                         }
                         log_success("COMP", "drag end\n");
                     }
-                    else if (g_resizewin != NULL)
+                    else if (g_desktop.resize_window != NULL)
                     {
-                        if (resize_window(g_resizewin, g_resize_mode, g_cx,
+                        if (resize_window(g_desktop.resize_window, g_desktop.resize_mode, g_cx,
                                           g_cy) != 0)
                         {
-                            g_resizewin = NULL;
-                            g_resize_mode = -1;
+                            g_desktop.resize_window = NULL;
+                            g_desktop.resize_mode = -1;
                         }
                         else
                         {
                             /* 最终尺寸必发；补一次 EXPOSE 让客户端整窗重画 */
-                            send_win_geom_move(g_resizewin);
-                            g_resizewin->expose_pending = 1;
+                            send_win_geom_move(g_desktop.resize_window);
+                            g_desktop.resize_window->expose_pending = 1;
                         }
                         log_success("COMP", "resize end\n");
-                        g_resizewin = NULL;
-                        g_resize_mode = -1;
+                        g_desktop.resize_window = NULL;
+                        g_desktop.resize_mode = -1;
                     }
                 }
                 mhave = 1;
@@ -551,7 +550,7 @@ int poll_mouse(int mfd)
                 {
                     uint32_t bh = taskbar_h();
 
-                    g_mbuttons |= 0x02u;
+                    g_desktop.mouse_buttons |= 0x02u;
                     ime_cancel_composition();
                     if (menu_is_open())
                         menu_close();
@@ -566,9 +565,9 @@ int poll_mouse(int mfd)
                         calendar_close();
                         repaint_taskbar();
                     }
-                    if (g_desktop_icons.rename_active(&g_desktop_icons))
+                    if (g_desktop.rename_active(&g_desktop))
                     {
-                        (void)g_desktop_icons.rename_commit(&g_desktop_icons);
+                        (void)g_desktop.rename_commit(&g_desktop);
                         ime_cancel_composition();
                         repaint_desktop_icons();
                     }
@@ -592,7 +591,7 @@ int poll_mouse(int mfd)
                 }
                 else
                 {
-                    g_mbuttons &= (uint32_t)~0x02u;
+                    g_desktop.mouse_buttons &= (uint32_t)~0x02u;
                     if (g_menu_capture_buttons & 0x02u)
                     {
                         g_menu_capture_buttons &= (uint32_t)~0x02u;
@@ -608,8 +607,8 @@ int poll_mouse(int mfd)
             /* 鼠标中键事件 */
             else if (mevs[i].code == INPUT_BTN_MIDDLE)
             {
-                g_mbuttons = mevs[i].value ? g_mbuttons | 0x04u
-                                           : g_mbuttons & (uint32_t)~0x04u;
+                g_desktop.mouse_buttons = mevs[i].value ? g_desktop.mouse_buttons | 0x04u
+                                           : g_desktop.mouse_buttons & (uint32_t)~0x04u;
                 if (menu_is_open())
                     swallow_evs = 1;
                 mhave = 1;
@@ -641,15 +640,15 @@ int poll_mouse(int mfd)
             g_cx = clamp_u32(nx, g_max_x);
             g_cy = clamp_u32(ny, g_max_y);
             g_dirty = 1; /* 光标位置变化：下一次 present 重画 overlay */
-            if (g_mbuttons & 0x01u)
+            if (g_desktop.mouse_buttons & 0x01u)
             {
                 if (g_desk_press_ic >= 0 && !g_desk_dragging)
                 {
                     if (iabs_diff((int)g_cx, (int)g_desk_press_x) >= 4 ||
                         iabs_diff((int)g_cy, (int)g_desk_press_y) >= 4)
                     {
-                        if (g_desktop_icons.drag_start(
-                                &g_desktop_icons, g_desk_press_ic,
+                        if (g_desktop.drag_start(
+                                &g_desktop, g_desk_press_ic,
                                 g_desk_press_x, g_desk_press_y))
                         {
                             g_desk_dragging = 1;
@@ -660,7 +659,7 @@ int poll_mouse(int mfd)
                 }
                 if (g_desk_dragging)
                 {
-                    if (g_desktop_icons.drag_move(&g_desktop_icons, g_cx, g_cy))
+                    if (g_desktop.drag_move(&g_desktop, g_cx, g_cy))
                         repaint_desktop_icons();
                     swallow_evs = 1;
                 }
@@ -693,29 +692,29 @@ int poll_mouse(int mfd)
             {
                 swallow_evs = 1;
             }
-            if (g_btnwin != NULL &&
-                (g_btnwin->minimized ||
-                 frame_caption_at(g_btnwin, g_cx, g_cy) != g_btnid))
+            if (g_desktop.button_window != NULL &&
+                (g_desktop.button_window->minimized ||
+                 frame_caption_at(g_desktop.button_window, g_cx, g_cy) != g_desktop.button_id))
             {
-                cs_window_t *bw = g_btnwin;
+                cs_window_t *bw = g_desktop.button_window;
 
-                g_btnwin = NULL;
-                g_btnid = -1;
+                g_desktop.button_window = NULL;
+                g_desktop.button_id = -1;
                 if (!bw->minimized)
                     frame_paint_caption(bw);
             }
-            if (g_settings_armed &&
+            if (g_desktop.settings_armed &&
                 !g_settings_btn.hit(&g_settings_btn, g_cx, g_cy))
             {
-                g_settings_armed = 0;
+                g_desktop.settings_armed = 0;
                 repaint_taskbar();
             }
-            if (g_dragwin != NULL || g_resizewin != NULL)
+            if (g_desktop.drag_window != NULL || g_desktop.resize_window != NULL)
             {
                 if (++g_move_coal >= 3)
                 {
                     g_move_coal = 0;
-                    if (g_dragwin != NULL)
+                    if (g_desktop.drag_window != NULL)
                         need_move = 1;
                     else
                         need_resize = 1;
@@ -726,16 +725,16 @@ int poll_mouse(int mfd)
             mhave = 0;
         }
     }
-    if (need_move && g_dragwin != NULL)
+    if (need_move && g_desktop.drag_window != NULL)
     {
-        move_window(g_dragwin, (int)g_cx - g_drag_ox, (int)g_cy - g_drag_oy);
+        move_window(g_desktop.drag_window, (int)g_cx - g_desktop.drag_offset_x, (int)g_cy - g_desktop.drag_offset_y);
     }
-    else if (need_resize && g_resizewin != NULL)
+    else if (need_resize && g_desktop.resize_window != NULL)
     {
-        if (resize_window(g_resizewin, g_resize_mode, g_cx, g_cy) != 0)
+        if (resize_window(g_desktop.resize_window, g_desktop.resize_mode, g_cx, g_cy) != 0)
         {
-            g_resizewin = NULL;
-            g_resize_mode = -1;
+            g_desktop.resize_window = NULL;
+            g_desktop.resize_mode = -1;
         }
     }
     if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
@@ -761,7 +760,7 @@ int poll_mouse(int mfd)
     }
     if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
         !calendar_active() && !g_desk_dragging && !g_desk_band_active &&
-        !g_desktop_icons.rename_active(&g_desktop_icons))
+        !g_desktop.rename_active(&g_desktop))
     {
         long sig = frame_hot_sig();
 
@@ -770,7 +769,7 @@ int poll_mouse(int mfd)
             long old = g_hot_sig;
 
             g_hot_sig = sig;
-            if (g_layout_gen == gen0)
+            if (g_desktop.layout_generation == gen0)
                 frame_hot_repaint(old, sig);
         }
     }
@@ -795,7 +794,7 @@ int poll_keyboard(int kfd)
     for (i = 0; i < nev; i++)
     {
         if (kevs[i].time_ms != 0)
-            g_now_ms = kevs[i].time_ms; /* 键盘事件也推进"现在"，供启动闸门超时 */
+            g_desktop.now_ms = kevs[i].time_ms; /* 键盘事件也推进"现在"，供启动闸门超时 */
         if (kevs[i].type == INPUT_EV_KEY)
         {
             uint16_t kc = kevs[i].code;
@@ -863,9 +862,9 @@ int poll_keyboard(int kfd)
                             ime_cancel_composition();
                             repaint_taskbar();
                         }
-                        if (g_desktop_icons.rename_active(&g_desktop_icons))
+                        if (g_desktop.rename_active(&g_desktop))
                         {
-                            (void)g_desktop_icons.rename_commit(&g_desktop_icons);
+                            (void)g_desktop.rename_commit(&g_desktop);
                             ime_cancel_composition();
                             repaint_desktop_icons();
                         }
@@ -906,8 +905,8 @@ int poll_keyboard(int kfd)
             }
         }
         if (kevs[i].type == INPUT_EV_KEY && !menu_is_open() &&
-            (startmenu_active() || g_desktop_icons.rename_active(&g_desktop_icons) ||
-             g_focus != NULL))
+            (startmenu_active() || g_desktop.rename_active(&g_desktop) ||
+             g_desktop.focused_window != NULL))
         {
             uint16_t ikc = kevs[i].code;
             int ikv = kevs[i].value;
@@ -948,15 +947,15 @@ int poll_keyboard(int kfd)
             swallow = 1;
             continue;
         }
-        if (kevs[i].type == INPUT_EV_KEY && g_desktop_icons.rename_active(&g_desktop_icons))
+        if (kevs[i].type == INPUT_EV_KEY && g_desktop.rename_active(&g_desktop))
         {
             if (kevs[i].value == INPUT_KEY_PRESS)
                 g_menu_captured_key = kevs[i].code;
             else if (kevs[i].code == g_menu_captured_key)
                 g_menu_captured_key = 0;
-            if (g_desktop_icons.rename_key(&g_desktop_icons, kevs[i].code, kevs[i].value))
+            if (g_desktop.rename_key(&g_desktop, kevs[i].code, kevs[i].value))
                 repaint_desktop_icons();
-            if (!g_desktop_icons.rename_active(&g_desktop_icons))
+            if (!g_desktop.rename_active(&g_desktop))
                 ime_cancel_composition();
             swallow = 1;
             continue;
@@ -991,7 +990,7 @@ int poll_keyboard(int kfd)
     }
     if (!swallow)
     {
-        cs_window_t *fw = g_focus;
+        cs_window_t *fw = g_desktop.focused_window;
 
         if (fw != NULL && forward_events(fw, kevs, nev) != 0)
         {

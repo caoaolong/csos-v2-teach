@@ -20,7 +20,7 @@ static void desk_icon_impl_launch(const cs_desk_icon_t *self, int slot,
 {
     if (self == NULL || spawn == NULL)
         return;
-    if (spawn_busy(slot, g_now_ms))
+    if (spawn_busy(slot, g_desktop.now_ms))
     {
         log_failure("COMP", "desktop icon %d still launching, click ignored\n",
                     self->index);

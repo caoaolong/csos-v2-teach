@@ -37,7 +37,7 @@ static int evt_send_fd(int fd, uint16_t type, const void *payload,
          * 打开私有 evt 读端，但主循环的 pending 补发会兜底。 */
         if (retries-- <= 0)
         {
-            g_evt_drops++;
+            g_desktop.event_drops++;
             return (type == COMP_MSG_EVTS || type == COMP_MSG_CURSOR) ? 0
                                                                        : -1;
         }
@@ -94,7 +94,7 @@ int send_cursor(cs_window_t *w)
         }
         if (r > 0)
         {
-            g_evt_drops++;
+            g_desktop.event_drops++;
             return 0;
         }
         if (r == -2)
@@ -307,7 +307,7 @@ static int on_create(const uint8_t *p, unsigned long len, int fd)
             w->frame.w = g_width;
         if (w->frame.h > dh)
             w->frame.h = dh;
-        off = (int)((unsigned)g_nwin * 48u) % 240 - 120;
+        off = (int)((unsigned)g_desktop.window_count * 48u) % 240 - 120;
         cx0 = (int)((g_width - w->frame.w) / 2) + off;
         cy0 = (int)((dh - w->frame.h) / 2) + off;
         if (cx0 < 0)
@@ -378,12 +378,12 @@ int spawn_busy(int slot, uint64_t now_ms)
 {
     if (slot < 0 || slot >= SPAWN_SLOT_N)
         return 0;
-    if ((g_spawn_pending & (1 << slot)) == 0)
+    if ((g_desktop.spawn_pending & (1 << slot)) == 0)
         return 0;
-    if (g_spawn_deadline[slot] != 0 && now_ms >= g_spawn_deadline[slot])
+    if (g_desktop.spawn_deadline[slot] != 0 && now_ms >= g_desktop.spawn_deadline[slot])
     {
-        g_spawn_pending &= ~(1 << slot);
-        g_spawn_deadline[slot] = 0;
+        g_desktop.spawn_pending &= ~(1 << slot);
+        g_desktop.spawn_deadline[slot] = 0;
         log_failure("COMP", "spawn %s timeout, no window\n",
                     g_spawn_slot_def[slot].name);
         return 0;
@@ -402,8 +402,8 @@ void spawn_clear_by_title(const char *title)
         if (g_spawn_slot_def[i].title[0] == title[0] &&
             strcmp(g_spawn_slot_def[i].title, title) == 0)
         {
-            g_spawn_pending &= ~(1 << i);
-            g_spawn_deadline[i] = 0;
+            g_desktop.spawn_pending &= ~(1 << i);
+            g_desktop.spawn_deadline[i] = 0;
             return;
         }
     }
@@ -486,8 +486,8 @@ void spawn_prog(const char *path, const char *name, int slot)
     }
     if (slot >= 0 && slot < SPAWN_SLOT_N)
     {
-        g_spawn_pending |= 1 << slot;
-        g_spawn_deadline[slot] = g_now_ms + SPAWN_TIMEOUT_MS;
+        g_desktop.spawn_pending |= 1 << slot;
+        g_desktop.spawn_deadline[slot] = g_desktop.now_ms + SPAWN_TIMEOUT_MS;
     }
     log_success("COMP", "spawn %s requested\n", name);
 }
@@ -536,24 +536,24 @@ void do_close(cs_window_t *w)
         return;
     id = (unsigned)w->seq;
     log_success("COMP", "window %u close requested\n", id);
-    g_btnwin = NULL;
-    g_btnid = -1;
-    g_dragwin = NULL;
-    g_resizewin = NULL;
-    g_resize_mode = -1;
+    g_desktop.button_window = NULL;
+    g_desktop.button_id = -1;
+    g_desktop.drag_window = NULL;
+    g_desktop.resize_window = NULL;
+    g_desktop.resize_mode = -1;
     if (w->evtfd >= 0)
     {
         (void)evt_send_fd(w->evtfd, COMP_MSG_CLOSE, NULL, 0);
     }
     win_teardown(w, "closed");
-    if (g_focus == NULL && g_nwin > 0)
+    if (g_desktop.focused_window == NULL && g_desktop.window_count > 0)
     {
-        cs_window_t *top = g_z[g_nwin - 1];
+        cs_window_t *top = g_desktop.z_order[g_desktop.window_count - 1];
 
         if (top != NULL)
         {
             top->focused = 1;
-            g_focus = top;
+            g_desktop.focused_window = top;
             ipc_send_focus(top, 1);
         }
     }
@@ -567,14 +567,14 @@ int ipc_listen()
     int rc;
 
     /* 重置全局窗口状态 */
-    g_nwin = 0;
-    g_focus = NULL;
-    g_dragwin = NULL;
-    g_btnwin = NULL;
-    g_btnid = -1;
-    g_resizewin = NULL;
-    g_resize_mode = -1;
-    g_evt_drops = 0;
+    g_desktop.window_count = 0;
+    g_desktop.focused_window = NULL;
+    g_desktop.drag_window = NULL;
+    g_desktop.button_window = NULL;
+    g_desktop.button_id = -1;
+    g_desktop.resize_window = NULL;
+    g_desktop.resize_mode = -1;
+    g_desktop.event_drops = 0;
     for (i = 0; i < COMP_MAX_PENDING; i++)
         g_pending[i] = -1;
 
@@ -740,7 +740,7 @@ int ipc_poll_privates()
         nx = win_next(cw);
         if (cw->cmdfd < 0)
             continue;
-        g_curw = cw;
+        g_desktop.current_window = cw;
         for (;;)
         {
             if (budget-- <= 0)
@@ -827,7 +827,7 @@ int ipc_poll_privates()
                 }
             }
         }
-        g_curw = NULL;
+        g_desktop.current_window = NULL;
     }
     return busy;
 }

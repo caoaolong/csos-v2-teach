@@ -1,6 +1,5 @@
 #include "comp.h"
 #include "cursor.h"
-#include "desktop.h"
 #include "frame.h"
 #include "menu.h"
 #include <gfx/cursors/arrow.h>
@@ -144,9 +143,9 @@ static int cursor_pick()
 {
     cs_window_t *w;
 
-    if (g_resizewin != NULL)
-        return resize_shape(g_resize_mode);
-    if (g_dragwin != NULL || g_desktop_icons.drag_active(&g_desktop_icons))
+    if (g_desktop.resize_window != NULL)
+        return resize_shape(g_desktop.resize_mode);
+    if (g_desktop.drag_window != NULL || g_desktop.drag_active(&g_desktop))
         return CURSOR_SHAPE_MOVE;
     if (menu_is_open())
         return CURSOR_SHAPE_ARROW;

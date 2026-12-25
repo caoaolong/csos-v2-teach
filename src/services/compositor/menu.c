@@ -1,6 +1,5 @@
 #include "comp.h"
 #include "menu.h"
-#include "desktop.h"
 #include "fatal.h"
 #include "i18n.h"
 #include "tfont.h"
@@ -693,25 +692,25 @@ static int menu_cmd_checked(uint16_t cmd)
     switch (cmd)
     {
     case MENU_CMD_VIEW_LARGE:
-        return g_desktop_icons.get_icon_size(&g_desktop_icons) == DESK_SIZE_LARGE;
+        return g_desktop.get_icon_size(&g_desktop) == DESK_SIZE_LARGE;
     case MENU_CMD_VIEW_MEDIUM:
-        return g_desktop_icons.get_icon_size(&g_desktop_icons) == DESK_SIZE_MEDIUM;
+        return g_desktop.get_icon_size(&g_desktop) == DESK_SIZE_MEDIUM;
     case MENU_CMD_VIEW_SMALL:
-        return g_desktop_icons.get_icon_size(&g_desktop_icons) == DESK_SIZE_SMALL;
+        return g_desktop.get_icon_size(&g_desktop) == DESK_SIZE_SMALL;
     case MENU_CMD_VIEW_AUTO_ARRANGE:
-        return g_desktop_icons.get_auto_arrange(&g_desktop_icons);
+        return g_desktop.get_auto_arrange(&g_desktop);
     case MENU_CMD_VIEW_ALIGN_GRID:
-        return g_desktop_icons.get_align_grid(&g_desktop_icons);
+        return g_desktop.get_align_grid(&g_desktop);
     case MENU_CMD_VIEW_SHOW_ICONS:
-        return g_desktop_icons.get_show_icons(&g_desktop_icons);
+        return g_desktop.get_show_icons(&g_desktop);
     case MENU_CMD_SORT_NAME:
-        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_NAME;
+        return g_desktop.get_sort(&g_desktop) == DESK_SORT_NAME;
     case MENU_CMD_SORT_SIZE:
-        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_SIZE;
+        return g_desktop.get_sort(&g_desktop) == DESK_SORT_SIZE;
     case MENU_CMD_SORT_TYPE:
-        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_TYPE;
+        return g_desktop.get_sort(&g_desktop) == DESK_SORT_TYPE;
     case MENU_CMD_SORT_DATE:
-        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_DATE;
+        return g_desktop.get_sort(&g_desktop) == DESK_SORT_DATE;
     default:
         return 0;
     }
@@ -1148,12 +1147,12 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
     switch (cmd)
     {
     case MENU_CMD_REFRESH:
-        g_desktop_icons.refresh(&g_desktop_icons);
+        g_desktop.refresh(&g_desktop);
         repaint_all_composite();
         log_success("COMP", "desktop refresh\n");
         break;
     case MENU_CMD_DISPLAY_SETTINGS:
-        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms);
+        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms);
         if (slot_busy)
         {
             log_failure("COMP", "settings still launching, click ignored\n");
@@ -1165,7 +1164,7 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         }
         break;
     case MENU_CMD_PERSONALIZE:
-        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms);
+        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms);
         if (slot_busy)
         {
             log_failure("COMP", "settings still launching, click ignored\n");
@@ -1177,24 +1176,24 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         }
         break;
     case MENU_CMD_OPEN_ICON:
-        g_desktop_icons.open_item(&g_desktop_icons, (int)user);
+        g_desktop.open_item(&g_desktop, (int)user);
         break;
     case MENU_CMD_RENAME_ICON:
-        if (g_desktop_icons.rename_begin(&g_desktop_icons, (int)user))
+        if (g_desktop.rename_begin(&g_desktop, (int)user))
         {
             repaint_desktop_icons();
             log_success("COMP", "desktop rename begin %d\n", (int)user);
         }
         break;
     case MENU_CMD_DELETE_ICON:
-        if (g_desktop_icons.delete_item(&g_desktop_icons, (int)user))
+        if (g_desktop.delete_item(&g_desktop, (int)user))
             repaint_all_composite();
         break;
     case MENU_CMD_PROPERTIES:
         log_success("COMP", "icon properties\n");
         break;
     case MENU_CMD_TASKBAR_SETTINGS:
-        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_now_ms);
+        slot_busy = spawn_busy(SPAWN_SLOT_SETTINGS, g_desktop.now_ms);
         if (slot_busy)
         {
             log_failure("COMP", "settings still launching, click ignored\n");
@@ -1218,67 +1217,67 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         break;
     }
     case MENU_CMD_VIEW_LARGE:
-        g_desktop_icons.set_icon_size(&g_desktop_icons, DESK_SIZE_LARGE);
+        g_desktop.set_icon_size(&g_desktop, DESK_SIZE_LARGE);
         repaint_all_composite();
         log_success("COMP", "desktop view large\n");
         break;
     case MENU_CMD_VIEW_MEDIUM:
-        g_desktop_icons.set_icon_size(&g_desktop_icons, DESK_SIZE_MEDIUM);
+        g_desktop.set_icon_size(&g_desktop, DESK_SIZE_MEDIUM);
         repaint_all_composite();
         log_success("COMP", "desktop view medium\n");
         break;
     case MENU_CMD_VIEW_SMALL:
-        g_desktop_icons.set_icon_size(&g_desktop_icons, DESK_SIZE_SMALL);
+        g_desktop.set_icon_size(&g_desktop, DESK_SIZE_SMALL);
         repaint_all_composite();
         log_success("COMP", "desktop view small\n");
         break;
     case MENU_CMD_VIEW_AUTO_ARRANGE:
-        g_desktop_icons.toggle_auto_arrange(&g_desktop_icons);
+        g_desktop.toggle_auto_arrange(&g_desktop);
         repaint_all_composite();
         log_success("COMP", "desktop auto arrange %d\n",
-                    g_desktop_icons.get_auto_arrange(&g_desktop_icons));
+                    g_desktop.get_auto_arrange(&g_desktop));
         break;
     case MENU_CMD_VIEW_ALIGN_GRID:
-        g_desktop_icons.toggle_align_grid(&g_desktop_icons);
+        g_desktop.toggle_align_grid(&g_desktop);
         repaint_all_composite();
         log_success("COMP", "desktop align grid %d\n",
-                    g_desktop_icons.get_align_grid(&g_desktop_icons));
+                    g_desktop.get_align_grid(&g_desktop));
         break;
     case MENU_CMD_VIEW_SHOW_ICONS:
-        g_desktop_icons.toggle_show_icons(&g_desktop_icons);
+        g_desktop.toggle_show_icons(&g_desktop);
         repaint_all_composite();
         log_success("COMP", "desktop show icons %d\n",
-                    g_desktop_icons.get_show_icons(&g_desktop_icons));
+                    g_desktop.get_show_icons(&g_desktop));
         break;
     case MENU_CMD_SORT_NAME:
-        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_NAME);
+        g_desktop.set_sort(&g_desktop, DESK_SORT_NAME);
         repaint_all_composite();
         log_success("COMP", "desktop sort name\n");
         break;
     case MENU_CMD_SORT_SIZE:
-        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_SIZE);
+        g_desktop.set_sort(&g_desktop, DESK_SORT_SIZE);
         repaint_all_composite();
         log_success("COMP", "desktop sort size\n");
         break;
     case MENU_CMD_SORT_TYPE:
-        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_TYPE);
+        g_desktop.set_sort(&g_desktop, DESK_SORT_TYPE);
         repaint_all_composite();
         log_success("COMP", "desktop sort type\n");
         break;
     case MENU_CMD_SORT_DATE:
-        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_DATE);
+        g_desktop.set_sort(&g_desktop, DESK_SORT_DATE);
         repaint_all_composite();
         log_success("COMP", "desktop sort date\n");
         break;
     case MENU_CMD_NEW_FOLDER:
-        if (g_desktop_icons.new_item(&g_desktop_icons, DESK_KIND_FOLDER))
+        if (g_desktop.new_item(&g_desktop, DESK_KIND_FOLDER))
             repaint_all_composite();
         break;
     case MENU_CMD_NEW_SHORTCUT:
         log_success("COMP", "desktop new shortcut\n");
         break;
     case MENU_CMD_NEW_DOCUMENT:
-        if (g_desktop_icons.new_item(&g_desktop_icons, DESK_KIND_FILE))
+        if (g_desktop.new_item(&g_desktop, DESK_KIND_FILE))
             repaint_all_composite();
         break;
     default:
@@ -1341,7 +1340,7 @@ void menu_open_desktop_icon(uint32_t x, uint32_t y, int icon)
 {
     if (icon < 0)
         return;
-    menu_open_root(g_desktop_icons.item_is_app(&g_desktop_icons, icon) ? &g_icon_app_menu
+    menu_open_root(g_desktop.item_is_app(&g_desktop, icon) ? &g_icon_app_menu
                                              : &g_icon_file_menu,
                    x, y, (uint32_t)icon);
 }

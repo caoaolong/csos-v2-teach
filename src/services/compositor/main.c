@@ -1,8 +1,6 @@
 #include "comp.h"
 #include "app_icons.h"
 #include "calendar.h"
-#include "desktop.h"
-#include "desktop_bg.h"
 #include "i18n.h"
 #include "ime.h"
 #include "tfont.h"
@@ -148,8 +146,7 @@ int main()
     if (!g_tfont_ok)
         comp_fatal("font: vector font unavailable");
     (void)app_icons_load(CSOS_APP_ICONS_PATH);
-    (void)desktop_bg_init(g_width, g_height);
-    cs_desktop_icons_init();
+    g_desktop.init(&g_desktop, g_width, g_height);
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
 

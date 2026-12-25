@@ -304,9 +304,9 @@ void repaint_all()
     paint_desktop_rect(0, 0, g_width, g_height);
 
     /* 按顺序绘制窗口外边框 */
-    for (zi = 0; zi < g_nwin; zi++)
+    for (zi = 0; zi < g_desktop.window_count; zi++)
     {
-        cs_window_t *w = g_z[zi];
+        cs_window_t *w = g_desktop.z_order[zi];
 
         if (w != NULL)
             frame_paint(w);
@@ -323,7 +323,7 @@ void repaint_all()
 void repaint_layout()
 {
     repaint_all();
-    g_layout_gen++;
+    g_desktop.layout_generation++;
 }
 
 void layout_changed()
@@ -343,9 +343,9 @@ static void repaint_covered_frames(cs_window_t *w, const comp_rect_t *oldf)
 {
     int zi;
 
-    for (zi = 0; zi < g_nwin; zi++)
+    for (zi = 0; zi < g_desktop.window_count; zi++)
     {
-        cs_window_t *o = g_z[zi];
+        cs_window_t *o = g_desktop.z_order[zi];
 
         if (o != NULL && o != w && !o->minimized &&
             frame_overlap(&o->frame, oldf))
@@ -480,10 +480,10 @@ int move_window(cs_window_t *w, int nx, int ny)
         repaint_covered_frames(w, &oldf);
         frame_paint(w);
         win_dirty_rect(w, 0, 0, w->win.w, w->win.h);
-        g_layout_gen++;
-        for (zi = 0; zi < g_nwin; zi++)
+        g_desktop.layout_generation++;
+        for (zi = 0; zi < g_desktop.window_count; zi++)
         {
-            cs_window_t *o = g_z[zi];
+            cs_window_t *o = g_desktop.z_order[zi];
 
             if (o != NULL && o != w && !o->minimized &&
                 frame_overlap(&o->frame, &oldf))
@@ -566,10 +566,10 @@ int resize_window(cs_window_t *w, int mode, uint32_t cx, uint32_t cy)
         paint_grow_gap(w, &oldf);
         repaint_covered_frames(w, &oldf);
         frame_paint(w);
-        g_layout_gen++;
-        for (zi = 0; zi < g_nwin; zi++)
+        g_desktop.layout_generation++;
+        for (zi = 0; zi < g_desktop.window_count; zi++)
         {
-            cs_window_t *o = g_z[zi];
+            cs_window_t *o = g_desktop.z_order[zi];
 
             if (o != NULL && o != w && !o->minimized &&
                 frame_overlap(&o->frame, &oldf))
@@ -587,22 +587,22 @@ void win_minimize(cs_window_t *w)
     if (w == NULL || w->minimized)
         return;
     w->minimized = 1;
-    if (g_focus == w)
+    if (g_desktop.focused_window == w)
     {
         w->focused = 0;
-        g_focus = NULL;
+        g_desktop.focused_window = NULL;
     }
-    if (g_dragwin == w)
-        g_dragwin = NULL;
-    if (g_resizewin == w)
+    if (g_desktop.drag_window == w)
+        g_desktop.drag_window = NULL;
+    if (g_desktop.resize_window == w)
     {
-        g_resizewin = NULL;
-        g_resize_mode = -1;
+        g_desktop.resize_window = NULL;
+        g_desktop.resize_mode = -1;
     }
-    if (g_btnwin == w)
+    if (g_desktop.button_window == w)
     {
-        g_btnwin = NULL;
-        g_btnid = -1;
+        g_desktop.button_window = NULL;
+        g_desktop.button_id = -1;
     }
     log_success("COMP", "window %lu minimized\n", w->seq);
     refocus_top();
@@ -758,21 +758,4 @@ cs_window_t *cs_desktop_hit_test(cs_desktop_t *d, uint32_t x, uint32_t y)
 cs_window_t *hit_top(uint32_t x, uint32_t y)
 {
     return cs_desktop_hit_test(&g_desktop, x, y);
-}
-
-void cs_desktop_init(void)
-{
-    g_desktop.button_id = -1;
-    g_desktop.resize_mode = -1;
-
-    g_desktop.new_window = cs_desktop_new_window;
-    g_desktop.first_window = cs_desktop_first;
-    g_desktop.next_window = cs_desktop_next;
-    g_desktop.unlink_z = cs_desktop_unlink_z;
-    g_desktop.by_sequence = cs_desktop_by_seq;
-    g_desktop.focus_raise = cs_desktop_focus_raise;
-    g_desktop.refocus_top = cs_desktop_refocus_top;
-    g_desktop.hit_test = cs_desktop_hit_test;
-    g_desktop.taskbar_nth = cs_desktop_taskbar_nth;
-    g_desktop.taskbar_count = cs_desktop_taskbar_count;
 }
