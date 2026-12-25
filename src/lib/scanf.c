@@ -116,6 +116,81 @@ int vsscanf(const char *str, const char *fmt, va_list ap)
                     count++;
                 continue;
             }
+            if (spec == '[')
+            {
+                unsigned char set[256];
+                int invert = 0;
+                int n = 0;
+                const char *p = fmt;
+                char *out = suppress ? NULL : va_arg(ap, char *);
+
+                memset(set, 0, sizeof(set));
+                if (*p == '^')
+                {
+                    invert = 1;
+                    p++;
+                }
+                if (*p == ']')
+                {
+                    set[(unsigned char)']'] = 1;
+                    p++;
+                }
+                while (*p != '\0' && *p != ']')
+                {
+                    unsigned char first = (unsigned char)*p++;
+
+                    if (*p == '-' && p[1] != '\0' && p[1] != ']')
+                    {
+                        unsigned char last = (unsigned char)p[1];
+                        unsigned char ch;
+
+                        p += 2;
+                        if (first <= last)
+                        {
+                            for (ch = first;; ch++)
+                            {
+                                set[ch] = 1;
+                                if (ch == last)
+                                    break;
+                            }
+                        }
+                        else
+                        {
+                            for (ch = last;; ch++)
+                            {
+                                set[ch] = 1;
+                                if (ch == first)
+                                    break;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        set[first] = 1;
+                    }
+                }
+                if (*p == ']')
+                    p++;
+                fmt = p;
+                while (*s != '\0' && (width == 0 || n < width))
+                {
+                    unsigned char c = (unsigned char)*s;
+
+                    if (!!set[c] == !!invert)
+                        break;
+                    if (out != NULL)
+                        out[n] = (char)c;
+                    n++;
+                    s++;
+                }
+                if (n == 0)
+                    return count;
+                if (out != NULL)
+                    out[n] = '\0';
+                if (!suppress)
+                    count++;
+                continue;
+            }
             if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'o' ||
                 spec == 'x' || spec == 'X' || spec == 'p')
             {

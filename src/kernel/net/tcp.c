@@ -11,6 +11,7 @@
 #include <kernel/string.h>
 #include <kernel/tsc.h>
 #include <kernel/spinlock.h>
+#include <kernel/poll.h>
 #include <kernel/sched.h>
 
 #define TCP_TIME_WAIT_US 2000000ull
@@ -1851,6 +1852,7 @@ void tcp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
             }
         }
         spin_unlock_irqrestore(&g_tcp.lock, lock_flags);
+        poll_notify();
         return;
     }
     kernel_memcpy(pcb->peer_mac, frame + 6, 6);
@@ -1858,6 +1860,7 @@ void tcp_on_frame(netdev_t *dev, const uint8_t *frame, uint32_t src_ip_be,
     tcp_process_segment_locked(pcb, dev, frame, src_ip_be, src_port, dst_port,
                                seq, ack, flags, window, payload, payload_len);
     spin_unlock_irqrestore(&g_tcp.lock, lock_flags);
+    poll_notify();
 }
 
 int tcp_snapshot(csos_netstat_entry_t *out, unsigned long cap)

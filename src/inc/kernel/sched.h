@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <kernel/fd.h>
 #include <kernel/fpu.h>
+#include <abi.h>
 
 #define SCHED_YIELD_VECTOR 34
 
@@ -63,6 +64,20 @@ typedef struct task
     fd_entry_t *fds[FD_MAX]; /* 本任务 fd 表（NULL=空闲；共享描述引用计数） */
     /* FPU/SSE 现场：上下文切换时 fxsave/fxrstor；必须 16 字节对齐 */
     uint8_t fpu[FPU_STATE_SIZE] __attribute__((aligned(16)));
+
+    /* ---- ?????fork ???exec ??? ---- */
+    uint32_t uid;
+    uint32_t euid;
+    uint32_t suid;
+    uint32_t gid;
+    uint32_t egid;
+    uint32_t sgid;
+    uint32_t ngroups;
+    uint32_t groups[NGROUPS_MAX];
+    uint32_t umask;
+    /* ??? chroot ????????????????? */
+    char root[VFS_PATH_MAX];
+    char cwd[VFS_PATH_MAX];
 } task_t;
 
 _Static_assert(__builtin_offsetof(task_t, fpu) % 16 == 0,

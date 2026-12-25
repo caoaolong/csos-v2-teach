@@ -2342,7 +2342,8 @@ static int ext4_truncate_inode(ext4_sb_t *sb, ext4_inode_t *ip,
     return ext4_write_inode(sb, ip);
 }
 
-static int ext4_create_file(ext4_sb_t *sb, const char *rel, uint32_t *ino_out)
+static int ext4_create_file(ext4_sb_t *sb, const char *rel, uint32_t mode,
+                            uint32_t uid, uint32_t gid, uint32_t *ino_out)
 {
     char parent_path[VFS_PATH_MAX];
     char leaf[VFS_NAME_MAX];
@@ -2366,9 +2367,12 @@ static int ext4_create_file(ext4_sb_t *sb, const char *rel, uint32_t *ino_out)
         if (rc != VFS_ERR_NOENT)
             return rc;
     }
-    rc = ext4_alloc_inode(sb, EXT4_S_IFREG | 0644u, 0, &ip);
+    rc = ext4_alloc_inode(sb, (uint16_t)(EXT4_S_IFREG | (mode & 0777u)),
+                          0, &ip);
     if (rc != VFS_OK)
         return rc;
+    ip.uid = uid;
+    ip.gid = gid;
     ip.links = 1;
     rc = ext4_write_inode(sb, &ip);
     if (rc != VFS_OK)
@@ -2406,7 +2410,8 @@ static int ext4_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
     rc = ext4_lookup(sb, rel, &ino);
     if (rc == VFS_ERR_NOENT && (flags & VFS_O_CREAT) && !want_dir)
     {
-        rc = ext4_create_file(sb, rel, &ino);
+        rc = ext4_create_file(sb, rel, f->create_mode, f->create_uid,
+                              f->create_gid, &ino);
         if (rc != VFS_OK)
             return rc;
         dirty = 1;
@@ -2824,6 +2829,45 @@ static int ext4_fchmod(vfs_file_t *f, uint32_t mode)
     return ext4_write_inode(sb, ip);
 }
 
+static int ext4_chown(vfs_mount_t *m, const char *rel, uint32_t uid,
+                      uint32_t gid)
+{
+    ext4_sb_t *sb = (ext4_sb_t *)m->priv;
+    uint32_t ino;
+    ext4_inode_t ip;
+    int rc;
+
+    if (!sb || !rel)
+        return VFS_ERR_INVAL;
+    rc = ext4_lookup(sb, rel, &ino);
+    if (rc != VFS_OK)
+        return rc;
+    rc = ext4_read_inode(sb, ino, &ip);
+    if (rc != VFS_OK)
+        return rc;
+    if (uid != (uint32_t)-1)
+        ip.uid = uid;
+    if (gid != (uint32_t)-1)
+        ip.gid = gid;
+    ip.ctime = ext4_now_sec();
+    return ext4_write_inode(sb, &ip);
+}
+
+static int ext4_fchown(vfs_file_t *f, uint32_t uid, uint32_t gid)
+{
+    ext4_sb_t *sb = (ext4_sb_t *)f->mnt->priv;
+    ext4_inode_t *ip = (ext4_inode_t *)f->priv;
+
+    if (!sb || !ip)
+        return VFS_ERR_INVAL;
+    if (uid != (uint32_t)-1)
+        ip->uid = uid;
+    if (gid != (uint32_t)-1)
+        ip->gid = gid;
+    ip->ctime = ext4_now_sec();
+    return ext4_write_inode(sb, ip);
+}
+
 static void ext4_apply_times(ext4_inode_t *ip, uint64_t atime, uint64_t mtime)
 {
     if (atime != VFS_TIME_OMIT)
@@ -3140,7 +3184,8 @@ static int ext4_dir_is_descendant(ext4_sb_t *sb, uint32_t candidate,
     return 0;
 }
 
-static int ext4_mkdir(vfs_mount_t *m, const char *rel)
+static int ext4_mkdir(vfs_mount_t *m, const char *rel, uint32_t mode,
+                      uint32_t uid, uint32_t gid)
 {
     ext4_sb_t *sb = (ext4_sb_t *)m->priv;
     char parent_path[VFS_PATH_MAX];
@@ -3169,9 +3214,12 @@ static int ext4_mkdir(vfs_mount_t *m, const char *rel)
     if (rc != VFS_ERR_NOENT)
         return rc;
 
-    rc = ext4_alloc_inode(sb, EXT4_S_IFDIR | 0755u, 1, &ip);
+    rc = ext4_alloc_inode(sb, (uint16_t)(EXT4_S_IFDIR | (mode & 0777u)),
+                          1, &ip);
     if (rc != VFS_OK)
         return rc;
+    ip.uid = uid;
+    ip.gid = gid;
     ip.links = 2;
     rc = ext4_alloc_blocks(sb, 1, &phys, &got);
     if (rc != VFS_OK)
@@ -3631,6 +3679,8 @@ const fs_driver_t ext4_driver = {
     .fstat_info = ext4_fstat_info,
     .chmod = ext4_chmod,
     .fchmod = ext4_fchmod,
+    .chown = ext4_chown,
+    .fchown = ext4_fchown,
     .utimens = ext4_utimens,
     .futimens = ext4_futimens,
     .symlink = ext4_symlink,

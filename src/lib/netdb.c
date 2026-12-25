@@ -79,6 +79,66 @@ struct hostent *gethostbyname(const char *name)
     return &g_hostent;
 }
 
+struct servent *getservbyname(const char *name, const char *proto)
+{
+    static struct servent se;
+    static char sname[16];
+    static char sproto[8];
+    static char *aliases[1] = { NULL };
+    static const struct { const char *name; int port; const char *proto; } table[] = {
+        { "ssh", 22, "tcp" }, { "http", 80, "tcp" }, { "https", 443, "tcp" },
+        { "domain", 53, "tcp" }, { "ftp", 21, "tcp" }, { "smtp", 25, "tcp" },
+        { "ntp", 123, "udp" }, { "syslog", 514, "udp" }, { "x11", 6000, "tcp" },
+        { NULL, 0, NULL }
+    };
+    int i;
+    if (name == NULL)
+        return NULL;
+    for (i = 0; table[i].name != NULL; i++)
+    {
+        if (strcmp(table[i].name, name) == 0 &&
+            (proto == NULL || strcmp(table[i].proto, proto) == 0))
+        {
+            memset(&se, 0, sizeof(se));
+            strncpy(sname, table[i].name, sizeof(sname) - 1);
+            sname[sizeof(sname) - 1] = '\0';
+            strncpy(sproto, table[i].proto, sizeof(sproto) - 1);
+            sproto[sizeof(sproto) - 1] = '\0';
+            se.s_name = sname;
+            se.s_aliases = aliases;
+            se.s_port = htons((uint16_t)table[i].port);
+            se.s_proto = sproto;
+            return &se;
+        }
+    }
+    return NULL;
+}
+
+struct hostent *gethostbyaddr(const void *addr, socklen_t len, int type)
+{
+    static struct in_addr a;
+    static char name[16];
+    const unsigned char *p = (const unsigned char *)addr;
+    if (addr == NULL || len != 4 || type != AF_INET)
+    {
+        h_errno = HOST_NOT_FOUND;
+        return NULL;
+    }
+    memcpy(&a, p, 4);
+    snprintf(name, sizeof(name), "%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
+    g_host_addrs[0] = a;
+    g_host_addr_list[0] = (char *)&g_host_addrs[0];
+    g_host_addr_list[1] = NULL;
+    dns_copy_str(g_host_name, sizeof(g_host_name), name);
+    g_hostent.h_name = g_host_name;
+    g_hostent.h_aliases = g_host_aliases;
+    g_hostent.h_addrtype = AF_INET;
+    g_hostent.h_length = 4;
+    g_hostent.h_addr_list = g_host_addr_list;
+    h_errno = 0;
+    return &g_hostent;
+}
+
 static int dns_parse_service(const char *service, uint16_t *port,
                              int numeric_only)
 {

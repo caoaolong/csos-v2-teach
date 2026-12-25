@@ -59,6 +59,20 @@ uid_t getuid(void);
 uid_t geteuid(void);
 gid_t getgid(void);
 gid_t getegid(void);
+int getresuid(uid_t *ruid, uid_t *euid, uid_t *suid);
+int getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid);
+int setuid(uid_t uid);
+int setgid(gid_t gid);
+int seteuid(uid_t euid);
+int setegid(gid_t egid);
+int setreuid(uid_t ruid, uid_t euid);
+int setregid(gid_t rgid, gid_t egid);
+int setresuid(uid_t ruid, uid_t euid, uid_t suid);
+int setresgid(gid_t rgid, gid_t egid, gid_t sgid);
+int setgroups(size_t size, const gid_t *list);
+int getgroups(int size, gid_t *list);
+int initgroups(const char *user, gid_t group);
+int chroot(const char *path);
 
 int brk(void *addr);
 void *sbrk(int incr);
@@ -75,6 +89,7 @@ int rmdir(const char *path);
 int rename(const char *from, const char *to);
 int access(const char *path, int mode);
 int isatty(int fd);
+char *ttyname(int fd);
 long readlink(const char *path, char *buf, size_t bufsiz);
 int truncate(const char *path, off_t length);
 int ftruncate(int fd, off_t length);
@@ -111,7 +126,16 @@ long sysconf(int name);
 long getpagesize(void);
 int fdatasync(int fd);
 
+#define _SC_ARG_MAX 0
+#define _SC_CHILD_MAX 1
 #define _SC_CLK_TCK 2
+#define _SC_NGROUPS_MAX 3
+#define _SC_OPEN_MAX 4
+#define _SC_STREAM_MAX 5
+#define _SC_TZNAME_MAX 6
+#define _SC_JOB_CONTROL 7
+#define _SC_SAVED_IDS 8
+#define _SC_VERSION 9
 #define _SC_PAGESIZE 30
 #define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84

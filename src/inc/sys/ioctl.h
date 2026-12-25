@@ -15,6 +15,7 @@ struct winsize
 
 /* 终端窗口大小查询（CSOS 无 tty ioctl，调用恒返回 -1/ENOTTY） */
 #define TIOCGWINSZ 0x5413
+#define TIOCSWINSZ 0x5414
 #define TIOCGPGRP 0x540F
 #define TIOCSPGRP 0x5410
 #define TIOCSCTTY 0x540E

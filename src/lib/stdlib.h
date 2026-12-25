@@ -61,6 +61,7 @@ unsigned long long strtoull(const char *nptr, char **endptr, int base);
 char *realpath(const char *path, char *resolved_path);
 char *mktemp(char *tmpl);
 int mkstemp(char *tmpl);
+char *mkdtemp(char *tmpl);
 
 int abs(int j);
 long labs(long j);

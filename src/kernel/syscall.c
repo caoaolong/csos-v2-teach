@@ -12,6 +12,7 @@
 #include <kernel/fd.h>
 #include <kernel/part/part.h>
 #include <kernel/sched.h>
+#include <kernel/cred.h>
 #include <kernel/signal.h>
 #include <kernel/fs/vfs.h>
 #include <kernel/gfx/console.h>
@@ -511,6 +512,10 @@ static uint64_t vfs_rc_to_errno(int rc)
         return (uint64_t)-EBUSY;
     case VFS_ERR_NOTSUP:
         return (uint64_t)-ENOTSUP;
+    case VFS_ERR_ACCES:
+        return (uint64_t)-EACCES;
+    case VFS_ERR_PERM:
+        return (uint64_t)-EPERM;
     default:
         return (uint64_t)-EINVAL;
     }
@@ -537,7 +542,7 @@ static void do_sys_mkdir(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    frame->rax = vfs_rc_to_errno(vfs_mkdir(kpath));
+    frame->rax = vfs_rc_to_errno(vfs_mkdir_mode(kpath, (uint32_t)frame->rsi));
 }
 
 static void do_sys_rmdir(exception_frame_t *frame)
@@ -1390,7 +1395,7 @@ static void do_sys_open(exception_frame_t *frame)
         return;
     }
 
-    rc = vfs_open(kpath, (int)flags, &vf);
+    rc = vfs_open_mode(kpath, (int)flags, (uint32_t)frame->rdx, &vf);
     if (rc != VFS_OK)
     {
         frame->rax = vfs_rc_to_errno(rc);
@@ -2049,7 +2054,8 @@ static void do_sys_socketpair(exception_frame_t *frame)
     int fb;
     int sv[2];
 
-    if (domain != AF_UNIX || (type & 0xFu) != SOCK_SEQPACKET)
+    if (domain != AF_UNIX ||
+        ((type & 0xFu) != SOCK_STREAM && (type & 0xFu) != SOCK_SEQPACKET))
     {
         frame->rax = (uint64_t)-EINVAL;
         return;
@@ -2060,7 +2066,8 @@ static void do_sys_socketpair(exception_frame_t *frame)
         return;
     }
     if (sockpair_create(&a, &b,
-                        (type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0) != 0)
+                        (type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0,
+                        (int)(type & 0xFu)) != 0)
     {
         frame->rax = (uint64_t)-ENOMEM;
         return;
@@ -2129,9 +2136,12 @@ static void do_sys_socket(exception_frame_t *frame)
     {
         rc = sock_tcp_create((type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0, &f);
     }
-    else if (domain == AF_UNIX && (type & 0xFu) == SOCK_SEQPACKET)
+    else if (domain == AF_UNIX &&
+             ((type & 0xFu) == SOCK_STREAM ||
+              (type & 0xFu) == SOCK_SEQPACKET))
     {
-        rc = sock_socket((type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0, &f);
+        rc = sock_socket((type & SOCK_NONBLOCK) ? VFS_O_NONBLOCK : 0,
+                         (int)(type & 0xFu), &f);
     }
     else
     {
@@ -2673,6 +2683,421 @@ static void do_sys_recvfrom(exception_frame_t *frame)
     frame->rax = (uint64_t)rc;
 }
 
+#define SYS_IOV_MAX 16
+#define SYS_SENDMSG_MAX 65536u
+#define SYS_CMSG_MAX 256u
+
+static int sys_copy_iovs_in(struct iovec *iovs, uint64_t uiov, uint64_t iovlen)
+{
+    if (iovlen == 0)
+        return 0;
+    if (iovlen > SYS_IOV_MAX || uiov == 0)
+        return -EINVAL;
+    if (!user_range_ok(uiov, iovlen * sizeof(struct iovec)) ||
+        copy_from_user(iovs, uiov, iovlen * sizeof(struct iovec)) != 0)
+        return -EFAULT;
+    return (int)iovlen;
+}
+
+/* sendmsg(fd, msg, flags)??? iovec ???AF_UNIX ??? SCM_RIGHTS ?
+ * ???? fd ???????????? */
+static void do_sys_sendmsg(exception_frame_t *frame)
+{
+    int fd = (int)frame->rdi;
+    uint64_t umsg = frame->rsi;
+    int flags = (int)frame->rdx;
+    struct msghdr msg;
+    struct iovec iovs[SYS_IOV_MAX];
+    vfs_file_t *f;
+    uint8_t *kbuf = NULL;
+    uint8_t *cbuf = NULL;
+    fd_entry_t *kfds[SOCK_MAX_FDS];
+    int nfds = 0;
+    uint64_t total = 0;
+    uint64_t off;
+    uint64_t i;
+    int64_t rc = 0;
+    int niov;
+
+    if (umsg == 0 || !user_range_ok(umsg, sizeof(msg)) ||
+        copy_from_user(&msg, umsg, sizeof(msg)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    f = fd_get(fd);
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    niov = sys_copy_iovs_in(iovs, (uint64_t)msg.msg_iov, msg.msg_iovlen);
+    if (niov < 0)
+    {
+        frame->rax = (uint64_t)(int64_t)niov;
+        return;
+    }
+    for (i = 0; i < (uint64_t)niov; i++)
+    {
+        if (iovs[i].iov_len > SYS_SENDMSG_MAX - total)
+        {
+            frame->rax = (uint64_t)-EMSGSIZE;
+            return;
+        }
+        total += iovs[i].iov_len;
+    }
+
+    if (msg.msg_control != NULL && msg.msg_controllen > 0)
+    {
+        struct msghdr cv = msg;
+        struct cmsghdr *cmsg;
+
+        if (msg.msg_controllen > SYS_CMSG_MAX)
+        {
+            frame->rax = (uint64_t)-EINVAL;
+            return;
+        }
+        if (!user_range_ok((uint64_t)msg.msg_control, msg.msg_controllen))
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+        cbuf = (uint8_t *)kmalloc((uint32_t)msg.msg_controllen);
+        if (cbuf == NULL)
+        {
+            frame->rax = (uint64_t)-ENOMEM;
+            return;
+        }
+        if (copy_from_user(cbuf, (uint64_t)msg.msg_control,
+                           msg.msg_controllen) != 0)
+        {
+            kfree(cbuf);
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+        cv.msg_control = cbuf;
+        cmsg = CMSG_FIRSTHDR(&cv);
+        while (cmsg != NULL)
+        {
+            if (cmsg->cmsg_len < CMSG_LEN(0) ||
+                cmsg->cmsg_len >
+                    (size_t)((cbuf + msg.msg_controllen) -
+                             (uint8_t *)cmsg))
+            {
+                rc = -EINVAL;
+                goto sendmsg_out;
+            }
+            if (cmsg->cmsg_level == SOL_SOCKET &&
+                cmsg->cmsg_type == SCM_RIGHTS)
+            {
+                size_t payload = cmsg->cmsg_len - CMSG_LEN(0);
+                size_t cnt = payload / sizeof(int);
+                size_t j;
+
+                for (j = 0; j < cnt; j++)
+                {
+                    int ufd;
+                    fd_entry_t *ent;
+
+                    if (nfds >= SOCK_MAX_FDS)
+                    {
+                        rc = -EINVAL;
+                        goto sendmsg_out;
+                    }
+                    kernel_memcpy(&ufd, CMSG_DATA(cmsg) + j * sizeof(int),
+                                  sizeof(ufd));
+                    ent = fd_entry_ref(ufd);
+                    if (ent == NULL)
+                    {
+                        rc = -EBADF;
+                        goto sendmsg_out;
+                    }
+                    kfds[nfds++] = ent;
+                }
+            }
+            cmsg = CMSG_NXTHDR(&cv, cmsg);
+        }
+    }
+
+    if (total == 0)
+    {
+        rc = nfds > 0 ? -EINVAL : 0;
+        goto sendmsg_out;
+    }
+    kbuf = (uint8_t *)kmalloc((uint32_t)total);
+    if (kbuf == NULL)
+    {
+        rc = -ENOMEM;
+        goto sendmsg_out;
+    }
+    off = 0;
+    for (i = 0; i < (uint64_t)niov; i++)
+    {
+        if (iovs[i].iov_len == 0)
+            continue;
+        if (iovs[i].iov_base == NULL ||
+            !user_range_ok((uint64_t)iovs[i].iov_base, iovs[i].iov_len) ||
+            copy_from_user(kbuf + off, (uint64_t)iovs[i].iov_base,
+                           iovs[i].iov_len) != 0)
+        {
+            rc = -EFAULT;
+            goto sendmsg_out;
+        }
+        off += iovs[i].iov_len;
+    }
+
+    for (;;)
+    {
+        if (signal_pending_interrupt())
+        {
+            rc = -EINTR;
+            break;
+        }
+        rc = sock_sendmsg(f, kbuf, total, flags, kfds, nfds);
+        if (rc == -EAGAIN && !(f->flags & VFS_O_NONBLOCK) &&
+            !(flags & MSG_DONTWAIT))
+        {
+            yield();
+            continue;
+        }
+        break;
+    }
+    if (rc > 0 && nfds > 0)
+        nfds = 0; /* ????????? socket ?? */
+
+sendmsg_out:
+    for (i = 0; i < (uint64_t)nfds; i++)
+        fd_entry_unref(kfds[i]);
+    if (cbuf != NULL)
+        kfree(cbuf);
+    if (kbuf != NULL)
+        kfree(kbuf);
+    if (rc == -EPIPE && !(flags & MSG_NOSIGNAL))
+        (void)signal_send_current(SIGPIPE, SI_KERNEL);
+    frame->rax = (uint64_t)rc;
+}
+
+/* recvmsg(fd, msg, flags)??????? iovec????????? SCM_RIGHTS
+ * fd ????????????? cmsghdr ??? */
+static void do_sys_recvmsg(exception_frame_t *frame)
+{
+    int fd = (int)frame->rdi;
+    uint64_t umsg = frame->rsi;
+    int flags = (int)frame->rdx;
+    struct msghdr msg;
+    struct iovec iovs[SYS_IOV_MAX];
+    vfs_file_t *f;
+    uint8_t *kbuf = NULL;
+    uint8_t *cbuf = NULL;
+    fd_entry_t *rfds[SOCK_MAX_FDS];
+    int installed[SOCK_MAX_FDS];
+    int nfds = 0;
+    int nins = 0;
+    int max_fds = 0;
+    uint64_t total = 0;
+    uint64_t cap;
+    uint64_t off;
+    uint64_t i;
+    int64_t rc = 0;
+    int niov;
+    int j;
+
+    if (umsg == 0 || !user_range_ok(umsg, sizeof(msg)) ||
+        copy_from_user(&msg, umsg, sizeof(msg)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    niov = sys_copy_iovs_in(iovs, (uint64_t)msg.msg_iov, msg.msg_iovlen);
+    if (niov < 0)
+    {
+        frame->rax = (uint64_t)(int64_t)niov;
+        return;
+    }
+    for (i = 0; i < (uint64_t)niov; i++)
+    {
+        if (iovs[i].iov_len > SYS_SENDMSG_MAX - total)
+        {
+            frame->rax = (uint64_t)-EMSGSIZE;
+            return;
+        }
+        total += iovs[i].iov_len;
+    }
+    cap = total;
+    if (cap == 0)
+    {
+        frame->rax = 0;
+        return;
+    }
+    f = fd_get(fd);
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    if (msg.msg_control != NULL &&
+        msg.msg_controllen >= CMSG_SPACE(sizeof(int)))
+    {
+        for (j = 1; j <= SOCK_MAX_FDS; j++)
+        {
+            if (CMSG_SPACE(sizeof(int) * (size_t)j) <= msg.msg_controllen)
+                max_fds = j;
+            else
+                break;
+        }
+    }
+    kbuf = (uint8_t *)kmalloc((uint32_t)cap);
+    if (kbuf == NULL)
+    {
+        frame->rax = (uint64_t)-ENOMEM;
+        return;
+    }
+
+    for (;;)
+    {
+        if (signal_pending_interrupt())
+        {
+            rc = -EINTR;
+            break;
+        }
+        nfds = 0;
+        rc = sock_recvmsg(f, kbuf, cap, flags, rfds, max_fds, &nfds);
+        if (rc == -EAGAIN && !(f->flags & VFS_O_NONBLOCK) &&
+            !(flags & MSG_DONTWAIT))
+        {
+            yield();
+            continue;
+        }
+        break;
+    }
+    if (rc < 0)
+        goto recvmsg_out;
+
+    off = 0;
+    for (i = 0; i < (uint64_t)niov && off < (uint64_t)rc; i++)
+    {
+        uint64_t chunk = iovs[i].iov_len;
+
+        if (chunk > (uint64_t)rc - off)
+            chunk = (uint64_t)rc - off;
+        if (chunk == 0)
+            continue;
+        if (iovs[i].iov_base == NULL ||
+            !user_range_ok((uint64_t)iovs[i].iov_base, chunk) ||
+            copy_to_user((uint64_t)iovs[i].iov_base, kbuf + off,
+                         chunk) != 0)
+        {
+            rc = -EFAULT;
+            goto recvmsg_out;
+        }
+        off += chunk;
+    }
+
+    msg.msg_flags = 0;
+    if (nfds > 0)
+    {
+        size_t clen;
+        struct cmsghdr *cmsg;
+
+        if (msg.msg_control == NULL || max_fds <= 0 ||
+            msg.msg_controllen < CMSG_SPACE(sizeof(int) * (size_t)nfds))
+        {
+            /* ?????????????? fd??????? */
+            msg.msg_flags |= MSG_CTRUNC;
+            msg.msg_controllen = 0;
+            goto recvmsg_copy_hdr;
+        }
+        clen = CMSG_SPACE(sizeof(int) * (size_t)nfds);
+        if (!user_range_ok((uint64_t)msg.msg_control, clen))
+        {
+            rc = -EFAULT;
+            goto recvmsg_out;
+        }
+        for (j = 0; j < nfds; j++)
+        {
+            int nfd = fd_install_entry(rfds[j]);
+
+            if (nfd < 0)
+            {
+                rc = -EMFILE;
+                goto recvmsg_close_fds;
+            }
+            rfds[j] = NULL;
+            installed[nins++] = nfd;
+        }
+        cbuf = (uint8_t *)kmalloc((uint32_t)clen);
+        if (cbuf == NULL)
+        {
+            rc = -ENOMEM;
+            goto recvmsg_close_fds;
+        }
+        kernel_memset(cbuf, 0, (uint32_t)clen);
+        cmsg = (struct cmsghdr *)cbuf;
+        cmsg->cmsg_len = CMSG_LEN(sizeof(int) * (size_t)nins);
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        for (j = 0; j < nins; j++)
+            kernel_memcpy(CMSG_DATA(cmsg) + (size_t)j * sizeof(int),
+                          &installed[j], sizeof(int));
+        if (copy_to_user((uint64_t)msg.msg_control, cbuf, clen) != 0)
+        {
+            rc = -EFAULT;
+            goto recvmsg_close_fds;
+        }
+        msg.msg_controllen = clen;
+    }
+    else
+    {
+        msg.msg_controllen = 0;
+    }
+
+recvmsg_copy_hdr:
+    if (copy_to_user(umsg, &msg, sizeof(msg)) != 0)
+    {
+        rc = -EFAULT;
+        goto recvmsg_close_fds;
+    }
+    nins = 0; /* fd ????????????? */
+
+recvmsg_out:
+    if (rc < 0)
+    {
+        for (j = 0; j < nfds; j++)
+        {
+            if (rfds[j] != NULL)
+                fd_entry_unref(rfds[j]);
+        }
+    }
+    else
+    {
+        for (j = 0; j < nfds; j++)
+        {
+            if (rfds[j] != NULL)
+                fd_entry_unref(rfds[j]);
+        }
+    }
+    if (cbuf != NULL)
+        kfree(cbuf);
+    if (kbuf != NULL)
+        kfree(kbuf);
+    frame->rax = (uint64_t)rc;
+    return;
+
+recvmsg_close_fds:
+    for (j = 0; j < nfds; j++)
+    {
+        if (rfds[j] != NULL)
+            fd_entry_unref(rfds[j]);
+    }
+    for (j = 0; j < nins; j++)
+        fd_close(installed[j]);
+    if (cbuf != NULL)
+        kfree(cbuf);
+    if (kbuf != NULL)
+        kfree(kbuf);
+    frame->rax = (uint64_t)rc;
+}
+
 static void do_sys_yield(exception_frame_t *frame)
 {
     yield();
@@ -2689,12 +3114,14 @@ static void do_sys_shutdown(exception_frame_t *frame)
         frame->rax = (uint64_t)-EINVAL;
         return;
     }
-    if (!sock_is_tcp(f))
+    if (sock_is_tcp(f))
     {
-        frame->rax = (uint64_t)-ENOTSUP;
-        return;
+        rc = sock_tcp_shutdown(f, (int)frame->rsi);
     }
-    rc = sock_tcp_shutdown(f, (int)frame->rsi);
+    else
+    {
+        rc = sock_unix_shutdown(f, (int)frame->rsi);
+    }
     frame->rax = rc == 0 ? 0 : (uint64_t)(int64_t)rc;
 }
 
@@ -2913,7 +3340,364 @@ static void do_sys_power(exception_frame_t *frame)
         __asm__ volatile("hlt");
 }
 
-static const sys_fn_t g_sys_table[SYS_GETPEERNAME + 1] = {
+static uint32_t sys_uid_arg(uint64_t v)
+{
+    if (v == (uint64_t)-1 || v == 0xFFFFFFFFULL)
+        return 0xFFFFFFFFu;
+    return (uint32_t)v;
+}
+
+static void do_sys_getuid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+
+    frame->rax = cur != NULL ? (uint64_t)cur->uid : 0;
+}
+
+static void do_sys_geteuid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+
+    frame->rax = cur != NULL ? (uint64_t)cur->euid : 0;
+}
+
+static void do_sys_getgid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+
+    frame->rax = cur != NULL ? (uint64_t)cur->gid : 0;
+}
+
+static void do_sys_getegid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+
+    frame->rax = cur != NULL ? (uint64_t)cur->egid : 0;
+}
+
+static int sys_put_u32(uint64_t uptr, uint32_t v)
+{
+    if (uptr == 0 || !user_range_ok(uptr, sizeof(uint32_t)) ||
+        copy_to_user(uptr, &v, sizeof(v)) != 0)
+        return -EFAULT;
+    return 0;
+}
+
+static void do_sys_getresuid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    if (sys_put_u32(frame->rdi, cur->uid) != 0 ||
+        sys_put_u32(frame->rsi, cur->euid) != 0 ||
+        sys_put_u32(frame->rdx, cur->suid) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static void do_sys_getresgid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    if (sys_put_u32(frame->rdi, cur->gid) != 0 ||
+        sys_put_u32(frame->rsi, cur->egid) != 0 ||
+        sys_put_u32(frame->rdx, cur->sgid) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = 0;
+}
+
+static void do_sys_setuid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_setuid(cur, (uint32_t)frame->rdi);
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setgid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_setgid(cur, (uint32_t)frame->rdi);
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_seteuid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_seteuid(cur, (uint32_t)frame->rdi);
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setegid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_setegid(cur, (uint32_t)frame->rdi);
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setreuid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_setreuid(cur, sys_uid_arg(frame->rdi), sys_uid_arg(frame->rsi));
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setregid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_setregid(cur, sys_uid_arg(frame->rdi), sys_uid_arg(frame->rsi));
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setresuid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_setresuid(cur, sys_uid_arg(frame->rdi),
+                        sys_uid_arg(frame->rsi),
+                        sys_uid_arg(frame->rdx));
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setresgid(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    rc = cred_setresgid(cur, sys_uid_arg(frame->rdi),
+                        sys_uid_arg(frame->rsi),
+                        sys_uid_arg(frame->rdx));
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_setgroups(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    uint64_t usize = frame->rdi;
+    uint64_t ulist = frame->rsi;
+    uint32_t gids[NGROUPS_MAX];
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    if (cur->euid != 0)
+    {
+        frame->rax = (uint64_t)-EPERM;
+        return;
+    }
+    if (usize > NGROUPS_MAX)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (usize > 0)
+    {
+        if (ulist == 0 || !user_range_ok(ulist, usize * sizeof(uint32_t)) ||
+            copy_from_user(gids, ulist, usize * sizeof(uint32_t)) != 0)
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+    }
+    rc = cred_setgroups(cur, (uint32_t)usize, usize > 0 ? gids : NULL);
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_getgroups(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    uint64_t usize = frame->rdi;
+    uint64_t ulist = frame->rsi;
+    uint32_t n;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    n = cur->ngroups;
+    if (usize == 0)
+    {
+        frame->rax = n;
+        return;
+    }
+    if (usize < n)
+    {
+        frame->rax = (uint64_t)-EINVAL;
+        return;
+    }
+    if (n > 0)
+    {
+        if (ulist == 0 ||
+            !user_range_ok(ulist, (uint64_t)n * sizeof(uint32_t)) ||
+            copy_to_user(ulist, cur->groups,
+                         (uint64_t)n * sizeof(uint32_t)) != 0)
+        {
+            frame->rax = (uint64_t)-EFAULT;
+            return;
+        }
+    }
+    frame->rax = n;
+}
+
+static void do_sys_chroot(exception_frame_t *frame)
+{
+    char kpath[VFS_PATH_MAX];
+    task_t *cur = sched_current();
+    int rc;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    if (cur->euid != 0)
+    {
+        frame->rax = (uint64_t)-EPERM;
+        return;
+    }
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    rc = vfs_chroot(kpath);
+    if (rc == VFS_OK)
+        frame->rax = 0;
+    else if (rc == VFS_ERR_NOENT)
+        frame->rax = (uint64_t)-ENOENT;
+    else if (rc == VFS_ERR_NOTDIR)
+        frame->rax = (uint64_t)-ENOTDIR;
+    else if (rc == VFS_ERR_NOMEM)
+        frame->rax = (uint64_t)-ENOMEM;
+    else
+        frame->rax = (uint64_t)-EINVAL;
+}
+
+static void do_sys_umask(exception_frame_t *frame)
+{
+    task_t *cur = sched_current();
+    uint32_t old;
+
+    if (cur == NULL)
+    {
+        frame->rax = (uint64_t)-ESRCH;
+        return;
+    }
+    old = cur->umask;
+    cur->umask = (uint32_t)frame->rdi & 0777u;
+    frame->rax = old;
+}
+
+static void do_sys_access(exception_frame_t *frame)
+{
+    char kpath[VFS_PATH_MAX];
+
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_access(kpath, (int)frame->rsi));
+}
+
+static void do_sys_chown(exception_frame_t *frame)
+{
+    char kpath[VFS_PATH_MAX];
+
+    if (copy_str_from_user(frame->rdi, kpath, (uint32_t)sizeof(kpath)) != 0)
+    {
+        frame->rax = (uint64_t)-EFAULT;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_chown(kpath, (uint32_t)frame->rsi,
+                                           (uint32_t)frame->rdx));
+}
+
+static void do_sys_fchown(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    frame->rax = vfs_rc_to_errno(vfs_fchown(f, (uint32_t)frame->rsi,
+                                            (uint32_t)frame->rdx));
+}
+
+static const sys_fn_t g_sys_table[SYS_FCHOWN + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2998,6 +3782,29 @@ static const sys_fn_t g_sys_table[SYS_GETPEERNAME + 1] = {
 [SYS_GETSOCKNAME] = do_sys_getsockname,
 [SYS_GETPEERNAME] = do_sys_getpeername,
 [SYS_IOCTL] = do_sys_ioctl,
+[SYS_SENDMSG] = do_sys_sendmsg,
+[SYS_RECVMSG] = do_sys_recvmsg,
+[SYS_GETUID] = do_sys_getuid,
+[SYS_GETEUID] = do_sys_geteuid,
+[SYS_GETGID] = do_sys_getgid,
+[SYS_GETEGID] = do_sys_getegid,
+[SYS_GETRESUID] = do_sys_getresuid,
+[SYS_GETRESGID] = do_sys_getresgid,
+[SYS_SETUID] = do_sys_setuid,
+[SYS_SETGID] = do_sys_setgid,
+[SYS_SETEUID] = do_sys_seteuid,
+[SYS_SETEGID] = do_sys_setegid,
+[SYS_SETREUID] = do_sys_setreuid,
+[SYS_SETREGID] = do_sys_setregid,
+[SYS_SETRESUID] = do_sys_setresuid,
+[SYS_SETRESGID] = do_sys_setresgid,
+[SYS_SETGROUPS] = do_sys_setgroups,
+[SYS_GETGROUPS] = do_sys_getgroups,
+[SYS_CHROOT] = do_sys_chroot,
+[SYS_UMASK] = do_sys_umask,
+[SYS_ACCESS] = do_sys_access,
+[SYS_CHOWN] = do_sys_chown,
+[SYS_FCHOWN] = do_sys_fchown,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

@@ -35,6 +35,18 @@ typedef void (*__sighandler_t)(int);
 #define SIGCONT 18
 #define SIGSTOP 19
 #define SIGTSTP 20
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGURG 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGWINCH 28
+#define SIGIO 29
+#define SIGPWR 30
+#define SIGSYS 31
+#define NSIG CSOS_SIGNAL_NSIG
 
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1

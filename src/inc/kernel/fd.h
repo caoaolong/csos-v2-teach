@@ -36,4 +36,13 @@ void fd_table_cleanup(struct task *t);
 int fd_dup(int oldfd);
 int fd_dup2(int oldfd, int newfd);
 
+/* 引用计数式取得/释放 fd 表项（SCM_RIGHTS 等跨任务传递使用）。
+ * fd_entry_ref 成功返回带一次额外引用的表项，失败返回 NULL。 */
+fd_entry_t *fd_entry_ref(int fd);
+void fd_entry_unref(fd_entry_t *e);
+
+/* 把已经持有的一次引用移交进当前任务 fd 表；成功返回新 fd 并消费该引用，
+ * 失败返回 -1（调用者仍需 fd_entry_unref）。 */
+int fd_install_entry(fd_entry_t *e);
+
 #endif

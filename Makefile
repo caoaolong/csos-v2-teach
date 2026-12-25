@@ -53,6 +53,10 @@ DESKTOP_CFG_SRC = assets/desktop.cfg
 DESKTOP_CFG_DST = /etc/desktop.cfg
 DESKTOP_BG_SRC = assets/pictures/desktop.jpg
 DESKTOP_BG_DST = /etc/pictures/desktop.jpg
+ACCOUNTS_PASSWD_SRC = assets/passwd
+ACCOUNTS_PASSWD_DST = /etc/passwd
+ACCOUNTS_GROUP_SRC = assets/group
+ACCOUNTS_GROUP_DST = /etc/group
 LS_DST     = /bin/ls
 CAT_DST    = /bin/cat
 RM_DST     = /bin/rm
@@ -247,6 +251,7 @@ OPENSSL_VERSION   = 3.5.9
 OPENSSL_BUILD     = $(BUILD_DIR)/openssl
 OPENSSL_A         = $(BUILD_DIR)/lib/libcrypto.a
 OPENSSL_PKG_STAGE = $(OPENSSL_BUILD)/pkg
+OPENSSL_PKG_STAMP = $(OPENSSL_BUILD)/.pkg-stage
 OPENSSL_CONFIGURE_CFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O2 -I$(ROOT_MIXED)/third_party/openssl/csos -I$(ROOT_MIXED)/src -I$(ROOT_MIXED)/src/lib -I$(ROOT_MIXED)/src/inc
 OPENSSL_CONFIGURE_CPPFLAGS = -I$(ROOT_MIXED)/third_party/openssl/csos -I$(ROOT_MIXED)/src -I$(ROOT_MIXED)/src/lib -I$(ROOT_MIXED)/src/inc
 OPENSSL_COMPAT_CFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O2 -I$(OPENSSL_CSOS) -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR)
@@ -256,6 +261,22 @@ OPENSSL_CONFIG_ARGS = linux-x86_64 --cross-compile-prefix=x86_64-elf- --prefix=/
     no-ocsp no-ts no-whirlpool no-sm2 no-sm3 no-sm4 no-aria no-camellia no-idea \
     no-seed no-bf no-cast no-md2 no-md4 no-mdc2 no-rc2 no-rc4 no-rc5 no-ripemd \
     no-des no-zlib no-quic no-ui-console no-cmp
+
+# ---- OpenSSH cross build (server side, static OpenSSL 3.5.9 libcrypto) ----
+OPENSSH_DIR         = third_party/openssh
+OPENSSH_VERSION     = 10.6p2
+OPENSSH_BUILD       = $(BUILD_DIR)/openssh
+OPENSSH_PKG_STAGE   = $(OPENSSH_BUILD)/pkg
+OPENSSH_SSHD        = $(OPENSSH_BUILD)/sshd
+OPENSSH_SESSION     = $(OPENSSH_BUILD)/sshd-session
+OPENSSH_AUTH        = $(OPENSSH_BUILD)/sshd-auth
+OPENSSH_KEYGEN      = $(OPENSSH_BUILD)/ssh-keygen
+OPENSSH_BUILD_STAMP = $(OPENSSH_BUILD)/.built
+OPENSSH_HOSTKEY_DIR = $(OPENSSH_BUILD)/hostkeys
+OPENSSH_HOSTKEY_ED25519 = $(OPENSSH_HOSTKEY_DIR)/ssh_host_ed25519_key
+OPENSSH_HOSTKEY_RSA     = $(OPENSSH_HOSTKEY_DIR)/ssh_host_rsa_key
+OPENSSH_CONFIG_SRC  = assets/ssh/sshd_config
+HOST_SSH_KEYGEN    ?= ssh-keygen
 
 
 
@@ -284,7 +305,7 @@ USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF)
 
 APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm
-INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons desktop sysroot
+INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons desktop accounts sysroot openssh
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
 SYSROOT        = $(BUILD_DIR)/sysroot
@@ -319,9 +340,10 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-font install-cjk install-icons install-desktop install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
-        install-route install-netstat install-hosts install-resolvconf install-cpm \
+        install-route install-netstat install-hosts install-resolvconf install-cpm install-accounts install-openssh \
         tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo \
-        zlib package-zlib libpng package-libpng redis-server redis-cli package-redis libcrypto package-openssl package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
+        zlib package-zlib libpng package-libpng redis-server redis-cli package-redis libcrypto package-openssl \
+        openssh package-openssh package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
 
 all: kernel
 kernel: $(KERNEL)
@@ -370,7 +392,7 @@ endif
 
 # 位置参数形式 `make install ls` 中的 ls 还需是一个合法目标，这里给已知应用名占位。
 # sysroot 和 tinycc 有真实目标，不列入占位。
-$(filter-out sysroot tinycc cpm,$(INSTALL_SELECTABLE)):
+$(filter-out sysroot tinycc cpm accounts openssh,$(INSTALL_SELECTABLE)):
 	@:
 
 install: $(INSTALL_TARGETS)
@@ -525,13 +547,67 @@ $(OPENSSL_A): $(OPENSSL_BUILD)/Makefile $(OPENSSL_CSOS)/compat.c
 
 libcrypto: $(OPENSSL_A)
 
-package-openssl: $(OPENSSL_A)
+$(OPENSSL_PKG_STAMP): $(OPENSSL_A)
 	rm -rf $(OPENSSL_PKG_STAGE)
 	mkdir -p $(OPENSSL_PKG_STAGE)/usr/include/openssl $(OPENSSL_PKG_STAGE)/usr/lib
 	cp -f $(OPENSSL_DIR)/include/openssl/*.h $(OPENSSL_PKG_STAGE)/usr/include/openssl/
 	cp -f $(OPENSSL_BUILD)/include/openssl/*.h $(OPENSSL_PKG_STAGE)/usr/include/openssl/
 	cp -f $(OPENSSL_A) $(OPENSSL_PKG_STAGE)/usr/lib/libcrypto.a
+	touch $@
+
+package-openssl: $(OPENSSL_PKG_STAMP)
 	sh tools/mkpkg.sh openssl $(OPENSSL_VERSION) $(OPENSSL_PKG_STAGE) / "OpenSSL 3.5.9 libcrypto (static libcrypto.a + headers) for CSOS x86_64"
+
+# ---- OpenSSH ----
+$(OPENSSH_BUILD)/Makefile: tools/configure-openssh.sh $(OPENSSH_DIR)/configure $(OPENSSL_PKG_STAMP) $(LIBC_A)
+	mkdir -p $(OPENSSH_BUILD)
+	sh tools/configure-openssh.sh
+
+$(OPENSSH_BUILD_STAMP): $(OPENSSH_BUILD)/Makefile $(OPENSSL_PKG_STAMP) $(LIBC_A)
+	rm -f $(OPENSSH_SSHD) $(OPENSSH_SESSION) $(OPENSSH_AUTH) $(OPENSSH_KEYGEN)
+	$(MAKE) -C $(OPENSSH_BUILD) sshd sshd-session sshd-auth ssh-keygen
+	touch $@
+
+openssh: $(OPENSSH_BUILD_STAMP)
+
+$(OPENSSH_HOSTKEY_DIR)/.ready:
+	mkdir -p $(OPENSSH_HOSTKEY_DIR)
+	$(HOST_SSH_KEYGEN) -q -t ed25519 -N "" -f $(OPENSSH_HOSTKEY_ED25519)
+	$(HOST_SSH_KEYGEN) -q -t rsa -b 3072 -N "" -f $(OPENSSH_HOSTKEY_RSA)
+	touch $@
+
+install-openssh: $(OPENSSH_BUILD_STAMP) $(OPENSSH_HOSTKEY_DIR)/.ready
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_SSHD) /usr/sbin/sshd --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_SESSION) /usr/libexec/sshd-session --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_AUTH) /usr/libexec/sshd-auth --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_KEYGEN) /usr/bin/ssh-keygen --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_CONFIG_SRC) /etc/ssh/sshd_config --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/ssh/var-empty /var/empty --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/ssh/var-run /var/run --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_ED25519) /etc/ssh/ssh_host_ed25519_key --partition $(INIT_PART) --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_ED25519).pub /etc/ssh/ssh_host_ed25519_key.pub --partition $(INIT_PART) --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_RSA) /etc/ssh/ssh_host_rsa_key --partition $(INIT_PART) --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_RSA).pub /etc/ssh/ssh_host_rsa_key.pub --partition $(INIT_PART) --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 /usr/sbin/sshd /usr/libexec/sshd-session /usr/libexec/sshd-auth /usr/bin/ssh-keygen
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 600 /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key
+
+package-openssh: $(OPENSSH_BUILD_STAMP)
+	rm -rf $(OPENSSH_PKG_STAGE)
+	mkdir -p $(OPENSSH_PKG_STAGE)/usr/sbin $(OPENSSH_PKG_STAGE)/usr/libexec $(OPENSSH_PKG_STAGE)/usr/bin \
+		$(OPENSSH_PKG_STAGE)/etc/ssh $(OPENSSH_PKG_STAGE)/var/empty $(OPENSSH_PKG_STAGE)/var/run
+	cp -f $(OPENSSH_SSHD) $(OPENSSH_PKG_STAGE)/usr/sbin/sshd
+	cp -f $(OPENSSH_SESSION) $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-session
+	cp -f $(OPENSSH_AUTH) $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-auth
+	cp -f $(OPENSSH_KEYGEN) $(OPENSSH_PKG_STAGE)/usr/bin/ssh-keygen
+	cp -f $(OPENSSH_CONFIG_SRC) $(OPENSSH_PKG_STAGE)/etc/ssh/sshd_config
+	cp -f assets/ssh/var-empty/README $(OPENSSH_PKG_STAGE)/var/empty/README
+	cp -f assets/ssh/var-run/README $(OPENSSH_PKG_STAGE)/var/run/README
+	chmod 755 $(OPENSSH_PKG_STAGE)/usr/sbin/sshd $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-session \
+		$(OPENSSH_PKG_STAGE)/usr/libexec/sshd-auth $(OPENSSH_PKG_STAGE)/usr/bin/ssh-keygen
+	chmod 644 $(OPENSSH_PKG_STAGE)/etc/ssh/sshd_config $(OPENSSH_PKG_STAGE)/var/empty/README \
+		$(OPENSSH_PKG_STAGE)/var/run/README
+	sh tools/mkpkg.sh openssh $(OPENSSH_VERSION) $(OPENSSH_PKG_STAGE) / "OpenSSH 10.6p2 server (sshd, sshd-session, sshd-auth, ssh-keygen) for CSOS x86_64"
 
 # ---- Redis ----
 $(REDIS_BUILD)/obj/%.o: $(REDIS_SRC)/%.c
@@ -648,7 +724,7 @@ install-all: $(KERNEL) $(USER_ELFS) tinycc \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
 	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf .WAIT install-cpm \
-	.WAIT install-sysroot .WAIT install-tinycc
+	.WAIT install-accounts .WAIT install-sysroot .WAIT install-tinycc
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f $(OVMF_NEW) OVMF.fd
 	cp -f $(BOOT_NEW) qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -791,6 +867,10 @@ install-resolvconf: $(RESOLVCONF_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(RESOLVCONF_ELF) $(RESOLVCONF_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	cp -f $(RESOLVCONF_ELF) qemu/hda-contents/resolvconf.elf
+
+install-accounts:
+	$(CSFS) $(INIT_IMG) cp $(ACCOUNTS_PASSWD_SRC) $(ACCOUNTS_PASSWD_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(ACCOUNTS_GROUP_SRC) $(ACCOUNTS_GROUP_DST) --partition $(INIT_PART) --mkdirs --overwrite
 
 # ---- 虚拟网卡 ----
 NET              ?= user

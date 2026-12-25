@@ -9,6 +9,14 @@ extern "C" {
 #include <stdint.h>
 #include <sys/socket.h>
 
+struct servent
+{
+    char *s_name;
+    char **s_aliases;
+    int s_port;
+    char *s_proto;
+};
+
 struct hostent
 {
     char *h_name;
@@ -68,6 +76,8 @@ struct addrinfo
 extern int h_errno;
 
 struct hostent *gethostbyname(const char *name);
+struct hostent *gethostbyaddr(const void *addr, socklen_t len, int type);
+struct servent *getservbyname(const char *name, const char *proto);
 
 int getaddrinfo(const char *node, const char *service,
                 const struct addrinfo *hints, struct addrinfo **res);

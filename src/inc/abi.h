@@ -94,10 +94,38 @@ extern "C" {
 #define SYS_FCNTL 83
 #define SYS_GETSOCKNAME 84
 #define SYS_GETPEERNAME 85
+#define SYS_SENDMSG 86
+#define SYS_RECVMSG 87
+#define SYS_GETUID 88
+#define SYS_GETEUID 89
+#define SYS_GETGID 90
+#define SYS_GETEGID 91
+#define SYS_GETRESUID 92
+#define SYS_GETRESGID 93
+#define SYS_SETUID 94
+#define SYS_SETGID 95
+#define SYS_SETEUID 96
+#define SYS_SETEGID 97
+#define SYS_SETREUID 98
+#define SYS_SETREGID 99
+#define SYS_SETRESUID 100
+#define SYS_SETRESGID 101
+#define SYS_SETGROUPS 102
+#define SYS_GETGROUPS 103
+#define SYS_CHROOT 104
+#define SYS_UMASK 105
+#define SYS_ACCESS 106
+#define SYS_CHOWN 107
+#define SYS_FCHOWN 108
+
+#ifndef NGROUPS_MAX
+#define NGROUPS_MAX 32
+#endif
 
 #define HWINFO_CAP_BATTERY 0x01u
 
 #define POLLIN 0x0001
+#define POLLPRI 0x0002
 #define POLLOUT 0x0004
 #define POLLERR 0x0008
 #define POLLHUP 0x0010
@@ -144,6 +172,7 @@ typedef struct csos_pollfd
 #define ENOENT 2
 #define ESRCH 3
 #define EPERM 1
+#define EACCES 13
 #define ENOTTY 25
 #define EINVAL 22
 #define EFAULT 14
@@ -151,6 +180,7 @@ typedef struct csos_pollfd
 #define EEXIST 17
 #define ECHILD 10
 #define EBADF 9
+#define EMFILE 24
 #define EAGAIN 11
 #define EPIPE 32
 #define ENOTDIR 20

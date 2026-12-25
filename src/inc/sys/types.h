@@ -7,6 +7,8 @@ extern "C" {
 
 #include <stddef.h>
 
+typedef char *caddr_t;
+
 typedef long ssize_t;
 typedef long off_t;
 typedef long pid_t;

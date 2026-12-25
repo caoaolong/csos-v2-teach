@@ -1,0 +1,6 @@
+root:x:0:
+tty:x:5:
+wheel:x:10:csos
+sshd:x:74:
+csos:x:1000:
+nogroup:x:65534:

@@ -70,6 +70,9 @@ make redis-cli          # 构建 Redis 7.2.17 客户端 build/redis-cli.elf
 make package-redis      # 把 redis-server 与 redis-cli 发布为 redis 包
 make libcrypto          # 构建 OpenSSL 3.5.9 libcrypto 静态库 build/lib/libcrypto.a
 make package-openssl    # 把 libcrypto.a 与 OpenSSL 头文件发布为 openssl 包
+make openssh            # 构建 OpenSSH 10.6p2 服务端（sshd/sshd-session/sshd-auth/ssh-keygen）
+make install-openssh    # 安装 OpenSSH、默认配置、主机密钥与 /var/empty 到根盘
+make package-openssh    # 把 OpenSSH 服务端与默认配置发布为 openssh 包
 ```
 
 `make install` 会把所需文件拷贝到两个位置：
@@ -94,7 +97,8 @@ SQLite（3.55.0 amalgamation）源码位于 `third_party/sqlite`，原样编译�
 - `make package-gcc`：把已构建的 `build/toolchain/gcc-deploy/usr` 中的 `gcc/cpp/cc1/collect2/lto-wrapper/libgcc/crtbegin/crtend` 与 GCC 内部头文件打包为 `gcc`（安装到 `/usr/bin`、`/usr/libexec/gcc/...`、`/usr/lib/gcc/...`，并包含 `/usr/bin/cc` 可执行副本）；
 - `make package-libjpeg-turbo`：把 libjpeg-turbo 3.2.2 的头文件和静态库打包为 `libjpeg-turbo`（安装到 `/usr/include`、`/usr/lib/libjpeg.a`）；
 - `make package-zlib`：把 zlib 1.3.2 的头文件和静态库打包为 `zlib`（安装到 `/usr/include`、`/usr/lib/libz.a`）；
-- `make package-libpng`：把 libpng 1.6.59 的头文件和静态库打包为 `libpng`（安装到 `/usr/include`、`/usr/lib/libpng.a`，运行时/链接时需要同时安装 `zlib` 包）。
+- `make package-libpng`：把 libpng 1.6.59 的头文件和静态库打包为 `libpng`（安装到 `/usr/include`、`/usr/lib/libpng.a`，运行时/链接时需要同时安装 `zlib` 包）；
+- `make package-openssh`：把 OpenSSH 10.6p2 服务端 `sshd`/`sshd-session`/`sshd-auth`/`ssh-keygen`、默认 `sshd_config` 以及 `/var/empty`、`/var/run` 目录打包为 `openssh`（不包含主机密钥）。
 
 Redis 7.2.17 源码位于 `third_party/redis`，CSOS 兼容层位于 `third_party/redis/csos`（最小 pthread 无操作桩、`epoll` 到 `poll` 的适配、`poll`/`select`/`iovec`/`inet_*`/`termios`/`glob`/`dlfcn` 等补齐，以及 Redis 单线程静态构建配置）。为适配 CSOS，Redis 服务端默认只监听 IPv4 `0.0.0.0:6379` 并关闭 `protected-mode`，可直接运行：
 
@@ -107,6 +111,18 @@ redis-cli -h <redis-host> -p 6379 PING    # 客户端连接测试
 当前移植为单线程版本，未启用 TLS；线程桩不创建后台线程，持久化/AOF 建议通过配置按需开启。`make package-redis` 会发布目录包 `redis`（`/bin/redis-server`、`/bin/redis-cli`）。
 
 OpenSSL 3.5.9 源码位于 `third_party/openssl`，CSOS 兼容配置位于 `third_party/openssl/csos`。当前仅交叉构建静态 `libcrypto.a`（`no-shared no-dso no-threads no-asm no-apps no-tests no-legacy` 等裁剪配置），不构建 `libssl.a` 和命令行 `openssl`；内核新增 `/dev/random`、`/dev/urandom` 字符设备供 OpenSSL 熵源使用。`make package-openssl` 发布目录包 `openssl`（`/usr/include/openssl/*.h`、`/usr/lib/libcrypto.a`），可由 OpenSSH 等程序以 `-lcrypto` 静态链接。
+
+OpenSSH 10.6p2 源码位于 `third_party/openssh`，通过 `tools/configure-openssh.sh` 在 `build/openssh` 外部构建，静态链接 OpenSSL 3.5.9 `libcrypto.a`；当前构建服务端组件 `sshd`、`sshd-session`、`sshd-auth`、`ssh-keygen`，保留标准 privilege separation（privsep 用户 `sshd`、chroot 目录 `/var/empty`），关闭 zlib/PAM/SELinux/audit/libedit/ldns/pkcs11/security-key/lastlog/utmp/wtmp/shadow 等非必需特性。对应内核/用户态基础设施包括 AF_UNIX 流式套接字与 `SCM_RIGHTS`、任务凭证与 `chroot`、`/etc/passwd` 与 `/etc/group` NSS、VFS 权限/属主/umask、`poll`/`select`/`ppoll` 等待、IPv4 TCP 与 POSIX 兼容接口。
+
+`make install-openssh` 会把 `sshd` 安装到 `/usr/sbin/sshd`，`sshd-session`/`sshd-auth` 安装到 `/usr/libexec`，`ssh-keygen` 安装到 `/usr/bin`，同时写入默认 `/etc/ssh/sshd_config`、`/var/empty`、`/var/run`，并在宿主机用 `ssh-keygen` 生成测试用主机密钥（`build/openssh/hostkeys`）后安装到 `/etc/ssh/`，最后修正可执行位与私钥权限。`make package-openssh` 发布目录包 `openssh`，包含上述服务端程序、默认配置和 `/var/empty`、`/var/run` 占位目录，不包含主机密钥；通过 `cpm` 安装后，可在 CSOS 内执行：
+
+```sh
+ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N ""
+ssh-keygen -t rsa -b 3072 -f /etc/ssh/ssh_host_rsa_key -N ""
+/usr/sbin/sshd -D -e
+```
+
+默认配置仅启用公钥认证（禁用密码与键盘交互认证），root 需配置 `/root/.ssh/authorized_keys`。当前尚未移植 `/bin/sh`，OpenSSH 的 `allowed_user()` 会检查用户 shell 是否存在且可执行，因此完整登录还需提供可执行的 `/bin/sh` 或调整账户 shell；验证阶段可用最小测试 shell 完成公钥认证与 `true` 命令执行。客户端 `ssh` 尚未构建/验证。
 
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
@@ -121,9 +137,10 @@ cpm installed          # 查看已安装包
 cpm remove sqlite3     # 卸载
 cpm install redis      # 安装 Redis（/bin/redis-server、/bin/redis-cli）
 redis-server           # 直接启动 Redis 服务端
+cpm install openssh    # 安装 OpenSSH 服务端（需在 CSOS 内生成主机密钥）
 ```
 
-单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm font cjk sysroot`。
+单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm font cjk sysroot openssh`。
 
 #### 4.3 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
 

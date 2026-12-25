@@ -198,8 +198,18 @@ void exit(int code)
 
 int open(const char *path, int flags, ...)
 {
-    long r = syscall3(SYS_OPEN, (long)path, (long)flags, 0);
+    mode_t mode = 0;
+    long r;
 
+    if (flags & O_CREAT)
+    {
+        va_list ap;
+
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    r = syscall3(SYS_OPEN, (long)path, (long)flags, (long)mode);
     if (r < 0)
     {
         errno = (r == -1) ? EIO : ret_errno(r);
@@ -471,21 +481,181 @@ int setpgrp(void)
 
 uid_t getuid(void)
 {
-    return 0;
+    return (uid_t)syscall1(SYS_GETUID, 0);
 }
 
 uid_t geteuid(void)
 {
-    return 0;
+    return (uid_t)syscall1(SYS_GETEUID, 0);
 }
 
 gid_t getgid(void)
 {
-    return 0;
+    return (gid_t)syscall1(SYS_GETGID, 0);
 }
 
 gid_t getegid(void)
 {
+    return (gid_t)syscall1(SYS_GETEGID, 0);
+}
+
+int getresuid(uid_t *ruid, uid_t *euid, uid_t *suid)
+{
+    long r = syscall3(SYS_GETRESUID, (long)ruid, (long)euid, (long)suid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid)
+{
+    long r = syscall3(SYS_GETRESGID, (long)rgid, (long)egid, (long)sgid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setuid(uid_t uid)
+{
+    long r = syscall1(SYS_SETUID, (long)(uint32_t)uid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setgid(gid_t gid)
+{
+    long r = syscall1(SYS_SETGID, (long)(uint32_t)gid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int seteuid(uid_t euid)
+{
+    long r = syscall1(SYS_SETEUID, (long)(uint32_t)euid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setegid(gid_t egid)
+{
+    long r = syscall1(SYS_SETEGID, (long)(uint32_t)egid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setreuid(uid_t ruid, uid_t euid)
+{
+    long r = syscall2(SYS_SETREUID, (long)(uint32_t)ruid,
+                      (long)(uint32_t)euid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setregid(gid_t rgid, gid_t egid)
+{
+    long r = syscall2(SYS_SETREGID, (long)(uint32_t)rgid,
+                      (long)(uint32_t)egid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setresuid(uid_t ruid, uid_t euid, uid_t suid)
+{
+    long r = syscall3(SYS_SETRESUID, (long)(uint32_t)ruid,
+                      (long)(uint32_t)euid, (long)(uint32_t)suid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setresgid(gid_t rgid, gid_t egid, gid_t sgid)
+{
+    long r = syscall3(SYS_SETRESGID, (long)(uint32_t)rgid,
+                      (long)(uint32_t)egid, (long)(uint32_t)sgid);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int setgroups(size_t size, const gid_t *list)
+{
+    long r = syscall2(SYS_SETGROUPS, (long)size, (long)list);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
+}
+
+int getgroups(int size, gid_t *list)
+{
+    long r = syscall2(SYS_GETGROUPS, (long)size, (long)list);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (int)r;
+}
+
+int chroot(const char *path)
+{
+    long r = syscall1(SYS_CHROOT, (long)path);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
     return 0;
 }
 
@@ -647,6 +817,30 @@ ssize_t recv(int fd, void *buf, size_t len, int flags)
     return recvfrom(fd, buf, len, flags, NULL, NULL);
 }
 
+ssize_t sendmsg(int fd, const struct msghdr *msg, int flags)
+{
+    long r = syscall3(SYS_SENDMSG, (long)fd, (long)msg, (long)flags);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (ssize_t)r;
+}
+
+ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
+{
+    long r = syscall3(SYS_RECVMSG, (long)fd, (long)msg, (long)flags);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return (ssize_t)r;
+}
+
 int shutdown(int fd, int how)
 {
     long r = syscall2(SYS_SHUTDOWN, (long)fd, (long)how);
@@ -774,21 +968,19 @@ int rename(const char *from, const char *to)
     return 0;
 }
 
-static mode_t g_umask_value = 0022;
-
 mode_t umask(mode_t mask)
 {
-    mode_t old = g_umask_value;
+    long r = syscall1(SYS_UMASK, (long)(mask & 0777));
 
-    g_umask_value = mask & 0777;
-    return old;
+    if (r < 0)
+        return 0;
+    return (mode_t)r;
 }
 
 int mkdir(const char *path, mode_t mode)
 {
-    long r = syscall1(SYS_MKDIR, (long)path);
+    long r = syscall2(SYS_MKDIR, (long)path, (long)(mode & 07777));
 
-    (void)mode;
     if (r < 0)
     {
         errno = ret_errno(r);
@@ -953,10 +1145,14 @@ int futimens(int fd, const struct timespec times[2])
 
 int access(const char *path, int mode)
 {
-    struct stat st;
+    long r = syscall2(SYS_ACCESS, (long)path, (long)mode);
 
-    (void)mode;
-    return stat(path, &st);
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int isatty(int fd)
@@ -1140,20 +1336,28 @@ void sync(void)
 
 int chown(const char *path, uid_t owner, gid_t group)
 {
-    (void)path;
-    (void)owner;
-    (void)group;
-    errno = ENOTSUP;
-    return -1;
+    long r = syscall3(SYS_CHOWN, (long)path, (long)(uint32_t)owner,
+                      (long)(uint32_t)group);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int fchown(int fd, uid_t owner, gid_t group)
 {
-    (void)fd;
-    (void)owner;
-    (void)group;
-    errno = ENOTSUP;
-    return -1;
+    long r = syscall3(SYS_FCHOWN, (long)fd, (long)(uint32_t)owner,
+                      (long)(uint32_t)group);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int gethostname(char *name, size_t len)
@@ -1266,6 +1470,23 @@ long sysconf(int name)
         return 4096;
     case _SC_CLK_TCK:
         return 100;
+    case _SC_OPEN_MAX:
+        return 256;
+    case _SC_NGROUPS_MAX:
+        return NGROUPS_MAX;
+    case _SC_ARG_MAX:
+        return ARG_MAX;
+    case _SC_CHILD_MAX:
+        return 256;
+    case _SC_STREAM_MAX:
+        return 256;
+    case _SC_TZNAME_MAX:
+        return 6;
+    case _SC_JOB_CONTROL:
+    case _SC_SAVED_IDS:
+        return 1;
+    case _SC_VERSION:
+        return 200809L;
     case _SC_NPROCESSORS_CONF:
     case _SC_NPROCESSORS_ONLN:
         return 1;
@@ -1305,31 +1526,61 @@ int setitimer(int which, const struct itimerval *new_value,
     return 0;
 }
 
+char *mkdtemp(char *tmpl)
+{
+    static const char chars[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    static unsigned long seq;
+    unsigned long len;
+    unsigned long v;
+    int tries;
+    int i;
+
+    if (tmpl == NULL)
+    {
+        errno = EINVAL;
+        return NULL;
+    }
+    len = strlen(tmpl);
+    if (len < 6 || strcmp(tmpl + len - 6, "XXXXXX") != 0)
+    {
+        errno = EINVAL;
+        return NULL;
+    }
+    v = (unsigned long)getpid() * 1103515245UL + (seq++);
+    for (tries = 0; tries < 100; tries++)
+    {
+        unsigned long x = v + (unsigned long)tries * 2654435761UL;
+        for (i = 0; i < 6; i++)
+        {
+            tmpl[len - 6 + (unsigned long)i] =
+                chars[(x >> (i * 5)) % (sizeof(chars) - 1)];
+            x = x * 1103515245UL + 12345UL;
+        }
+        if (mkdir(tmpl, 0700) == 0)
+            return tmpl;
+        if (errno != EEXIST)
+            return NULL;
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
+char *ttyname(int fd)
+{
+    if (fd < 0)
+    {
+        errno = EBADF;
+        return NULL;
+    }
+    return "/dev/tty";
+}
+
 int mkstemp(char *tmpl)
 {
     if (tmpl == NULL || mktemp(tmpl) == NULL)
         return -1;
     return open(tmpl, O_RDWR | O_CREAT | O_EXCL, 0600);
-}
-
-struct passwd *getpwuid(uid_t uid)
-{
-    static struct passwd pw;
-    static char name[] = "csos";
-    static char passwd[] = "";
-    static char gecos[] = "csos user";
-    static char shell[] = "/bin/sh";
-    static char rootdir[] = "/";
-    char *home = getenv("HOME");
-
-    pw.pw_name = name;
-    pw.pw_passwd = passwd;
-    pw.pw_uid = uid;
-    pw.pw_gid = uid;
-    pw.pw_gecos = gecos;
-    pw.pw_dir = (home != NULL && home[0] != '\0') ? home : rootdir;
-    pw.pw_shell = shell;
-    return &pw;
 }
 
 FILE *popen(const char *command, const char *type)

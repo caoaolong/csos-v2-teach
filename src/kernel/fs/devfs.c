@@ -617,10 +617,14 @@ static int devfs_stat(vfs_mount_t *m, const char *rel, uint64_t *size_out, uint3
     return VFS_OK;
 }
 
-static int devfs_mkdir(vfs_mount_t *m, const char *rel)
+static int devfs_mkdir(vfs_mount_t *m, const char *rel, uint32_t mode,
+                       uint32_t uid, uint32_t gid)
 {
     (void)m;
     (void)rel;
+    (void)mode;
+    (void)uid;
+    (void)gid;
     return VFS_ERR_NOTSUP;
 }
 

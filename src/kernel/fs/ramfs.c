@@ -99,7 +99,8 @@ static int ramfs_lookup(ramfs_sb_t *sb, const char *path, uint32_t len, ramfs_no
 }
 
 static int ramfs_create_locked(ramfs_sb_t *sb, const char *rel, uint32_t len,
-                               uint32_t is_dir, ramfs_node_t **out)
+                               uint32_t is_dir, uint32_t mode, uint32_t uid,
+                               uint32_t gid, ramfs_node_t **out)
 {
     uint32_t plen, llen;
     const char *leaf;
@@ -125,9 +126,10 @@ static int ramfs_create_locked(ramfs_sb_t *sb, const char *rel, uint32_t len,
     kernel_memcpy(n->name, (void *)leaf, llen);
     n->name[llen] = '\0';
     n->is_dir = is_dir;
-    n->mode = is_dir ? (VFS_S_IFDIR | 0755u) : (VFS_S_IFREG | 0644u);
-    n->uid = 0;
-    n->gid = 0;
+    n->mode = (uint32_t)((is_dir ? VFS_S_IFDIR : VFS_S_IFREG) |
+                         (mode & 07777u));
+    n->uid = uid;
+    n->gid = gid;
     n->ino = sb->next_ino++;
     n->nlink = is_dir ? 2u : 1u;
     n->atime = ramfs_now_sec();
@@ -233,7 +235,8 @@ static int ramfs_open(vfs_mount_t *m, const char *rel, int flags, vfs_file_t *f)
     irq = spin_lock_irqsave(&sb->lock);
     rc = ramfs_lookup(sb, rel, len, &n);
     if (rc == VFS_ERR_NOENT && (flags & VFS_O_CREAT) && !want_dir)
-        rc = ramfs_create_locked(sb, rel, len, 0, &n);
+        rc = ramfs_create_locked(sb, rel, len, 0, f->create_mode,
+                                 f->create_uid, f->create_gid, &n);
     if (rc == VFS_OK)
     {
         if (n->is_dir && !want_dir)
@@ -484,6 +487,44 @@ static int ramfs_fchmod(vfs_file_t *f, uint32_t mode)
     return VFS_OK;
 }
 
+static int ramfs_chown(vfs_mount_t *m, const char *rel, uint32_t uid,
+                       uint32_t gid)
+{
+    ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
+    ramfs_node_t *n = NULL;
+    uint64_t irq;
+    int rc;
+
+    if (!sb || !rel)
+        return VFS_ERR_INVAL;
+    irq = spin_lock_irqsave(&sb->lock);
+    rc = ramfs_lookup(sb, rel, kernel_strlen(rel), &n);
+    if (rc == VFS_OK)
+    {
+        if (uid != (uint32_t)-1)
+            n->uid = uid;
+        if (gid != (uint32_t)-1)
+            n->gid = gid;
+        n->ctime = ramfs_now_sec();
+    }
+    spin_unlock_irqrestore(&sb->lock, irq);
+    return rc;
+}
+
+static int ramfs_fchown(vfs_file_t *f, uint32_t uid, uint32_t gid)
+{
+    ramfs_node_t *n = (ramfs_node_t *)f->priv;
+
+    if (!n)
+        return VFS_ERR_INVAL;
+    if (uid != (uint32_t)-1)
+        n->uid = uid;
+    if (gid != (uint32_t)-1)
+        n->gid = gid;
+    n->ctime = ramfs_now_sec();
+    return VFS_OK;
+}
+
 static void ramfs_apply_times(ramfs_node_t *n, uint64_t atime,
                               uint64_t mtime)
 {
@@ -636,7 +677,8 @@ static int ramfs_readlink(vfs_mount_t *m, const char *rel, char *buf,
     return (int)nbytes;
 }
 
-static int ramfs_mkdir(vfs_mount_t *m, const char *rel)
+static int ramfs_mkdir(vfs_mount_t *m, const char *rel, uint32_t mode,
+                       uint32_t uid, uint32_t gid)
 {
     ramfs_sb_t *sb = (ramfs_sb_t *)m->priv;
     ramfs_node_t *n = NULL;
@@ -647,7 +689,8 @@ static int ramfs_mkdir(vfs_mount_t *m, const char *rel)
         return VFS_ERR_INVAL;
 
     irq = spin_lock_irqsave(&sb->lock);
-    rc = ramfs_create_locked(sb, rel, kernel_strlen(rel), 1, &n);
+    rc = ramfs_create_locked(sb, rel, kernel_strlen(rel), 1, mode, uid, gid,
+                             &n);
     spin_unlock_irqrestore(&sb->lock, irq);
     return rc;
 }
@@ -852,6 +895,8 @@ const fs_driver_t ramfs_driver = {
     .fstat_info = ramfs_fstat_info,
     .chmod = ramfs_chmod,
     .fchmod = ramfs_fchmod,
+    .chown = ramfs_chown,
+    .fchown = ramfs_fchown,
     .utimens = ramfs_utimens,
     .futimens = ramfs_futimens,
     .symlink = ramfs_symlink,

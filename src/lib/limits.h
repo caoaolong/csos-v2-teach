@@ -34,6 +34,9 @@ extern "C" {
 #define PIPE_BUF 4096
 #define ARG_MAX 262144
 #define IOV_MAX 16
+#ifndef NGROUPS_MAX
+#define NGROUPS_MAX 32
+#endif
 
 #ifdef __cplusplus
 }

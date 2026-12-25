@@ -1834,8 +1834,13 @@ static int fat32_sync(vfs_mount_t *m)
     return VFS_OK;
 }
 
-static int fat32_mkdir(vfs_mount_t *m, const char *rel)
+static int fat32_mkdir(vfs_mount_t *m, const char *rel, uint32_t mode,
+                       uint32_t uid, uint32_t gid)
 {
+    (void)mode;
+    (void)uid;
+    (void)gid;
+
     fat32_sb_t *sb = (fat32_sb_t *)m->priv;
     char dir[VFS_PATH_MAX];
     char leaf[VFS_NAME_MAX];

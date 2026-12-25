@@ -7,10 +7,11 @@
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
 #include <kernel/poll.h>
+#include <kernel/fd.h>
 #include <abi.h>
 
-/* 每条 IPC 绘制消息占一个槽；32 槽可容纳一个 1024B 输出批次的整帧，
- * 减少客户端在高频绘制时的 EAGAIN 背压次数 */
+/* ?? IPC ?????????32 ?????? 1024B ????????
+ * ???????????? EAGAIN ???? */
 #define SOCK_QSLOTS 32u
 #define SOCK_NAME_MAX 64u
 #define SOCK_MAX_BACKLOG 8
@@ -19,31 +20,36 @@
 typedef struct sock_msg
 {
     uint16_t len;
+    uint16_t off; /* SOCK_STREAM ??????? */
+    uint8_t nfds; /* ??????? SCM_RIGHTS ?? */
+    fd_entry_t *fds[SOCK_MAX_FDS];
     uint8_t data[SOCK_MSG_MAX];
 } sock_msg_t;
 
 typedef struct sock_shared
 {
     spinlock_t lock;
-    int refs; /* 两个端点各持一份 */
+    int refs; /* ???????? */
     int closed[2];
+    int rd_closed[2];
     uint32_t head[2];
     uint32_t tail[2];
     uint32_t count[2];
-    sock_msg_t q[2][SOCK_QSLOTS]; /* q[d]：端点 d 发往对端的方向 */
+    sock_msg_t q[2][SOCK_QSLOTS]; /* q[d]??? d ??????? */
 } sock_shared_t;
 
 typedef struct sock_end
 {
-    sock_shared_t *sh; /* NULL = 尚未连接 */
+    sock_shared_t *sh; /* NULL = ???? */
     int dir;           /* 0 / 1 */
+    int type;          /* SOCK_STREAM / SOCK_SEQPACKET */
     bool listening;
     int backlog;
     char name[SOCK_NAME_MAX];
-    struct sock_end *pending[SOCK_MAX_BACKLOG]; /* listen 队列里的对端 */
+    struct sock_end *pending[SOCK_MAX_BACKLOG]; /* listen ?????? */
     int npending;
-    udp_pcb_t *udp; /* AF_INET/SOCK_DGRAM 端点；非 NULL 时走 UDP 路径 */
-    tcp_pcb_t *tcp; /* AF_INET/SOCK_STREAM 端点；非 NULL 时走 TCP 路径 */
+    udp_pcb_t *udp; /* AF_INET/SOCK_DGRAM ???? NULL ?? UDP ?? */
+    tcp_pcb_t *tcp; /* AF_INET/SOCK_STREAM ???? NULL ?? TCP ?? */
 } sock_end_t;
 
 typedef struct sock_listener
@@ -55,10 +61,32 @@ typedef struct sock_listener
 static sock_listener_t g_listeners[SOCK_MAX_LISTENERS];
 static spinlock_t g_sock_lock = SPINLOCK_INIT;
 
+static void sock_shared_free(sock_shared_t *sh)
+{
+    int d;
+    uint32_t i;
+
+    if (sh == NULL)
+        return;
+    for (d = 0; d < 2; d++)
+    {
+        for (i = 0; i < SOCK_QSLOTS; i++)
+        {
+            sock_msg_t *m = &sh->q[d][i];
+            int j;
+
+            for (j = 0; j < (int)m->nfds; j++)
+                fd_entry_unref(m->fds[j]);
+            m->nfds = 0;
+        }
+    }
+    kfree(sh);
+}
+
 static void sock_shared_unref(sock_shared_t *sh)
 {
     if (sh != NULL && __sync_sub_and_fetch(&sh->refs, 1) == 0)
-        kfree(sh);
+        sock_shared_free(sh);
 }
 
 static void sock_end_close_connected(sock_end_t *e)
@@ -73,6 +101,7 @@ static void sock_end_close_connected(sock_end_t *e)
     {
         flags = spin_lock_irqsave(&sh->lock);
         sh->closed[e->dir] = 1;
+        sh->rd_closed[e->dir] = 1;
         spin_unlock_irqrestore(&sh->lock, flags);
     }
     kfree(e);
@@ -81,14 +110,220 @@ static void sock_end_close_connected(sock_end_t *e)
     poll_notify();
 }
 
+/* AF_UNIX ?????????? fds ???????? -EAGAIN ????????
+ * SOCK_STREAM ??????????????????SOCK_SEQPACKET ??????? */
+static int64_t sock_unix_send(sock_end_t *e, const void *buf, uint64_t len,
+                              fd_entry_t **fds, int nfds)
+{
+    sock_shared_t *sh = e->sh;
+    uint64_t flags;
+    uint32_t d;
+    uint32_t peer;
+    uint64_t done = 0;
+    int stream;
+    int i;
+
+    if (sh == NULL)
+        return -ENOTCONN;
+    if (nfds < 0 || nfds > SOCK_MAX_FDS)
+        return -EINVAL;
+    if (nfds > 0 && len == 0)
+        return -EINVAL;
+    if (len == 0)
+        return 0;
+    stream = (e->type == SOCK_STREAM);
+    if (!stream && len > SOCK_MSG_MAX)
+        return -EMSGSIZE;
+    if (nfds > 0 && len > SOCK_MSG_MAX)
+        return -EMSGSIZE;
+
+    d = (uint32_t)e->dir;
+    peer = (uint32_t)(1 - e->dir);
+
+    if (nfds > 0)
+    {
+        sock_msg_t *m;
+
+        flags = spin_lock_irqsave(&sh->lock);
+        if (sh->closed[d] || sh->rd_closed[peer])
+        {
+            spin_unlock_irqrestore(&sh->lock, flags);
+            return -EPIPE;
+        }
+        if (sh->count[d] == SOCK_QSLOTS)
+        {
+            spin_unlock_irqrestore(&sh->lock, flags);
+            return -EAGAIN;
+        }
+        m = &sh->q[d][sh->tail[d]];
+        m->len = (uint16_t)len;
+        m->off = 0;
+        m->nfds = (uint8_t)nfds;
+        for (i = 0; i < nfds; i++)
+            m->fds[i] = fds[i];
+        kernel_memcpy(m->data, buf, (uint32_t)len);
+        sh->tail[d] = (sh->tail[d] + 1u) % SOCK_QSLOTS;
+        sh->count[d]++;
+        spin_unlock_irqrestore(&sh->lock, flags);
+        poll_notify();
+        return (int64_t)len;
+    }
+
+    while (done < len)
+    {
+        uint64_t chunk = len - done;
+        sock_msg_t *m;
+
+        if (stream && chunk > SOCK_MSG_MAX)
+            chunk = SOCK_MSG_MAX;
+        flags = spin_lock_irqsave(&sh->lock);
+        if (sh->closed[d] || sh->rd_closed[peer])
+        {
+            spin_unlock_irqrestore(&sh->lock, flags);
+            if (done > 0)
+                break;
+            return -EPIPE;
+        }
+        if (sh->count[d] == SOCK_QSLOTS)
+        {
+            spin_unlock_irqrestore(&sh->lock, flags);
+            if (done > 0)
+                break;
+            return -EAGAIN;
+        }
+        m = &sh->q[d][sh->tail[d]];
+        m->len = (uint16_t)chunk;
+        m->off = 0;
+        m->nfds = 0;
+        kernel_memcpy(m->data, (const uint8_t *)buf + done, (uint32_t)chunk);
+        sh->tail[d] = (sh->tail[d] + 1u) % SOCK_QSLOTS;
+        sh->count[d]++;
+        spin_unlock_irqrestore(&sh->lock, flags);
+        done += chunk;
+        if (!stream)
+            break;
+    }
+    if (done > 0)
+        poll_notify();
+    return (int64_t)done;
+}
+
+/* AF_UNIX ???out_fds ?????? max_fds ??? fd????????
+ * ????????0=??????????? errno? */
+static int64_t sock_unix_recv(sock_end_t *e, void *buf, uint64_t cap,
+                              fd_entry_t **out_fds, int max_fds,
+                              int *out_nfds)
+{
+    sock_shared_t *sh = e->sh;
+    uint64_t flags;
+    uint32_t peer;
+    uint32_t self;
+    int64_t ret = 0;
+    int got_any = 0;
+    int stream;
+    fd_entry_t *drop[SOCK_MAX_FDS];
+    int ndrop = 0;
+    int i;
+
+    if (out_nfds != NULL)
+        *out_nfds = 0;
+    if (sh == NULL)
+        return -ENOTCONN;
+    if (cap == 0)
+        return -EINVAL;
+
+    peer = (uint32_t)(1 - e->dir);
+    self = (uint32_t)e->dir;
+    stream = (e->type == SOCK_STREAM);
+
+    flags = spin_lock_irqsave(&sh->lock);
+    if (sh->rd_closed[self])
+    {
+        spin_unlock_irqrestore(&sh->lock, flags);
+        return 0;
+    }
+    for (;;)
+    {
+        sock_msg_t *m;
+        uint32_t n;
+        int had_fds = 0;
+
+        if (sh->count[peer] == 0)
+        {
+            if (!got_any)
+                ret = sh->closed[peer] ? 0 : -EAGAIN;
+            break;
+        }
+        m = &sh->q[peer][sh->head[peer]];
+        if (!stream)
+        {
+            n = (uint64_t)m->len < cap ? (uint32_t)m->len : (uint32_t)cap;
+            kernel_memcpy(buf, m->data, n);
+        }
+        else
+        {
+            uint32_t avail = (uint32_t)m->len - m->off;
+
+            n = avail;
+            if ((uint64_t)n > (cap - (uint64_t)ret))
+                n = (uint32_t)(cap - (uint64_t)ret);
+            kernel_memcpy((uint8_t *)buf + ret, m->data + m->off, n);
+            m->off = (uint16_t)(m->off + n);
+        }
+        ret += n;
+        got_any = 1;
+
+        if (m->nfds > 0)
+        {
+            int take = 0;
+
+            if (out_fds != NULL && max_fds > 0)
+            {
+                take = (int)m->nfds < max_fds ? (int)m->nfds : max_fds;
+                for (i = 0; i < take; i++)
+                    out_fds[i] = m->fds[i];
+                if (out_nfds != NULL)
+                    *out_nfds = take;
+            }
+            for (i = take; i < (int)m->nfds; i++)
+                drop[ndrop++] = m->fds[i];
+            m->nfds = 0;
+            had_fds = 1;
+        }
+
+        if (!stream)
+        {
+            sh->head[peer] = (sh->head[peer] + 1u) % SOCK_QSLOTS;
+            sh->count[peer]--;
+            break;
+        }
+        if (m->off >= m->len)
+        {
+            sh->head[peer] = (sh->head[peer] + 1u) % SOCK_QSLOTS;
+            sh->count[peer]--;
+            m->off = 0;
+            if (had_fds)
+                break;
+            if ((uint64_t)ret >= cap)
+                break;
+            continue;
+        }
+        /* ??????????????? off ????? */
+        break;
+    }
+    spin_unlock_irqrestore(&sh->lock, flags);
+
+    for (i = 0; i < ndrop; i++)
+        fd_entry_unref(drop[i]);
+    if (got_any)
+        poll_notify();
+    return ret;
+}
+
 static int64_t sock_read(vfs_file_t *f, void *buf, uint64_t len)
 {
     sock_end_t *e = (sock_end_t *)f->priv;
-    sock_shared_t *sh;
-    uint64_t flags;
-    uint32_t peer;
-    uint32_t n;
-    sock_msg_t *m;
+    int64_t rc;
 
     if (e == NULL || buf == NULL)
         return VFS_ERR_INVAL;
@@ -96,42 +331,26 @@ static int64_t sock_read(vfs_file_t *f, void *buf, uint64_t len)
         return 0;
     if (e->tcp != NULL)
     {
-        int rc = tcp_recv(e->tcp, buf,
-                          len > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)len,
-                          (f->flags & VFS_O_NONBLOCK) != 0);
+        int rc2 = tcp_recv(e->tcp, buf,
+                           len > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)len,
+                           (f->flags & VFS_O_NONBLOCK) != 0);
 
-        return rc < 0 ? rc : (int64_t)rc;
+        return rc2 < 0 ? rc2 : (int64_t)rc2;
     }
     if (e->sh == NULL)
         return VFS_ERR_INVAL;
-    sh = e->sh;
-    peer = (uint32_t)(1 - e->dir);
-    flags = spin_lock_irqsave(&sh->lock);
-    if (sh->count[peer] == 0)
-    {
-        int closed = sh->closed[peer];
-
-        spin_unlock_irqrestore(&sh->lock, flags);
-        return closed ? 0 : VFS_ERR_AGAIN;
-    }
-    m = &sh->q[peer][sh->head[peer]];
-    n = (uint64_t)m->len < len ? (uint32_t)m->len : (uint32_t)len;
-    kernel_memcpy(buf, m->data, n);
-    sh->head[peer] = (sh->head[peer] + 1u) % SOCK_QSLOTS;
-    sh->count[peer]--;
-    spin_unlock_irqrestore(&sh->lock, flags);
-    poll_notify();
-    return (int64_t)n;
+    rc = sock_unix_recv(e, buf, len, NULL, 0, NULL);
+    if (rc >= 0)
+        return rc;
+    if (rc == -EAGAIN)
+        return VFS_ERR_AGAIN;
+    return VFS_ERR_INVAL;
 }
 
 static int64_t sock_write(vfs_file_t *f, const void *buf, uint64_t len)
 {
     sock_end_t *e = (sock_end_t *)f->priv;
-    sock_shared_t *sh;
-    uint64_t flags;
-    sock_msg_t *m;
-    uint32_t d;
-    uint32_t peer;
+    int64_t rc;
 
     if (e == NULL || buf == NULL)
         return VFS_ERR_INVAL;
@@ -139,37 +358,21 @@ static int64_t sock_write(vfs_file_t *f, const void *buf, uint64_t len)
         return 0;
     if (e->tcp != NULL)
     {
-        int rc = tcp_send(e->tcp, buf,
-                          len > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)len);
+        int rc2 = tcp_send(e->tcp, buf,
+                           len > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)len);
 
-        return rc < 0 ? rc : (int64_t)rc;
+        return rc2 < 0 ? rc2 : (int64_t)rc2;
     }
     if (e->sh == NULL)
         return VFS_ERR_INVAL;
-    if (len > SOCK_MSG_MAX)
-        return VFS_ERR_INVAL;
-    sh = e->sh;
-    d = (uint32_t)e->dir;
-    peer = (uint32_t)(1 - e->dir);
-    flags = spin_lock_irqsave(&sh->lock);
-    if (sh->closed[peer])
-    {
-        spin_unlock_irqrestore(&sh->lock, flags);
-        return VFS_ERR_PIPE; /* 对端已关闭，上层转 EPIPE + SIGPIPE */
-    }
-    if (sh->count[d] == SOCK_QSLOTS)
-    {
-        spin_unlock_irqrestore(&sh->lock, flags);
+    rc = sock_unix_send(e, buf, len, NULL, 0);
+    if (rc >= 0)
+        return rc;
+    if (rc == -EAGAIN)
         return VFS_ERR_AGAIN;
-    }
-    m = &sh->q[d][sh->tail[d]];
-    m->len = (uint16_t)len;
-    kernel_memcpy(m->data, buf, (uint32_t)len);
-    sh->tail[d] = (sh->tail[d] + 1u) % SOCK_QSLOTS;
-    sh->count[d]++;
-    spin_unlock_irqrestore(&sh->lock, flags);
-    poll_notify();
-    return (int64_t)len;
+    if (rc == -EPIPE)
+        return VFS_ERR_PIPE;
+    return VFS_ERR_INVAL;
 }
 
 static int sock_close(vfs_file_t *f)
@@ -259,9 +462,10 @@ static int sock_poll(vfs_file_t *f, int events)
         flags = spin_lock_irqsave(&sh->lock);
         if (sh->count[peer] > 0)
             rev |= POLLIN;
-        if (sh->closed[peer])
+        if (sh->closed[peer] || sh->rd_closed[self])
             rev |= POLLIN | POLLHUP;
-        if (!sh->closed[peer] && sh->count[self] < SOCK_QSLOTS)
+        if (!sh->closed[self] && !sh->rd_closed[peer] &&
+            sh->count[self] < SOCK_QSLOTS)
             rev |= POLLOUT;
         spin_unlock_irqrestore(&sh->lock, flags);
     }
@@ -299,7 +503,7 @@ static sock_end_t *sock_end_new()
     return e;
 }
 
-static int sock_pair_ends(sock_end_t **a, sock_end_t **b)
+static int sock_pair_ends(sock_end_t **a, sock_end_t **b, int type)
 {
     sock_shared_t *sh;
     sock_end_t *e0;
@@ -332,14 +536,16 @@ static int sock_pair_ends(sock_end_t **a, sock_end_t **b)
     }
     e0->sh = sh;
     e0->dir = 0;
+    e0->type = type;
     e1->sh = sh;
     e1->dir = 1;
+    e1->type = type;
     *a = e0;
     *b = e1;
     return 0;
 }
 
-int sockpair_create(vfs_file_t **a, vfs_file_t **b, int flags)
+int sockpair_create(vfs_file_t **a, vfs_file_t **b, int flags, int type)
 {
     sock_end_t *e0;
     sock_end_t *e1;
@@ -350,7 +556,7 @@ int sockpair_create(vfs_file_t **a, vfs_file_t **b, int flags)
         return -1;
     *a = NULL;
     *b = NULL;
-    if (sock_pair_ends(&e0, &e1) != 0)
+    if (sock_pair_ends(&e0, &e1, type) != 0)
         return -1;
 
     f0 = sock_file_new(e0, flags);
@@ -375,7 +581,7 @@ int sockpair_create(vfs_file_t **a, vfs_file_t **b, int flags)
 }
 
 /* 创建 sock_end_t 对象并绑定 vfs_file_t */
-int sock_socket(int flags, vfs_file_t **out)
+int sock_socket(int flags, int type, vfs_file_t **out)
 {
     sock_end_t *e;
     vfs_file_t *f;
@@ -386,6 +592,7 @@ int sock_socket(int flags, vfs_file_t **out)
     e = sock_end_new();
     if (e == NULL)
         return VFS_ERR_NOMEM;
+    e->type = type;
     f = sock_file_new(e, flags);
     if (f == NULL)
     {
@@ -547,7 +754,7 @@ int sock_connect(vfs_file_t *f, const char *name)
         spin_unlock_irqrestore(&g_sock_lock, flags);
         return VFS_ERR_AGAIN;
     }
-    if (sock_pair_ends(&ce, &se) != 0)
+    if (sock_pair_ends(&ce, &se, e->type) != 0)
     {
         spin_unlock_irqrestore(&g_sock_lock, flags);
         return VFS_ERR_NOMEM;
@@ -561,31 +768,13 @@ int sock_connect(vfs_file_t *f, const char *name)
     return VFS_OK;
 }
 
-static int64_t sock_unix_xfer_rc(int64_t rc)
-{
-    if (rc >= 0)
-        return rc;
-
-    switch ((int)rc)
-    {
-    case VFS_ERR_AGAIN:
-        return -EAGAIN;
-    case VFS_ERR_NOMEM:
-        return -ENOMEM;
-    case VFS_ERR_PIPE:
-        return -EPIPE;
-    default:
-        return -EINVAL;
-    }
-}
-
-/* 已连接 socket 的 send()：TCP 使用连接，UDP 使用 connect 记录的对端，
- * UNIX 使用消息队列。 */
+/* ??? socket ? send()?TCP ?????UDP ?? connect ??????
+ * UNIX ??????? */
 int64_t sock_send(vfs_file_t *f, const void *data, uint64_t len, int flags)
 {
     sock_end_t *e;
 
-    (void)flags; /* 当前不支持 MSG_DONTWAIT/MSG_NOSIGNAL 等标志。 */
+    (void)flags; /* ??? syscall ??? */
 
     if (f == NULL || f->drv != &sock_driver || data == NULL)
         return -EINVAL;
@@ -606,11 +795,10 @@ int64_t sock_send(vfs_file_t *f, const void *data, uint64_t len, int flags)
         return rc < 0 ? rc : (int64_t)rc;
     }
 
-    if (len > SOCK_MSG_MAX)
-        return -EMSGSIZE;
-
     if (e->udp != NULL)
     {
+        if (len > SOCK_MSG_MAX)
+            return -EMSGSIZE;
         if (e->udp->send == NULL)
             return -EINVAL;
         return e->udp->send(e->udp, data, (uint32_t)len);
@@ -618,10 +806,10 @@ int64_t sock_send(vfs_file_t *f, const void *data, uint64_t len, int flags)
 
     if (e->sh == NULL)
         return -ENOTCONN;
-    return sock_unix_xfer_rc(sock_write(f, data, len));
+    return sock_unix_send(e, data, len, NULL, 0);
 }
 
-/* 已连接 socket 的 recv()：不向调用者回填来源地址。 */
+/* ??? socket ? recv()????????????? */
 int64_t sock_recv(vfs_file_t *f, void *buf, uint64_t cap, int flags)
 {
     sock_end_t *e;
@@ -652,7 +840,43 @@ int64_t sock_recv(vfs_file_t *f, void *buf, uint64_t cap, int flags)
 
     if (e->sh == NULL)
         return -ENOTCONN;
-    return sock_unix_xfer_rc(sock_read(f, buf, cap));
+    return sock_unix_recv(e, buf, cap, NULL, 0, NULL);
+}
+
+/* sendmsg() ???AF_UNIX ???? SCM_RIGHTS fd????? fds ??? */
+int64_t sock_sendmsg(vfs_file_t *f, const void *data, uint64_t len, int flags,
+                     fd_entry_t **fds, int nfds)
+{
+    sock_end_t *e;
+
+    if (f == NULL || f->drv != &sock_driver || data == NULL)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL)
+        return -EINVAL;
+    if (nfds > 0 && (e->sh == NULL || e->tcp != NULL || e->udp != NULL))
+        return -ENOTSUP;
+    if (e->sh != NULL)
+        return sock_unix_send(e, data, len, fds, nfds);
+    return sock_send(f, data, len, flags);
+}
+
+/* recvmsg() ???AF_UNIX ??? SCM_RIGHTS fd?????? fds ??? */
+int64_t sock_recvmsg(vfs_file_t *f, void *buf, uint64_t cap, int flags,
+                     fd_entry_t **fds, int max_fds, int *nfds_out)
+{
+    sock_end_t *e;
+
+    if (nfds_out != NULL)
+        *nfds_out = 0;
+    if (f == NULL || f->drv != &sock_driver || buf == NULL || cap == 0)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL)
+        return -EINVAL;
+    if (e->sh != NULL)
+        return sock_unix_recv(e, buf, cap, fds, max_fds, nfds_out);
+    return sock_recv(f, buf, cap, flags);
 }
 
 int sock_udp_create(int flags, vfs_file_t **out)
@@ -863,6 +1087,30 @@ int sock_tcp_shutdown(vfs_file_t *f, int how)
     if (how == 2)
         return tcp_shutdown(e->tcp, TCP_SHUT_RDWR);
     return -EINVAL;
+}
+
+int sock_unix_shutdown(vfs_file_t *f, int how)
+{
+    sock_end_t *e;
+    sock_shared_t *sh;
+    uint64_t flags;
+
+    if (f == NULL || f->drv != &sock_driver)
+        return -EINVAL;
+    e = (sock_end_t *)f->priv;
+    if (e == NULL || e->sh == NULL)
+        return -ENOTCONN;
+    if (how != 0 && how != 1 && how != 2)
+        return -EINVAL;
+    sh = e->sh;
+    flags = spin_lock_irqsave(&sh->lock);
+    if (how == 1 || how == 2)
+        sh->closed[e->dir] = 1;
+    if (how == 0 || how == 2)
+        sh->rd_closed[e->dir] = 1;
+    spin_unlock_irqrestore(&sh->lock, flags);
+    poll_notify();
+    return 0;
 }
 
 int sock_tcp_peer(vfs_file_t *f, uint32_t *ip_be, uint16_t *port_host)

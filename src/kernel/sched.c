@@ -1,5 +1,6 @@
 #include <kernel/sched.h>
 #include <kernel/signal.h>
+#include <kernel/cred.h>
 #include <kernel/user.h>
 #include <kernel/memory/heap.h>
 #include <kernel/memory/pmm.h>
@@ -94,6 +95,7 @@ static void idle_init(task_t *idle)
     idle->pinned = 0;
     idle->cpu = 0;
     fpu_state_init(idle->fpu);
+    cred_init_task(idle);
 }
 
 static void ready_enqueue_locked(unsigned cpu, task_t *t)
@@ -269,6 +271,7 @@ task_t *task_create_ex(void (*entry)(void), const char *name, int pinned)
     kernel_memset(stack, 0, (uint32_t)PAGE_SIZE);
     kernel_memset(t, 0, sizeof(*t));
     fpu_state_init(t->fpu);
+    cred_init_task(t);
 
     top = (uintptr_t)stack + (uintptr_t)PAGE_SIZE;
     f = (exception_frame_t *)(top - sizeof(exception_frame_t));
@@ -987,6 +990,7 @@ task_t *task_alloc_fork(exception_frame_t *frame)
     }
     kernel_memset(kstack, 0, (uint32_t)USER_KSTACK_SIZE);
     kernel_memset(t, 0, sizeof(*t));
+    cred_copy(t, parent);
     if (signal_fork_task(t, parent) != 0)
     {
         kfree(t);

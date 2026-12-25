@@ -296,3 +296,70 @@ int fd_dup2(int oldfd, int newfd)
     }
     return newfd;
 }
+
+fd_entry_t *fd_entry_ref(int fd)
+{
+    task_t *t;
+    fd_entry_t *e;
+    uint64_t flags;
+
+    if (fd < 0 || fd >= FD_MAX)
+        return NULL;
+    t = sched_current();
+    if (t == NULL)
+        return NULL;
+    flags = spin_lock_irqsave(&g_fd_lock);
+    e = t->fds[fd];
+    if (e != NULL)
+        e->refs++;
+    spin_unlock_irqrestore(&g_fd_lock, flags);
+    return e;
+}
+
+void fd_entry_unref(fd_entry_t *e)
+{
+    vfs_file_t *vf = NULL;
+    int dead = 0;
+    uint64_t flags;
+
+    if (e == NULL)
+        return;
+    flags = spin_lock_irqsave(&g_fd_lock);
+    if (--e->refs == 0)
+    {
+        vf = e->vf;
+        dead = 1;
+    }
+    spin_unlock_irqrestore(&g_fd_lock, flags);
+    if (dead)
+    {
+        if (vf != NULL)
+            vfs_close(vf);
+        kfree(e);
+    }
+}
+
+int fd_install_entry(fd_entry_t *e)
+{
+    task_t *t;
+    uint64_t flags;
+    int i;
+
+    if (e == NULL)
+        return -1;
+    t = sched_current();
+    if (t == NULL)
+        return -1;
+    flags = spin_lock_irqsave(&g_fd_lock);
+    for (i = 0; i < FD_MAX; i++)
+    {
+        if (t->fds[i] == NULL)
+        {
+            t->fds[i] = e;
+            spin_unlock_irqrestore(&g_fd_lock, flags);
+            return i;
+        }
+    }
+    spin_unlock_irqrestore(&g_fd_lock, flags);
+    return -1;
+}
