@@ -468,6 +468,16 @@ void srand(unsigned int seed)
     g_rand_state = seed;
 }
 
+long random(void)
+{
+    return (long)rand();
+}
+
+void srandom(unsigned int seed)
+{
+    srand(seed);
+}
+
 void abort(void)
 {
     _exit(128 + 6);

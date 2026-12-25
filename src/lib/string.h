@@ -26,6 +26,8 @@ char *strtok_r(char *str, const char *delim, char **saveptr);
 char *strdup(const char *s);
 char *strndup(const char *s, size_t n);
 char *strerror(int errnum);
+char *strerror_r(int errnum, char *buf, size_t buflen);
+char *strsignal(int sig);
 int strcasecmp(const char *s1, const char *s2);
 int strncasecmp(const char *s1, const char *s2, size_t n);
 int strcoll(const char *s1, const char *s2);

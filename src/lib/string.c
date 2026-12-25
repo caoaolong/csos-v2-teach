@@ -473,3 +473,14 @@ char *strerror(int errnum)
         return "Unknown error";
     }
 }
+
+char *strerror_r(int errnum, char *buf, size_t buflen)
+{
+    const char *msg = strerror(errnum);
+
+    if (buf == NULL || buflen == 0)
+        return buf;
+    strncpy(buf, msg, buflen - 1);
+    buf[buflen - 1] = '\0';
+    return buf;
+}

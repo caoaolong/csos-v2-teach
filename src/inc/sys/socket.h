@@ -42,8 +42,31 @@ struct sockaddr_un
     char sun_path[108];
 };
 
+struct sockaddr_storage
+{
+    sa_family_t ss_family;
+    char __ss_padding[126];
+};
+
+struct in6_addr
+{
+    uint8_t s6_addr[16];
+};
+
+struct sockaddr_in6
+{
+    sa_family_t sin6_family;
+    in_port_t sin6_port;
+    uint32_t sin6_flowinfo;
+    struct in6_addr sin6_addr;
+    uint32_t sin6_scope_id;
+};
+
 #ifndef AF_UNSPEC
 #define AF_UNSPEC 0
+#endif
+#ifndef AF_LOCAL
+#define AF_LOCAL 1
 #endif
 #ifndef AF_UNIX
 #define AF_UNIX 1
@@ -76,6 +99,17 @@ struct sockaddr_un
 #define SO_BROADCAST 6
 #define SO_RCVBUF 8
 #define SO_SNDBUF 7
+
+#define SO_TYPE 3
+#define SO_KEEPALIVE 9
+#define SO_LINGER 13
+#define SO_REUSEPORT 15
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
+#define SO_BINDTODEVICE 25
+#define SO_ACCEPTCONN 30
+#define SO_PROTOCOL 38
+#define SO_DOMAIN 39
 
 #define MSG_PEEK 0x02
 #define MSG_DONTWAIT 0x40
@@ -115,7 +149,7 @@ int socket(int domain, int type, int protocol);
 int bind(int fd, const struct sockaddr *addr, socklen_t addrlen);
 int connect(int fd, const struct sockaddr *addr, socklen_t addrlen);
 int listen(int fd, int backlog);
-int accept(int fd);
+int accept(int fd, struct sockaddr *addr, socklen_t *addrlen);
 int shutdown(int fd, int how);
 int socketpair(int domain, int type, int protocol, int sv[2]);
 ssize_t send(int fd, const void *buf, size_t len, int flags);

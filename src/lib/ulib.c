@@ -36,6 +36,15 @@ void sleep(unsigned long ms)
     syscall1(SYS_SLEEP, (long)ms);
 }
 
+int usleep(useconds_t usec)
+{
+    unsigned long ms = ((unsigned long)usec + 999UL) / 1000UL;
+    if (ms == 0 && usec != 0)
+        ms = 1;
+    sleep(ms);
+    return 0;
+}
+
 int sched_yield(void)
 {
     long r = syscall1(SYS_YIELD, 0);
@@ -576,9 +585,9 @@ int listen(int fd, int backlog)
     return 0;
 }
 
-int accept(int fd)
+int accept(int fd, struct sockaddr *addr, socklen_t *addrlen)
 {
-    long r = syscall1(SYS_ACCEPT, (long)fd);
+    long r = syscall3(SYS_ACCEPT, (long)fd, (long)addr, (long)addrlen);
 
     if (r < 0)
     {
@@ -664,6 +673,20 @@ int setsockopt(int fd, int level, int optname, const void *optval,
 int getsockopt(int fd, int level, int optname, void *optval,
                socklen_t *optlen)
 {
+    if (level == SOL_SOCKET && optname == SO_ERROR)
+    {
+        int err = 0;
+
+        if (optval == NULL || optlen == NULL ||
+            *optlen < (socklen_t)sizeof(int))
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        memcpy(optval, &err, sizeof(err));
+        *optlen = (socklen_t)sizeof(err);
+        return 0;
+    }
     (void)fd;
     (void)level;
     (void)optname;
@@ -675,20 +698,26 @@ int getsockopt(int fd, int level, int optname, void *optval,
 
 int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen)
 {
-    (void)fd;
-    (void)addr;
-    (void)addrlen;
-    errno = ENOTSUP;
-    return -1;
+    long r = syscall3(SYS_GETSOCKNAME, (long)fd, (long)addr, (long)addrlen);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen)
 {
-    (void)fd;
-    (void)addr;
-    (void)addrlen;
-    errno = ENOTSUP;
-    return -1;
+    long r = syscall3(SYS_GETPEERNAME, (long)fd, (long)addr, (long)addrlen);
+
+    if (r < 0)
+    {
+        errno = ret_errno(r);
+        return -1;
+    }
+    return 0;
 }
 
 int chdir(const char *path)
@@ -1204,6 +1233,85 @@ int getrusage(int who, struct rusage *usage)
     return 0;
 }
 
+int getrlimit(int resource, struct rlimit *rlim)
+{
+    if (resource != RLIMIT_NOFILE || rlim == NULL)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    rlim->rlim_cur = 256;
+    rlim->rlim_max = 256;
+    return 0;
+}
+
+int setrlimit(int resource, const struct rlimit *rlim)
+{
+    (void)resource;
+    (void)rlim;
+    errno = ENOTSUP;
+    return -1;
+}
+
+long getpagesize(void)
+{
+    return 4096;
+}
+
+long sysconf(int name)
+{
+    switch (name)
+    {
+    case _SC_PAGESIZE:
+        return 4096;
+    case _SC_CLK_TCK:
+        return 100;
+    case _SC_NPROCESSORS_CONF:
+    case _SC_NPROCESSORS_ONLN:
+        return 1;
+    case _SC_PHYS_PAGES:
+    case _SC_AVPHYS_PAGES:
+        return 131072; /* 512 MiB at 4 KiB pages */
+    default:
+        errno = EINVAL;
+        return -1;
+    }
+}
+
+int fdatasync(int fd)
+{
+    return fsync(fd);
+}
+
+void tzset(void)
+{
+}
+
+int getitimer(int which, struct itimerval *curr_value)
+{
+    (void)which;
+    if (curr_value != NULL)
+        memset(curr_value, 0, sizeof(*curr_value));
+    return 0;
+}
+
+int setitimer(int which, const struct itimerval *new_value,
+              struct itimerval *old_value)
+{
+    (void)which;
+    (void)new_value;
+    if (old_value != NULL)
+        memset(old_value, 0, sizeof(*old_value));
+    return 0;
+}
+
+int mkstemp(char *tmpl)
+{
+    if (tmpl == NULL || mktemp(tmpl) == NULL)
+        return -1;
+    return open(tmpl, O_RDWR | O_CREAT | O_EXCL, 0600);
+}
+
 struct passwd *getpwuid(uid_t uid)
 {
     static struct passwd pw;
@@ -1242,21 +1350,31 @@ int pclose(FILE *stream)
 int fcntl(int fd, int cmd, ...)
 {
     va_list ap;
-    void *arg;
+    unsigned long arg;
 
-    (void)fd;
     va_start(ap, cmd);
-    arg = va_arg(ap, void *);
+    arg = va_arg(ap, unsigned long);
     va_end(ap);
+
+    if (cmd == F_GETFL || cmd == F_SETFL)
+    {
+        long r = syscall3(SYS_FCNTL, (long)fd, (long)cmd, (long)arg);
+
+        if (r < 0)
+        {
+            errno = ret_errno(r);
+            return -1;
+        }
+        return (int)r;
+    }
     switch (cmd)
     {
+    case F_DUPFD:
+    case F_DUPFD_CLOEXEC:
+        return dup(fd);
     case F_GETFD:
-        return 0;
     case F_SETFD:
-    case F_SETFL:
         return 0;
-    case F_GETFL:
-        return O_RDWR;
     case F_GETLK:
     {
         /* 单写者桩：始终报告没有其他进程持锁 */

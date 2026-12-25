@@ -191,6 +191,57 @@ LIBPNG_SRCS = \
 LIBPNG_OBJS = $(patsubst %.c,$(LIBPNG_BUILD)/obj/%.o,$(LIBPNG_SRCS))
 LIBPNG_DEPS = $(LIBPNG_OBJS:.o=.d)
 
+# ---- Redis cross build (csos userland, single-threaded) ----
+REDIS_DIR       = third_party/redis
+REDIS_SRC       = $(REDIS_DIR)/src
+REDIS_CSOS      = $(REDIS_DIR)/csos
+REDIS_DEP_DIR   = $(REDIS_DIR)/deps
+REDIS_VERSION   = 7.2.17
+REDIS_BUILD     = $(BUILD_DIR)/redis
+REDIS_PKG_STAGE = $(REDIS_BUILD)/pkg
+REDIS_SERVER_ELF = $(BUILD_DIR)/redis-server.elf
+REDIS_CLI_ELF   = $(BUILD_DIR)/redis-cli.elf
+REDIS_CFLAGS    = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O2 -std=gnu11 \
+                  -I$(REDIS_CSOS) -I$(REDIS_DEP_DIR)/hiredis -I$(REDIS_SRC) \
+                  -I$(REDIS_DEP_DIR)/lua/src -I$(REDIS_DEP_DIR)/hdr_histogram \
+                  -I$(REDIS_DEP_DIR)/fpconv -I$(REDIS_DEP_DIR)/linenoise \
+                  -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR) \
+                  -DHAVE_EPOLL=1 -DBYTE_ORDER=1234 -DLITTLE_ENDIAN=1234 -DBIG_ENDIAN=4321 \
+                  -DREDIS_STATIC= -MMD -MP $(PREFIX_MAP)
+REDIS_LUA_CFLAGS = $(REDIS_CFLAGS) -DLUA_ANSI -DENABLE_CJSON_GLOBAL -DLUA_USE_MKSTEMP
+REDIS_SERVER_SRCS = adlist.c quicklist.c ae.c anet.c dict.c server.c sds.c zmalloc.c \
+    lzf_c.c lzf_d.c pqsort.c zipmap.c sha1.c ziplist.c release.c networking.c util.c \
+    object.c db.c replication.c rdb.c t_string.c t_list.c t_set.c t_zset.c t_hash.c \
+    config.c aof.c pubsub.c multi.c debug.c sort.c intset.c syncio.c cluster.c crc16.c \
+    endianconv.c slowlog.c eval.c bio.c rio.c rand.c memtest.c syscheck.c crcspeed.c \
+    crc64.c bitops.c sentinel.c notify.c setproctitle.c blocked.c hyperloglog.c latency.c \
+    sparkline.c redis-check-rdb.c redis-check-aof.c geo.c lazyfree.c module.c evict.c \
+    expire.c geohash.c geohash_helper.c childinfo.c defrag.c siphash.c rax.c t_stream.c \
+    listpack.c localtime.c lolwut.c lolwut5.c lolwut6.c acl.c tracking.c socket.c tls.c \
+    sha256.c timeout.c setcpuaffinity.c monotonic.c mt19937-64.c resp_parser.c call_reply.c \
+    script_lua.c script.c functions.c function_lua.c commands.c strl.c connection.c unix.c \
+    logreqres.c
+REDIS_CLI_SRCS = anet.c adlist.c dict.c redis-cli.c zmalloc.c release.c ae.c \
+    redisassert.c crcspeed.c crc64.c siphash.c crc16.c monotonic.c cli_common.c \
+    mt19937-64.c strl.c cli_commands.c
+REDIS_HIREDIS_SRCS = alloc.c net.c hiredis.c sds.c async.c read.c sockcompat.c
+REDIS_LUA_SRCS = lapi.c lcode.c ldebug.c ldo.c ldump.c lfunc.c lgc.c llex.c lmem.c \
+    lobject.c lopcodes.c lparser.c lstate.c lstring.c ltable.c ltm.c lundump.c lvm.c \
+    lzio.c strbuf.c fpconv.c lauxlib.c lbaselib.c ldblib.c liolib.c lmathlib.c \
+    loslib.c ltablib.c lstrlib.c loadlib.c linit.c lua_cjson.c lua_struct.c \
+    lua_cmsgpack.c lua_bit.c
+REDIS_SERVER_OBJS = $(addprefix $(REDIS_BUILD)/obj/,$(REDIS_SERVER_SRCS:.c=.o)) \
+    $(addprefix $(REDIS_BUILD)/hiredis/,$(REDIS_HIREDIS_SRCS:.c=.o)) \
+    $(addprefix $(REDIS_BUILD)/lua/,$(REDIS_LUA_SRCS:.c=.o)) \
+    $(REDIS_BUILD)/hdr_histogram.o $(REDIS_BUILD)/fpconv_dtoa.o \
+    $(REDIS_BUILD)/compat.o
+REDIS_CLI_OBJS = $(addprefix $(REDIS_BUILD)/obj/,$(REDIS_CLI_SRCS:.c=.o)) \
+    $(addprefix $(REDIS_BUILD)/hiredis/,$(REDIS_HIREDIS_SRCS:.c=.o)) \
+    $(REDIS_BUILD)/linenoise.o $(REDIS_BUILD)/compat.o
+REDIS_DEPS_ALL = $(REDIS_SERVER_OBJS:.o=.d) $(REDIS_CLI_OBJS:.o=.d)
+
+
+
 # ---- 包仓库（packages/）与 cpm 安装位置 ----
 PACKAGES_DIR      = packages
 CPM_DST           = /bin/cpm
@@ -242,6 +293,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
 -include $(LIBJPEG_TURBO_DEPS)
 -include $(ZLIB_DEPS)
 -include $(LIBPNG_DEPS)
+-include $(REDIS_DEPS_ALL)
 
 .PHONY: all kernel clean qemu install install-all install-sysroot install-tinycc sysroot vbox tinycc \
         install-init install-compositor install-explorer install-terminal \
@@ -251,7 +303,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-nslookup install-dig install-wget install-ifconfig \
         install-route install-netstat install-hosts install-resolvconf install-cpm \
         tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo \
-        zlib package-zlib libpng package-libpng package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
+        zlib package-zlib libpng package-libpng redis-server redis-cli package-redis package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
 
 all: kernel
 kernel: $(KERNEL)
@@ -439,6 +491,53 @@ package-libpng: $(LIBPNG_A) $(ZLIB_A)
 	sh tools/mkpkg.sh libpng $(LIBPNG_VERSION) $(LIBPNG_PKG_STAGE) / "libpng 1.6.59 PNG image library (static libpng.a + headers) for CSOS x86_64"
 
 # ---- 自举工具链软件包（来自 build/toolchain 已构建产物） ----
+# ---- Redis ----
+$(REDIS_BUILD)/obj/%.o: $(REDIS_SRC)/%.c
+	mkdir -p $(dir $@)
+	$(CC) $(REDIS_CFLAGS) -c -o $@ $<
+
+$(REDIS_BUILD)/hiredis/%.o: $(REDIS_DEP_DIR)/hiredis/%.c
+	mkdir -p $(dir $@)
+	$(CC) $(REDIS_CFLAGS) -c -o $@ $<
+
+$(REDIS_BUILD)/lua/%.o: $(REDIS_DEP_DIR)/lua/src/%.c
+	mkdir -p $(dir $@)
+	$(CC) $(REDIS_LUA_CFLAGS) -c -o $@ $<
+
+$(REDIS_BUILD)/hdr_histogram.o: $(REDIS_DEP_DIR)/hdr_histogram/hdr_histogram.c
+	mkdir -p $(dir $@)
+	$(CC) $(REDIS_CFLAGS) -DHDR_MALLOC_INCLUDE=\"hdr_redis_malloc.h\" -c -o $@ $<
+
+$(REDIS_BUILD)/fpconv_dtoa.o: $(REDIS_DEP_DIR)/fpconv/fpconv_dtoa.c
+	mkdir -p $(dir $@)
+	$(CC) $(REDIS_CFLAGS) -c -o $@ $<
+
+$(REDIS_BUILD)/linenoise.o: $(REDIS_DEP_DIR)/linenoise/linenoise.c
+	mkdir -p $(dir $@)
+	$(CC) $(REDIS_CFLAGS) -c -o $@ $<
+
+$(REDIS_BUILD)/compat.o: $(REDIS_CSOS)/compat.c
+	mkdir -p $(dir $@)
+	$(CC) $(REDIS_CFLAGS) -c -o $@ $<
+
+$(REDIS_SERVER_ELF): $(REDIS_SERVER_OBJS) $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(REDIS_SERVER_OBJS) -T $(USER_LD)
+
+$(REDIS_CLI_ELF): $(REDIS_CLI_OBJS) $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(REDIS_CLI_OBJS) -T $(USER_LD)
+
+redis-server: $(REDIS_SERVER_ELF)
+redis-cli: $(REDIS_CLI_ELF)
+
+package-redis: $(REDIS_SERVER_ELF) $(REDIS_CLI_ELF)
+	rm -rf $(REDIS_PKG_STAGE)
+	mkdir -p $(REDIS_PKG_STAGE)/bin
+	cp -f $(REDIS_SERVER_ELF) $(REDIS_PKG_STAGE)/bin/redis-server
+	cp -f $(REDIS_CLI_ELF) $(REDIS_PKG_STAGE)/bin/redis-cli
+	sh tools/mkpkg.sh redis $(REDIS_VERSION) $(REDIS_PKG_STAGE) / "Redis 7.2.17 (redis-server + redis-cli) for CSOS x86_64"
+
 BINUTILS_PKG_STAGE = build/toolchain/pkg-binutils
 GCC_PKG_STAGE      = build/toolchain/pkg-gcc
 

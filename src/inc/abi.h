@@ -91,6 +91,9 @@ extern "C" {
 #define SYS_SETSID 80
 #define SYS_GETSID 81
 #define SYS_IOCTL 82
+#define SYS_FCNTL 83
+#define SYS_GETSOCKNAME 84
+#define SYS_GETPEERNAME 85
 
 #define HWINFO_CAP_BATTERY 0x01u
 

@@ -54,7 +54,7 @@ static void spawn_accept_poll()
     /* 非阻塞监听，没有连接时立即返回，且 fd = -1 */
     for (;;)
     {
-        int fd = accept(g_spawn_listen);
+        int fd = accept(g_spawn_listen, NULL, NULL);
 
         if (fd < 0)
             break;

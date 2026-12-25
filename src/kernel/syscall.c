@@ -2250,6 +2250,123 @@ static void do_sys_listen(exception_frame_t *frame)
     frame->rax = sock_rc_to_errno(sock_listen(f, (int)frame->rsi));
 }
 
+static int sys_sockaddr_copy_out(uint64_t uaddr, uint64_t uaddrlen,
+                                     vfs_file_t *f, int peer)
+{
+    struct sockaddr_in sin;
+    struct sockaddr_un sun;
+    const void *kaddr;
+    socklen_t actual;
+    socklen_t userlen;
+    socklen_t copy_len;
+
+    if (uaddr == 0 || uaddrlen == 0)
+        return -EINVAL;
+    if (!user_range_ok(uaddrlen, sizeof(socklen_t)) ||
+        copy_from_user(&userlen, uaddrlen, sizeof(userlen)) != 0)
+        return -EFAULT;
+
+    if (sock_is_tcp(f))
+    {
+        uint32_t ip_be = 0;
+        uint16_t port_host = 0;
+        int rc = peer ? sock_tcp_peer(f, &ip_be, &port_host)
+                      : sock_tcp_local(f, &ip_be, &port_host);
+        if (rc != 0)
+            return rc;
+        kernel_memset(&sin, 0, sizeof(sin));
+        sin.sin_family = AF_INET;
+        sin.sin_port = htons(port_host);
+        sin.sin_addr.s_addr = htonl(ip_be);
+        kaddr = &sin;
+        actual = (socklen_t)sizeof(sin);
+    }
+    else
+    {
+        kernel_memset(&sun, 0, sizeof(sun));
+        sun.sun_family = AF_UNIX;
+        kaddr = &sun;
+        actual = (socklen_t)sizeof(sa_family_t);
+    }
+
+    copy_len = userlen < actual ? userlen : actual;
+    if (copy_len > 0)
+    {
+        if (!user_range_ok(uaddr, copy_len) ||
+            copy_to_user(uaddr, kaddr, copy_len) != 0)
+            return -EFAULT;
+    }
+    if (copy_to_user(uaddrlen, &actual, sizeof(actual)) != 0)
+        return -EFAULT;
+    return 0;
+}
+
+static void do_sys_getsockname(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+    int rc;
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    rc = sys_sockaddr_copy_out(frame->rsi, frame->rdx, f, 0);
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_getpeername(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+    int rc;
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    rc = sys_sockaddr_copy_out(frame->rsi, frame->rdx, f, 1);
+    frame->rax = (uint64_t)(int64_t)rc;
+}
+
+static void do_sys_fcntl(exception_frame_t *frame)
+{
+    vfs_file_t *f = fd_get((int)frame->rdi);
+    int cmd = (int)frame->rsi;
+    uint64_t arg = frame->rdx;
+
+    if (f == NULL)
+    {
+        frame->rax = (uint64_t)-EBADF;
+        return;
+    }
+    if (cmd == 3) /* F_GETFL */
+    {
+        uint64_t fl = (uint64_t)(f->flags & (VFS_O_WRONLY | VFS_O_RDWR));
+
+        if (f->flags & VFS_O_NONBLOCK)
+            fl |= O_NONBLOCK;
+        if (f->flags & VFS_O_APPEND)
+            fl |= O_APPEND;
+        frame->rax = fl;
+        return;
+    }
+    if (cmd == 4) /* F_SETFL */
+    {
+        if (arg & O_NONBLOCK)
+            f->flags |= VFS_O_NONBLOCK;
+        else
+            f->flags &= ~VFS_O_NONBLOCK;
+        if (arg & O_APPEND)
+            f->flags |= VFS_O_APPEND;
+        else
+            f->flags &= ~VFS_O_APPEND;
+        frame->rax = 0;
+        return;
+    }
+    frame->rax = (uint64_t)-EINVAL;
+}
+
 static void do_sys_accept(exception_frame_t *frame)
 {
     vfs_file_t *f = fd_get((int)frame->rdi);
@@ -2259,7 +2376,7 @@ static void do_sys_accept(exception_frame_t *frame)
 
     if (f == NULL)
     {
-        frame->rax = (uint64_t)-EINVAL;
+        frame->rax = (uint64_t)-EBADF;
         return;
     }
     if (sock_is_tcp(f))
@@ -2277,6 +2394,16 @@ static void do_sys_accept(exception_frame_t *frame)
         if (rc != VFS_OK)
         {
             frame->rax = sock_rc_to_errno(rc);
+            return;
+        }
+    }
+    if (frame->rsi != 0 && frame->rdx != 0)
+    {
+        rc = sys_sockaddr_copy_out(frame->rsi, frame->rdx, nf, 0);
+        if (rc != 0)
+        {
+            vfs_close(nf);
+            frame->rax = (uint64_t)(int64_t)rc;
             return;
         }
     }
@@ -2786,7 +2913,7 @@ static void do_sys_power(exception_frame_t *frame)
         __asm__ volatile("hlt");
 }
 
-static const sys_fn_t g_sys_table[SYS_IOCTL + 1] = {
+static const sys_fn_t g_sys_table[SYS_GETPEERNAME + 1] = {
     [SYS_WRITE] = do_sys_write,
     [SYS_EXIT] = do_sys_exit,
     [SYS_SLEEP] = do_sys_sleep,
@@ -2867,7 +2994,10 @@ static const sys_fn_t g_sys_table[SYS_IOCTL + 1] = {
     [SYS_GETPGRP] = do_sys_getpgrp,
     [SYS_SETSID] = do_sys_setsid,
     [SYS_GETSID] = do_sys_getsid,
-    [SYS_IOCTL] = do_sys_ioctl,
+    [SYS_FCNTL] = do_sys_fcntl,
+[SYS_GETSOCKNAME] = do_sys_getsockname,
+[SYS_GETPEERNAME] = do_sys_getpeername,
+[SYS_IOCTL] = do_sys_ioctl,
 };
 
 #define SYS_TABLE_N (sizeof(g_sys_table) / sizeof(g_sys_table[0]))

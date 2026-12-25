@@ -24,6 +24,7 @@ extern "C" {
 ssize_t write(int fd, const void *buf, size_t len);
 ssize_t read(int fd, void *buf, size_t len);
 void sleep(unsigned long ms);
+int usleep(useconds_t usec);
 int sched_yield(void);
 void _exit(int code) __attribute__((noreturn));
 void exit(int code) __attribute__((noreturn));
@@ -106,6 +107,16 @@ char *mktemp(char *tmpl);
 
 long pathconf(const char *path, int name);
 long fpathconf(int fd, int name);
+long sysconf(int name);
+long getpagesize(void);
+int fdatasync(int fd);
+
+#define _SC_CLK_TCK 2
+#define _SC_PAGESIZE 30
+#define _SC_NPROCESSORS_CONF 83
+#define _SC_NPROCESSORS_ONLN 84
+#define _SC_PHYS_PAGES 85
+#define _SC_AVPHYS_PAGES 86
 
 void *fbmap(void);
 long fbctl(int op);

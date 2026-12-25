@@ -437,9 +437,6 @@ int __csos_vformat(fmt_put_t put, void *ctx, const char *fmt, va_list ap)
                 for (i = 0; i < prec; i++)
                     f *= 10.0;
                 frac = (unsigned long long)(f + 0.5);
-                if (frac >= 1)
-                    for (i = 0; i < prec; i++)
-                        frac /= 10;
             }
             {
                 int pos = 0;
@@ -466,6 +463,13 @@ int __csos_vformat(fmt_put_t put, void *ctx, const char *fmt, va_list ap)
                     }
                 }
                 n = pos;
+            }
+            if (spec == 'g' || spec == 'G')
+            {
+                while (n > 1 && buf[n - 1] == '0')
+                    n--;
+                if (n > 1 && buf[n - 1] == '.')
+                    n--;
             }
             {
                 int pad = width > n ? width - n : 0;

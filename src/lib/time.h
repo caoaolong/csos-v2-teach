@@ -47,11 +47,13 @@ struct tm *gmtime_r(const time_t *timep, struct tm *result);
 struct tm *localtime_r(const time_t *timep, struct tm *result);
 char *asctime(const struct tm *tm);
 char *ctime(const time_t *timep);
+char *ctime_r(const time_t *timep, char *buf);
 size_t strftime(char *s, size_t max, const char *format,
                 const struct tm *tm);
 int clock_gettime(clockid_t clk_id, struct timespec *tp);
 int clock_getres(clockid_t clk_id, struct timespec *res);
 int nanosleep(const struct timespec *req, struct timespec *rem);
+void tzset(void);
 
 #ifdef __cplusplus
 }

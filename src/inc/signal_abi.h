@@ -45,6 +45,7 @@ typedef void (*__sighandler_t)(int);
 #define SA_SIGINFO 4
 #define SA_RESETHAND 8
 #define SA_NODEFER 16
+#define SA_ONSTACK 0x08000000
 
 #define SI_USER 0
 #define SI_KERNEL 0x80
@@ -78,7 +79,8 @@ typedef struct
     uint32_t si_uid;
     int32_t si_status;
     sigval_t si_value;
-    int32_t _pad[4];
+    void *si_addr;
+    int32_t _pad[2];
 } siginfo_t;
 
 typedef long greg_t;

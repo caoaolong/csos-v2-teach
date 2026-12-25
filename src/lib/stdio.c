@@ -822,3 +822,8 @@ int fsetpos(FILE *stream, const long *pos)
         return -1;
     return fseek(stream, *pos, SEEK_SET);
 }
+
+off_t ftello(FILE *stream)
+{
+    return (off_t)ftell(stream);
+}

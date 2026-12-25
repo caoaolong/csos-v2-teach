@@ -10,6 +10,7 @@ extern "C" {
 
 #include <stdarg.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 #ifndef SEEK_SET
 #define SEEK_SET 0
@@ -72,6 +73,7 @@ int vsscanf(const char *str, const char *fmt, va_list ap);
 
 int fseek(FILE *stream, long offset, int whence);
 long ftell(FILE *stream);
+off_t ftello(FILE *stream);
 void rewind(FILE *stream);
 int fgetpos(FILE *stream, long *pos);
 int fsetpos(FILE *stream, const long *pos);

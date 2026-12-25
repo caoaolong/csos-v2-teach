@@ -65,6 +65,9 @@ make package-sqlite3    # 构建 SQLite 并把 ELF 发布到 packages/ 包仓库
 make package-binutils   # 把 build/toolchain 中的 as/ld/ar/nm 发布为 binutils 包
 make package-gcc        # 把 build/toolchain/gcc-deploy 中的自举 GCC 发布为 gcc 包
 make install-sysroot    # 只安装标准头文件与 crt0.o/libc.a 到 /usr/{include,lib}
+make redis-server       # 构建 Redis 7.2.17 服务端 build/redis-server.elf
+make redis-cli          # 构建 Redis 7.2.17 客户端 build/redis-cli.elf
+make package-redis      # 把 redis-server 与 redis-cli 发布为 redis 包
 ```
 
 `make install` 会把所需文件拷贝到两个位置：
@@ -91,6 +94,16 @@ SQLite（3.55.0 amalgamation）源码位于 `third_party/sqlite`，原样编译�
 - `make package-zlib`：把 zlib 1.3.2 的头文件和静态库打包为 `zlib`（安装到 `/usr/include`、`/usr/lib/libz.a`）；
 - `make package-libpng`：把 libpng 1.6.59 的头文件和静态库打包为 `libpng`（安装到 `/usr/include`、`/usr/lib/libpng.a`，运行时/链接时需要同时安装 `zlib` 包）。
 
+Redis 7.2.17 源码位于 `third_party/redis`，CSOS 兼容层位于 `third_party/redis/csos`（最小 pthread 无操作桩、`epoll` 到 `poll` 的适配、`poll`/`select`/`iovec`/`inet_*`/`termios`/`glob`/`dlfcn` 等补齐，以及 Redis 单线程静态构建配置）。为适配 CSOS，Redis 服务端默认只监听 IPv4 `0.0.0.0:6379` 并关闭 `protected-mode`，可直接运行：
+
+```sh
+redis-server                              # 默认前台运行，监听 0.0.0.0:6379
+redis-server --bind 0.0.0.0 --port 6379   # 也可显式指定参数或传入 redis.conf
+redis-cli -h <redis-host> -p 6379 PING    # 客户端连接测试
+```
+
+当前移植为单线程版本，未启用 TLS；线程桩不创建后台线程，持久化/AOF 建议通过配置按需开启。`make package-redis` 会发布目录包 `redis`（`/bin/redis-server`、`/bin/redis-cli`）。
+
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
 ```sh
@@ -102,6 +115,8 @@ sqlite3                # 直接运行
 cpm install binutils gcc   # 安装工具链（/usr/bin/{as,ld,ar,nm,gcc,cc,cpp}）
 cpm installed          # 查看已安装包
 cpm remove sqlite3     # 卸载
+cpm install redis      # 安装 Redis（/bin/redis-server、/bin/redis-cli）
+redis-server           # 直接启动 Redis 服务端
 ```
 
 单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm font cjk sysroot`。

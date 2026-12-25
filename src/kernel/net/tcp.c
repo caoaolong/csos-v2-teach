@@ -1351,6 +1351,11 @@ int tcp_poll_ready(tcp_pcb_t *pcb, int events)
         spin_unlock_irqrestore(&g_tcp.lock, flags);
         return POLLERR;
     }
+    if (pcb->state == TCP_LISTEN && pcb->accept_count > 0)
+    {
+        if (events & POLLIN)
+            rev |= POLLIN;
+    }
     if (pcb->rx_count > 0 || pcb->peer_fin || pcb->err < 0)
     {
         if (events & POLLIN)

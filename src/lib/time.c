@@ -41,16 +41,20 @@ int clock_getres(clockid_t clk_id, struct timespec *res)
     return 0;
 }
 
-int gettimeofday(struct timeval *tv, void *tz)
+int gettimeofday(struct timeval *tv, struct timezone *tz)
 {
     unsigned long long ms;
 
-    (void)tz;
     if (tv == NULL)
         return -1;
     ms = time_ms();
     tv->tv_sec = (time_t)(ms / 1000ULL);
     tv->tv_usec = (suseconds_t)((ms % 1000ULL) * 1000ULL);
+    if (tz != NULL)
+    {
+        tz->tz_minuteswest = 0;
+        tz->tz_dsttime = 0;
+    }
     return 0;
 }
 
@@ -304,6 +308,20 @@ char *asctime(const struct tm *tm)
 char *ctime(const time_t *timep)
 {
     return asctime(localtime(timep));
+}
+
+char *ctime_r(const time_t *timep, char *buf)
+{
+    struct tm *tm;
+
+    if (buf == NULL || timep == NULL)
+        return NULL;
+    tm = localtime(timep);
+    if (tm == NULL)
+        return NULL;
+    if (strftime(buf, 32, "%a %b %d %H:%M:%S %Y\n", tm) == 0)
+        return NULL;
+    return buf;
 }
 
 int nanosleep(const struct timespec *req, struct timespec *rem)

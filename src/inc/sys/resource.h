@@ -8,6 +8,18 @@ extern "C" {
 #include <sys/time.h>
 
 #define RUSAGE_SELF 0
+#define RUSAGE_CHILDREN (-1)
+#define RUSAGE_THREAD 1
+
+#define RLIMIT_NOFILE 7
+typedef unsigned long rlim_t;
+#define RLIM_INFINITY (~(rlim_t)0)
+
+struct rlimit
+{
+    rlim_t rlim_cur;
+    rlim_t rlim_max;
+};
 
 struct rusage
 {
@@ -30,6 +42,8 @@ struct rusage
 };
 
 int getrusage(int who, struct rusage *usage);
+int getrlimit(int resource, struct rlimit *rlim);
+int setrlimit(int resource, const struct rlimit *rlim);
 
 #ifdef __cplusplus
 }
