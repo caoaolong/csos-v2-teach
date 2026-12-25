@@ -144,6 +144,28 @@ float sqrtf(float x)
     return (float)sqrt((double)x);
 }
 
+double modf(double x, double *iptr)
+{
+    double i;
+
+    if (x != x)
+    {
+        if (iptr != NULL)
+            *iptr = x;
+        return x;
+    }
+    if (x >= 9223372036854775807.0 || x <= -9223372036854775807.0)
+    {
+        if (iptr != NULL)
+            *iptr = x;
+        return x < 0.0 ? -0.0 : 0.0;
+    }
+    i = (double)(long long)x;
+    if (iptr != NULL)
+        *iptr = i;
+    return x - i;
+}
+
 double fmod(double x, double y)
 {
     long long q;

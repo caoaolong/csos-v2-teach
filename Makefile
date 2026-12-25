@@ -156,6 +156,41 @@ LIBJPEG_TURBO_SRCS = \
 LIBJPEG_TURBO_OBJS = $(patsubst $(LIBJPEG_TURBO_DIR)/%.c,$(LIBJPEG_TURBO_BUILD)/obj/%.o,$(LIBJPEG_TURBO_SRCS))
 LIBJPEG_TURBO_DEPS = $(LIBJPEG_TURBO_OBJS:.o=.d)
 
+# ---- zlib 交叉构建（libpng 依赖） ----
+ZLIB_DIR       = third_party/zlib
+ZLIB_VERSION   = 1.3.2
+ZLIB_BUILD     = $(BUILD_DIR)/zlib
+ZLIB_A         = $(BUILD_DIR)/lib/libz.a
+ZLIB_PKG_STAGE = $(ZLIB_BUILD)/pkg
+ZLIB_CFLAGS    = -ffreestanding -mno-red-zone -fno-builtin \
+                 -fno-asynchronous-unwind-tables -g -O2 \
+                 -I$(ZLIB_DIR) -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR) \
+                 -DHAVE_UNISTD_H=1 -DHAVE_STDARG_H=1 -MMD -MP $(PREFIX_MAP)
+ZLIB_SRCS = \
+    adler32.c compress.c crc32.c deflate.c gzclose.c gzlib.c gzread.c \
+    gzwrite.c infback.c inffast.c inflate.c inftrees.c trees.c uncompr.c \
+    zutil.c
+ZLIB_OBJS = $(patsubst %.c,$(ZLIB_BUILD)/obj/%.o,$(ZLIB_SRCS))
+ZLIB_DEPS = $(ZLIB_OBJS:.o=.d)
+
+# ---- libpng 交叉构建（依赖 zlib） ----
+LIBPNG_DIR       = third_party/libpng
+LIBPNG_VERSION   = 1.6.59
+LIBPNG_BUILD     = $(BUILD_DIR)/libpng
+LIBPNG_A         = $(BUILD_DIR)/lib/libpng.a
+LIBPNG_PKG_STAGE = $(LIBPNG_BUILD)/pkg
+LIBPNG_CFLAGS    = -ffreestanding -mno-red-zone -fno-builtin \
+                   -fno-asynchronous-unwind-tables -g -O2 \
+                   -I$(LIBPNG_DIR)/csos -I$(LIBPNG_DIR) -I$(ZLIB_DIR) \
+                   -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR) \
+                   -MMD -MP $(PREFIX_MAP)
+LIBPNG_SRCS = \
+    png.c pngerror.c pngget.c pngmem.c pngpread.c pngread.c pngrio.c \
+    pngrtran.c pngrutil.c pngset.c pngtrans.c pngwio.c pngwrite.c \
+    pngwtran.c pngwutil.c
+LIBPNG_OBJS = $(patsubst %.c,$(LIBPNG_BUILD)/obj/%.o,$(LIBPNG_SRCS))
+LIBPNG_DEPS = $(LIBPNG_OBJS:.o=.d)
+
 # ---- 包仓库（packages/）与 cpm 安装位置 ----
 PACKAGES_DIR      = packages
 CPM_DST           = /bin/cpm
@@ -205,6 +240,8 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
 -include $(CMD_DEPS)
 -include $(SQLITE_DEPS)
 -include $(LIBJPEG_TURBO_DEPS)
+-include $(ZLIB_DEPS)
+-include $(LIBPNG_DEPS)
 
 .PHONY: all kernel clean qemu install install-all install-sysroot install-tinycc sysroot vbox tinycc \
         install-init install-compositor install-explorer install-terminal \
@@ -213,7 +250,8 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
         install-route install-netstat install-hosts install-resolvconf install-cpm \
-        tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
+        tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo \
+        zlib package-zlib libpng package-libpng package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
 
 all: kernel
 kernel: $(KERNEL)
@@ -360,6 +398,45 @@ package-libjpeg-turbo: $(LIBJPEG_TURBO_A)
 	cp -f $(LIBJPEG_TURBO_DIR)/csos/jconfig.h $(LIBJPEG_TURBO_PKG_STAGE)/usr/include/
 	cp -f $(LIBJPEG_TURBO_A) $(LIBJPEG_TURBO_PKG_STAGE)/usr/lib/libjpeg.a
 	sh tools/mkpkg.sh libjpeg-turbo $(LIBJPEG_TURBO_VERSION) $(LIBJPEG_TURBO_PKG_STAGE) / "libjpeg-turbo 3.2.2 JPEG codec (static libjpeg.a + headers) for CSOS x86_64"
+
+# ---- zlib ----
+$(ZLIB_BUILD)/obj/%.o: $(ZLIB_DIR)/%.c
+	mkdir -p $(dir $@)
+	$(CC) $(ZLIB_CFLAGS) -c -o $@ $<
+
+$(ZLIB_A): $(ZLIB_OBJS)
+	mkdir -p $(dir $@)
+	rm -f $@
+	$(AR) rcs $@ $(ZLIB_OBJS)
+
+zlib: $(ZLIB_A)
+
+package-zlib: $(ZLIB_A)
+	rm -rf $(ZLIB_PKG_STAGE)
+	mkdir -p $(ZLIB_PKG_STAGE)/usr/include $(ZLIB_PKG_STAGE)/usr/lib
+	cp -f $(ZLIB_DIR)/zlib.h $(ZLIB_DIR)/zconf.h $(ZLIB_PKG_STAGE)/usr/include/
+	cp -f $(ZLIB_A) $(ZLIB_PKG_STAGE)/usr/lib/libz.a
+	sh tools/mkpkg.sh zlib $(ZLIB_VERSION) $(ZLIB_PKG_STAGE) / "zlib 1.3.2 compression library (static libz.a + headers) for CSOS x86_64"
+
+# ---- libpng ----
+$(LIBPNG_BUILD)/obj/%.o: $(LIBPNG_DIR)/%.c
+	mkdir -p $(dir $@)
+	$(CC) $(LIBPNG_CFLAGS) -c -o $@ $<
+
+$(LIBPNG_A): $(LIBPNG_OBJS)
+	mkdir -p $(dir $@)
+	rm -f $@
+	$(AR) rcs $@ $(LIBPNG_OBJS)
+
+libpng: $(LIBPNG_A) $(ZLIB_A)
+
+package-libpng: $(LIBPNG_A) $(ZLIB_A)
+	rm -rf $(LIBPNG_PKG_STAGE)
+	mkdir -p $(LIBPNG_PKG_STAGE)/usr/include $(LIBPNG_PKG_STAGE)/usr/lib
+	cp -f $(LIBPNG_DIR)/png.h $(LIBPNG_DIR)/pngconf.h $(LIBPNG_PKG_STAGE)/usr/include/
+	cp -f $(LIBPNG_DIR)/csos/pnglibconf.h $(LIBPNG_PKG_STAGE)/usr/include/
+	cp -f $(LIBPNG_A) $(LIBPNG_PKG_STAGE)/usr/lib/libpng.a
+	sh tools/mkpkg.sh libpng $(LIBPNG_VERSION) $(LIBPNG_PKG_STAGE) / "libpng 1.6.59 PNG image library (static libpng.a + headers) for CSOS x86_64"
 
 # ---- 自举工具链软件包（来自 build/toolchain 已构建产物） ----
 BINUTILS_PKG_STAGE = build/toolchain/pkg-binutils

@@ -45,6 +45,7 @@ long double frexpl(long double x, int *exp);
 double sqrt(double x);
 float sqrtf(float x);
 double pow(double x, double y);
+double modf(double x, double *iptr);
 double fmod(double x, double y);
 
 #ifdef __cplusplus

@@ -87,7 +87,9 @@ SQLite（3.55.0 amalgamation）源码位于 `third_party/sqlite`，原样编译�
 - `make package-sqlite3`：发布单文件包 `sqlite3`（`packages/sqlite3/3.55.0/sqlite3.elf` → `/bin/sqlite3`）；
 - `make package-binutils`：把已构建的 `build/toolchain/binutils-build` 产物打包为 `binutils`（`/usr/bin/{ar,nm,as,ld}`）；
 - `make package-gcc`：把已构建的 `build/toolchain/gcc-deploy/usr` 中的 `gcc/cpp/cc1/collect2/lto-wrapper/libgcc/crtbegin/crtend` 与 GCC 内部头文件打包为 `gcc`（安装到 `/usr/bin`、`/usr/libexec/gcc/...`、`/usr/lib/gcc/...`，并包含 `/usr/bin/cc` 可执行副本）；
-- `make package-libjpeg-turbo`：把 libjpeg-turbo 3.2.2 的头文件和静态库打包为 `libjpeg-turbo`（安装到 `/usr/include`、`/usr/lib/libjpeg.a`）。
+- `make package-libjpeg-turbo`：把 libjpeg-turbo 3.2.2 的头文件和静态库打包为 `libjpeg-turbo`（安装到 `/usr/include`、`/usr/lib/libjpeg.a`）；
+- `make package-zlib`：把 zlib 1.3.2 的头文件和静态库打包为 `zlib`（安装到 `/usr/include`、`/usr/lib/libz.a`）；
+- `make package-libpng`：把 libpng 1.6.59 的头文件和静态库打包为 `libpng`（安装到 `/usr/include`、`/usr/lib/libpng.a`，运行时/链接时需要同时安装 `zlib` 包）。
 
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
