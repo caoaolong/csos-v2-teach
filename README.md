@@ -68,6 +68,8 @@ make install-sysroot    # 只安装标准头文件与 crt0.o/libc.a 到 /usr/{in
 make redis-server       # 构建 Redis 7.2.17 服务端 build/redis-server.elf
 make redis-cli          # 构建 Redis 7.2.17 客户端 build/redis-cli.elf
 make package-redis      # 把 redis-server 与 redis-cli 发布为 redis 包
+make libcrypto          # 构建 OpenSSL 3.5.9 libcrypto 静态库 build/lib/libcrypto.a
+make package-openssl    # 把 libcrypto.a 与 OpenSSL 头文件发布为 openssl 包
 ```
 
 `make install` 会把所需文件拷贝到两个位置：
@@ -103,6 +105,8 @@ redis-cli -h <redis-host> -p 6379 PING    # 客户端连接测试
 ```
 
 当前移植为单线程版本，未启用 TLS；线程桩不创建后台线程，持久化/AOF 建议通过配置按需开启。`make package-redis` 会发布目录包 `redis`（`/bin/redis-server`、`/bin/redis-cli`）。
+
+OpenSSL 3.5.9 源码位于 `third_party/openssl`，CSOS 兼容配置位于 `third_party/openssl/csos`。当前仅交叉构建静态 `libcrypto.a`（`no-shared no-dso no-threads no-asm no-apps no-tests no-legacy` 等裁剪配置），不构建 `libssl.a` 和命令行 `openssl`；内核新增 `/dev/random`、`/dev/urandom` 字符设备供 OpenSSL 熵源使用。`make package-openssl` 发布目录包 `openssl`（`/usr/include/openssl/*.h`、`/usr/lib/libcrypto.a`），可由 OpenSSH 等程序以 `-lcrypto` 静态链接。
 
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 

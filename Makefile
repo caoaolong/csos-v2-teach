@@ -240,6 +240,24 @@ REDIS_CLI_OBJS = $(addprefix $(REDIS_BUILD)/obj/,$(REDIS_CLI_SRCS:.c=.o)) \
     $(REDIS_BUILD)/linenoise.o $(REDIS_BUILD)/compat.o
 REDIS_DEPS_ALL = $(REDIS_SERVER_OBJS:.o=.d) $(REDIS_CLI_OBJS:.o=.d)
 
+# ---- OpenSSL libcrypto cross build (static, single-threaded) ----
+OPENSSL_DIR       = third_party/openssl
+OPENSSL_CSOS      = $(OPENSSL_DIR)/csos
+OPENSSL_VERSION   = 3.5.9
+OPENSSL_BUILD     = $(BUILD_DIR)/openssl
+OPENSSL_A         = $(BUILD_DIR)/lib/libcrypto.a
+OPENSSL_PKG_STAGE = $(OPENSSL_BUILD)/pkg
+OPENSSL_CONFIGURE_CFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O2 -I$(ROOT_MIXED)/third_party/openssl/csos -I$(ROOT_MIXED)/src -I$(ROOT_MIXED)/src/lib -I$(ROOT_MIXED)/src/inc
+OPENSSL_CONFIGURE_CPPFLAGS = -I$(ROOT_MIXED)/third_party/openssl/csos -I$(ROOT_MIXED)/src -I$(ROOT_MIXED)/src/lib -I$(ROOT_MIXED)/src/inc
+OPENSSL_COMPAT_CFLAGS = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O2 -I$(OPENSSL_CSOS) -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR)
+OPENSSL_CONFIG_ARGS = linux-x86_64 --cross-compile-prefix=x86_64-elf- --prefix=/usr --openssldir=/etc/ssl \
+    no-shared no-dso no-threads no-asm no-tests no-apps no-docs no-filenames \
+    no-engine no-module no-legacy no-comp no-sock no-srtp no-srp no-ct no-cms \
+    no-ocsp no-ts no-whirlpool no-sm2 no-sm3 no-sm4 no-aria no-camellia no-idea \
+    no-seed no-bf no-cast no-md2 no-md4 no-mdc2 no-rc2 no-rc4 no-rc5 no-ripemd \
+    no-des no-zlib no-quic no-ui-console no-cmp
+
+
 
 
 # ---- 包仓库（packages/）与 cpm 安装位置 ----
@@ -303,7 +321,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-nslookup install-dig install-wget install-ifconfig \
         install-route install-netstat install-hosts install-resolvconf install-cpm \
         tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo \
-        zlib package-zlib libpng package-libpng redis-server redis-cli package-redis package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
+        zlib package-zlib libpng package-libpng redis-server redis-cli package-redis libcrypto package-openssl package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
 
 all: kernel
 kernel: $(KERNEL)
@@ -491,6 +509,30 @@ package-libpng: $(LIBPNG_A) $(ZLIB_A)
 	sh tools/mkpkg.sh libpng $(LIBPNG_VERSION) $(LIBPNG_PKG_STAGE) / "libpng 1.6.59 PNG image library (static libpng.a + headers) for CSOS x86_64"
 
 # ---- 自举工具链软件包（来自 build/toolchain 已构建产物） ----
+# ---- OpenSSL libcrypto ----
+$(OPENSSL_BUILD)/Makefile: $(OPENSSL_DIR)/Configure $(OPENSSL_DIR)/VERSION.dat $(OPENSSL_CSOS)/compat.c
+	mkdir -p $(OPENSSL_BUILD)
+	cd $(OPENSSL_BUILD) && CFLAGS="$(OPENSSL_CONFIGURE_CFLAGS)" CPPFLAGS="$(OPENSSL_CONFIGURE_CPPFLAGS)" \
+		perl ../../third_party/openssl/Configure $(OPENSSL_CONFIG_ARGS)
+
+$(OPENSSL_A): $(OPENSSL_BUILD)/Makefile $(OPENSSL_CSOS)/compat.c
+	cd $(OPENSSL_BUILD) && $(MAKE) PERL=perl build_generated
+	cd $(OPENSSL_BUILD) && $(MAKE) PERL=perl libcrypto.a
+	mkdir -p $(dir $@)
+	$(CC) $(OPENSSL_COMPAT_CFLAGS) -c -o $(OPENSSL_BUILD)/compat.o $(OPENSSL_CSOS)/compat.c
+	cp -f $(OPENSSL_BUILD)/libcrypto.a $@
+	$(AR) rcs $@ $(OPENSSL_BUILD)/compat.o
+
+libcrypto: $(OPENSSL_A)
+
+package-openssl: $(OPENSSL_A)
+	rm -rf $(OPENSSL_PKG_STAGE)
+	mkdir -p $(OPENSSL_PKG_STAGE)/usr/include/openssl $(OPENSSL_PKG_STAGE)/usr/lib
+	cp -f $(OPENSSL_DIR)/include/openssl/*.h $(OPENSSL_PKG_STAGE)/usr/include/openssl/
+	cp -f $(OPENSSL_BUILD)/include/openssl/*.h $(OPENSSL_PKG_STAGE)/usr/include/openssl/
+	cp -f $(OPENSSL_A) $(OPENSSL_PKG_STAGE)/usr/lib/libcrypto.a
+	sh tools/mkpkg.sh openssl $(OPENSSL_VERSION) $(OPENSSL_PKG_STAGE) / "OpenSSL 3.5.9 libcrypto (static libcrypto.a + headers) for CSOS x86_64"
+
 # ---- Redis ----
 $(REDIS_BUILD)/obj/%.o: $(REDIS_SRC)/%.c
 	mkdir -p $(dir $@)
