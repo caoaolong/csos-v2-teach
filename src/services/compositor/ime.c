@@ -1137,7 +1137,7 @@ static void deliver_utf8(const char *s)
         }
         return;
     }
-    if (desktop_rename_active())
+    if (g_desktop_icons.rename_active(&g_desktop_icons))
     {
         while (pos < len)
         {
@@ -1146,7 +1146,7 @@ static void deliver_utf8(const char *s)
 
             pos += nb;
             if (cp >= 0x20u)
-                (void)desktop_rename_text_cp(cp);
+                (void)g_desktop_icons.rename_text_cp(&g_desktop_icons, cp);
         }
         repaint_desktop_icons();
         return;

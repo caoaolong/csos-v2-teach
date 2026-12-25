@@ -1,6 +1,7 @@
 #include "comp.h"
 #include "startmenu.h"
 #include "app_icons.h"
+#include "desk_icon.h"
 #include "fatal.h"
 #include "i18n.h"
 #include "tfont.h"
@@ -649,7 +650,7 @@ static void launch_app(int app_id)
 {
     if (app_id >= 0 && app_id <= 2)
     {
-        desktop_open_icon(app_id);
+        desk_icon_open_at(app_id);
         return;
     }
     if (app_id == 3)

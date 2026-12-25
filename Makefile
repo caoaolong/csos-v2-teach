@@ -107,10 +107,58 @@ SQLITE_OBJS       = $(SQLITE_BUILD)/sqlite3.o
 SQLITE_SHELL_OBJ  = $(SQLITE_BUILD)/shell.o
 SQLITE_DEPS       = $(SQLITE_OBJS:.o=.d) $(SQLITE_SHELL_OBJ:.o=.d)
 
+# ---- libjpeg-turbo 交叉构建（csos 用户态静态库） ----
+LIBJPEG_TURBO_DIR       = third_party/libjpeg-turbo
+LIBJPEG_TURBO_VERSION   = 3.2.2
+LIBJPEG_TURBO_BUILD     = $(BUILD_DIR)/libjpeg-turbo
+LIBJPEG_TURBO_A         = $(BUILD_DIR)/lib/libjpeg.a
+LIBJPEG_TURBO_PKG_STAGE = $(LIBJPEG_TURBO_BUILD)/pkg
+LIBJPEG_TURBO_CFLAGS    = -ffreestanding -mno-red-zone -fno-builtin \
+                          -fno-asynchronous-unwind-tables -g -O2 \
+                          -I$(LIBJPEG_TURBO_DIR)/csos -I$(LIBJPEG_TURBO_DIR)/src \
+                          -I$(SRC_DIR) -I$(LIB_DIR) -I$(INC_DIR) \
+                          -MMD -MP $(PREFIX_MAP)
+LIBJPEG_TURBO_CORE_SRCS = \
+    jcapimin.c jchuff.c jcicc.c jcinit.c jclhuff.c jcmarker.c \
+    jcmaster.c jcomapi.c jcparam.c jcphuff.c jctrans.c \
+    jdapimin.c jdatadst.c jdatasrc.c jdhuff.c jdicc.c jdinput.c \
+    jdlhuff.c jdmarker.c jdmaster.c jdphuff.c jdtrans.c jerror.c \
+    jfdctflt.c jmemmgr.c jmemnobs.c jpeg_nbits.c \
+    jaricom.c jcarith.c jdarith.c
+LIBJPEG_TURBO_WRAPPER_SRCS = \
+    jcapistd-8.c jcapistd-12.c jcapistd-16.c \
+    jccoefct-8.c jccoefct-12.c \
+    jccolor-8.c jccolor-12.c jccolor-16.c \
+    jcdctmgr-8.c jcdctmgr-12.c \
+    jcdiffct-8.c jcdiffct-12.c jcdiffct-16.c \
+    jclossls-8.c jclossls-12.c jclossls-16.c \
+    jcmainct-8.c jcmainct-12.c jcmainct-16.c \
+    jcprepct-8.c jcprepct-12.c jcprepct-16.c \
+    jcsample-8.c jcsample-12.c jcsample-16.c \
+    jdapistd-8.c jdapistd-12.c jdapistd-16.c \
+    jdcoefct-8.c jdcoefct-12.c \
+    jdcolor-8.c jdcolor-12.c jdcolor-16.c \
+    jddctmgr-8.c jddctmgr-12.c \
+    jddiffct-8.c jddiffct-12.c jddiffct-16.c \
+    jdlossls-8.c jdlossls-12.c jdlossls-16.c \
+    jdmainct-8.c jdmainct-12.c jdmainct-16.c \
+    jdmerge-8.c jdmerge-12.c \
+    jdpostct-8.c jdpostct-12.c jdpostct-16.c \
+    jdsample-8.c jdsample-12.c jdsample-16.c \
+    jfdctfst-8.c jfdctfst-12.c jfdctint-8.c jfdctint-12.c \
+    jidctflt-8.c jidctflt-12.c jidctfst-8.c jidctfst-12.c \
+    jidctint-8.c jidctint-12.c jidctred-8.c jidctred-12.c \
+    jquant1-8.c jquant1-12.c jquant2-8.c jquant2-12.c \
+    jutils-8.c jutils-12.c jutils-16.c
+LIBJPEG_TURBO_SRCS = \
+    $(addprefix $(LIBJPEG_TURBO_DIR)/src/,$(LIBJPEG_TURBO_CORE_SRCS)) \
+    $(addprefix $(LIBJPEG_TURBO_DIR)/src/wrapper/,$(LIBJPEG_TURBO_WRAPPER_SRCS))
+LIBJPEG_TURBO_OBJS = $(patsubst $(LIBJPEG_TURBO_DIR)/%.c,$(LIBJPEG_TURBO_BUILD)/obj/%.o,$(LIBJPEG_TURBO_SRCS))
+LIBJPEG_TURBO_DEPS = $(LIBJPEG_TURBO_OBJS:.o=.d)
+
 # ---- 包仓库（packages/）与 cpm 安装位置 ----
 PACKAGES_DIR      = packages
 CPM_DST           = /bin/cpm
-PACKAGES_DST      = /packages
 
 ROOT_MIXED := $(shell cygpath -m "$(CURDIR)" 2>/dev/null || printf %s "$(CURDIR)")
 PREFIX_MAP = -fdebug-prefix-map=$(ROOT_MIXED)=/csos
@@ -156,6 +204,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
 -include $(WIDGET_DEPS)
 -include $(CMD_DEPS)
 -include $(SQLITE_DEPS)
+-include $(LIBJPEG_TURBO_DEPS)
 
 .PHONY: all kernel clean qemu install install-all install-sysroot install-tinycc sysroot vbox tinycc \
         install-init install-compositor install-explorer install-terminal \
@@ -164,7 +213,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
         install-route install-netstat install-hosts install-resolvconf install-cpm \
-        tinycc-objects sqlite3 package-sqlite3 package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
+        tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
 
 all: kernel
 kernel: $(KERNEL)
@@ -290,6 +339,28 @@ $(SQLITE3_ELF): $(SQLITE_SHELL_OBJ) $(SQLITE_A) $(CRT0) $(LIBC_A) $(USER_LD)
 package-sqlite3: $(SQLITE3_ELF)
 	sh tools/mkpkg.sh sqlite3 3.55.0 $(SQLITE3_ELF) /bin/sqlite3 "SQLite 3.55.0 command-line shell"
 
+# ---- libjpeg-turbo ----
+$(LIBJPEG_TURBO_BUILD)/obj/%.o: $(LIBJPEG_TURBO_DIR)/%.c
+	mkdir -p $(dir $@)
+	$(CC) $(LIBJPEG_TURBO_CFLAGS) -c -o $@ $<
+
+$(LIBJPEG_TURBO_A): $(LIBJPEG_TURBO_OBJS)
+	mkdir -p $(dir $@)
+	rm -f $@
+	$(AR) rcs $@ $(LIBJPEG_TURBO_OBJS)
+
+libjpeg-turbo: $(LIBJPEG_TURBO_A)
+
+package-libjpeg-turbo: $(LIBJPEG_TURBO_A)
+	rm -rf $(LIBJPEG_TURBO_PKG_STAGE)
+	mkdir -p $(LIBJPEG_TURBO_PKG_STAGE)/usr/include $(LIBJPEG_TURBO_PKG_STAGE)/usr/lib
+	cp -f $(LIBJPEG_TURBO_DIR)/src/jpeglib.h $(LIBJPEG_TURBO_PKG_STAGE)/usr/include/
+	cp -f $(LIBJPEG_TURBO_DIR)/src/jmorecfg.h $(LIBJPEG_TURBO_PKG_STAGE)/usr/include/
+	cp -f $(LIBJPEG_TURBO_DIR)/src/jerror.h $(LIBJPEG_TURBO_PKG_STAGE)/usr/include/
+	cp -f $(LIBJPEG_TURBO_DIR)/csos/jconfig.h $(LIBJPEG_TURBO_PKG_STAGE)/usr/include/
+	cp -f $(LIBJPEG_TURBO_A) $(LIBJPEG_TURBO_PKG_STAGE)/usr/lib/libjpeg.a
+	sh tools/mkpkg.sh libjpeg-turbo $(LIBJPEG_TURBO_VERSION) $(LIBJPEG_TURBO_PKG_STAGE) / "libjpeg-turbo 3.2.2 JPEG codec (static libjpeg.a + headers) for CSOS x86_64"
+
 # ---- 自举工具链软件包（来自 build/toolchain 已构建产物） ----
 BINUTILS_PKG_STAGE = build/toolchain/pkg-binutils
 GCC_PKG_STAGE      = build/toolchain/pkg-gcc
@@ -326,7 +397,6 @@ cpm: $(CPM_ELF)
 install-cpm: $(CPM_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(CPM_ELF) $(CPM_DST) --partition $(INIT_PART) --mkdirs --overwrite
-	$(CSFS) $(INIT_IMG) cp $(PACKAGES_DIR) $(PACKAGES_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	cp -f $(CPM_ELF) qemu/hda-contents/cpm.elf
 
 # ---- sysroot ----

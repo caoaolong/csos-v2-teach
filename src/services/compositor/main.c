@@ -149,7 +149,7 @@ int main()
         comp_fatal("font: vector font unavailable");
     (void)app_icons_load(CSOS_APP_ICONS_PATH);
     (void)desktop_bg_init(g_width, g_height);
-    desktop_init();
+    cs_desktop_icons_init();
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 g_width, g_height);
 

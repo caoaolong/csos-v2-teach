@@ -22,15 +22,11 @@ $(BUILD_DIR)/services/compositor/tfont.o: $(SRC_DIR)/services/compositor/tfont.c
 	mkdir -p $(dir $@)
 	$(CC) $(UFLAGS) -mno-mmx -mno-sse -Os -I$(COMP_DIR) -c -o $@ $<
 
-# jpeg.o 内含 stb_image JPEG 解码器：-O2 提升墙纸图片解码速度
-$(BUILD_DIR)/services/compositor/jpeg.o: $(SRC_DIR)/services/compositor/jpeg.c
-	mkdir -p $(dir $@)
-	$(CC) $(UFLAGS) -O2 -I$(COMP_DIR) -c -o $@ $<
-
-# desktop_bg.o 做 3648x2736 -> 1920x1080 的 cover 双线性缩放，-O2 提速
+# desktop_bg.o 用 libjpeg-turbo 解码壁纸并做 3648x2736 -> 1920x1080 的
+# cover 双线性缩放，-O2 提速
 $(BUILD_DIR)/services/compositor/desktop_bg.o: $(SRC_DIR)/services/compositor/desktop_bg.c
 	mkdir -p $(dir $@)
-	$(CC) $(UFLAGS) -O2 -I$(COMP_DIR) -c -o $@ $<
+	$(CC) $(UFLAGS) -O2 -I$(COMP_DIR) -I$(LIBJPEG_TURBO_DIR)/csos -I$(LIBJPEG_TURBO_DIR)/src -c -o $@ $<
 
 $(BUILD_DIR)/services/compositor/%.o: $(SRC_DIR)/services/compositor/%.S
 	mkdir -p $(dir $@)
@@ -42,9 +38,9 @@ $(BUILD_DIR)/services/compositor/%.o: $(SRC_DIR)/services/compositor/%.c
 
 # compositor 程序：ELF 留符号供 gdb；暂不嵌入内核，等 spawn 就绪后由 init 拉起
 # （crt0/libc 由 user.ld 隐入；-T 置 .o 后：ld 单遍，归档需后搜）
-$(COMP_ELF): $(CRT0) $(COMP_OBJS) $(LIBC_A) $(USER_LD)
+$(COMP_ELF): $(CRT0) $(COMP_OBJS) $(LIBJPEG_TURBO_A) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
-	$(LD) -L$(BUILD_DIR)/lib -o $@ $(COMP_OBJS) -T $(USER_LD)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(COMP_OBJS) $(LIBJPEG_TURBO_A) -T $(USER_LD)
 
 $(COMP_BIN): $(COMP_ELF)
 	$(OBJCOPY) -O binary $< $@

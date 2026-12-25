@@ -55,6 +55,17 @@ fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 PKGDIR="$ROOT/packages"
+# Prefer Cygwin/POSIX find: Windows system32\find.exe has incompatible syntax.
+if [ -x /usr/bin/find ]; then
+    FIND=/usr/bin/find
+else
+    FIND=find
+fi
+if [ -x /usr/bin/sort ]; then
+    SORT=/usr/bin/sort
+else
+    SORT=sort
+fi
 DEST_DIR="$PKGDIR/$NAME/$VERSION"
 META="$DEST_DIR/meta"
 mkdir -p "$DEST_DIR"
@@ -79,7 +90,7 @@ if [ -d "$SRC" ]; then
     } > "$META.tmp"
     COUNT=0
     TOTAL=0
-    find "$DEST_TREE" -type f | LC_ALL=C sort | while IFS= read -r f; do
+    "$FIND" "$DEST_TREE" -type f | LC_ALL=C "$SORT" | tr -d '\r' | while IFS= read -r f; do
         rel="${f#"$DEST_TREE"/}"
         case "$rel" in
             .*|*/.*) continue ;;
@@ -107,7 +118,7 @@ if [ -d "$SRC" ]; then
     fi
     mv -f "$META.tmp" "$META"
     COUNT="$(grep -c '^File:' "$META" || true)"
-    TOTAL="$(find "$DEST_TREE" -type f | wc -l | tr -d ' \r\n')"
+    TOTAL="$("$FIND" "$DEST_TREE" -type f | wc -l | tr -d ' \r\n')"
     echo "[mkpkg] published $NAME $VERSION -> packages/$NAME/$VERSION/files ($TOTAL files)"
 else
     if [ ! -f "$SRC" ]; then

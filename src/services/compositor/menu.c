@@ -693,25 +693,25 @@ static int menu_cmd_checked(uint16_t cmd)
     switch (cmd)
     {
     case MENU_CMD_VIEW_LARGE:
-        return desktop_get_icon_size() == DESK_SIZE_LARGE;
+        return g_desktop_icons.get_icon_size(&g_desktop_icons) == DESK_SIZE_LARGE;
     case MENU_CMD_VIEW_MEDIUM:
-        return desktop_get_icon_size() == DESK_SIZE_MEDIUM;
+        return g_desktop_icons.get_icon_size(&g_desktop_icons) == DESK_SIZE_MEDIUM;
     case MENU_CMD_VIEW_SMALL:
-        return desktop_get_icon_size() == DESK_SIZE_SMALL;
+        return g_desktop_icons.get_icon_size(&g_desktop_icons) == DESK_SIZE_SMALL;
     case MENU_CMD_VIEW_AUTO_ARRANGE:
-        return desktop_get_auto_arrange();
+        return g_desktop_icons.get_auto_arrange(&g_desktop_icons);
     case MENU_CMD_VIEW_ALIGN_GRID:
-        return desktop_get_align_grid();
+        return g_desktop_icons.get_align_grid(&g_desktop_icons);
     case MENU_CMD_VIEW_SHOW_ICONS:
-        return desktop_get_show_icons();
+        return g_desktop_icons.get_show_icons(&g_desktop_icons);
     case MENU_CMD_SORT_NAME:
-        return desktop_get_sort() == DESK_SORT_NAME;
+        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_NAME;
     case MENU_CMD_SORT_SIZE:
-        return desktop_get_sort() == DESK_SORT_SIZE;
+        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_SIZE;
     case MENU_CMD_SORT_TYPE:
-        return desktop_get_sort() == DESK_SORT_TYPE;
+        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_TYPE;
     case MENU_CMD_SORT_DATE:
-        return desktop_get_sort() == DESK_SORT_DATE;
+        return g_desktop_icons.get_sort(&g_desktop_icons) == DESK_SORT_DATE;
     default:
         return 0;
     }
@@ -1148,7 +1148,7 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
     switch (cmd)
     {
     case MENU_CMD_REFRESH:
-        desktop_refresh();
+        g_desktop_icons.refresh(&g_desktop_icons);
         repaint_all_composite();
         log_success("COMP", "desktop refresh\n");
         break;
@@ -1177,17 +1177,17 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         }
         break;
     case MENU_CMD_OPEN_ICON:
-        desktop_open_item((int)user);
+        g_desktop_icons.open_item(&g_desktop_icons, (int)user);
         break;
     case MENU_CMD_RENAME_ICON:
-        if (desktop_rename_begin((int)user))
+        if (g_desktop_icons.rename_begin(&g_desktop_icons, (int)user))
         {
             repaint_desktop_icons();
             log_success("COMP", "desktop rename begin %d\n", (int)user);
         }
         break;
     case MENU_CMD_DELETE_ICON:
-        if (desktop_delete_item((int)user))
+        if (g_desktop_icons.delete_item(&g_desktop_icons, (int)user))
             repaint_all_composite();
         break;
     case MENU_CMD_PROPERTIES:
@@ -1218,67 +1218,67 @@ static void menu_run_command(uint16_t cmd, uint32_t user)
         break;
     }
     case MENU_CMD_VIEW_LARGE:
-        desktop_set_icon_size(DESK_SIZE_LARGE);
+        g_desktop_icons.set_icon_size(&g_desktop_icons, DESK_SIZE_LARGE);
         repaint_all_composite();
         log_success("COMP", "desktop view large\n");
         break;
     case MENU_CMD_VIEW_MEDIUM:
-        desktop_set_icon_size(DESK_SIZE_MEDIUM);
+        g_desktop_icons.set_icon_size(&g_desktop_icons, DESK_SIZE_MEDIUM);
         repaint_all_composite();
         log_success("COMP", "desktop view medium\n");
         break;
     case MENU_CMD_VIEW_SMALL:
-        desktop_set_icon_size(DESK_SIZE_SMALL);
+        g_desktop_icons.set_icon_size(&g_desktop_icons, DESK_SIZE_SMALL);
         repaint_all_composite();
         log_success("COMP", "desktop view small\n");
         break;
     case MENU_CMD_VIEW_AUTO_ARRANGE:
-        desktop_toggle_auto_arrange();
+        g_desktop_icons.toggle_auto_arrange(&g_desktop_icons);
         repaint_all_composite();
         log_success("COMP", "desktop auto arrange %d\n",
-                    desktop_get_auto_arrange());
+                    g_desktop_icons.get_auto_arrange(&g_desktop_icons));
         break;
     case MENU_CMD_VIEW_ALIGN_GRID:
-        desktop_toggle_align_grid();
+        g_desktop_icons.toggle_align_grid(&g_desktop_icons);
         repaint_all_composite();
         log_success("COMP", "desktop align grid %d\n",
-                    desktop_get_align_grid());
+                    g_desktop_icons.get_align_grid(&g_desktop_icons));
         break;
     case MENU_CMD_VIEW_SHOW_ICONS:
-        desktop_toggle_show_icons();
+        g_desktop_icons.toggle_show_icons(&g_desktop_icons);
         repaint_all_composite();
         log_success("COMP", "desktop show icons %d\n",
-                    desktop_get_show_icons());
+                    g_desktop_icons.get_show_icons(&g_desktop_icons));
         break;
     case MENU_CMD_SORT_NAME:
-        desktop_set_sort(DESK_SORT_NAME);
+        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_NAME);
         repaint_all_composite();
         log_success("COMP", "desktop sort name\n");
         break;
     case MENU_CMD_SORT_SIZE:
-        desktop_set_sort(DESK_SORT_SIZE);
+        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_SIZE);
         repaint_all_composite();
         log_success("COMP", "desktop sort size\n");
         break;
     case MENU_CMD_SORT_TYPE:
-        desktop_set_sort(DESK_SORT_TYPE);
+        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_TYPE);
         repaint_all_composite();
         log_success("COMP", "desktop sort type\n");
         break;
     case MENU_CMD_SORT_DATE:
-        desktop_set_sort(DESK_SORT_DATE);
+        g_desktop_icons.set_sort(&g_desktop_icons, DESK_SORT_DATE);
         repaint_all_composite();
         log_success("COMP", "desktop sort date\n");
         break;
     case MENU_CMD_NEW_FOLDER:
-        if (desktop_new_item(DESK_KIND_FOLDER))
+        if (g_desktop_icons.new_item(&g_desktop_icons, DESK_KIND_FOLDER))
             repaint_all_composite();
         break;
     case MENU_CMD_NEW_SHORTCUT:
         log_success("COMP", "desktop new shortcut\n");
         break;
     case MENU_CMD_NEW_DOCUMENT:
-        if (desktop_new_item(DESK_KIND_FILE))
+        if (g_desktop_icons.new_item(&g_desktop_icons, DESK_KIND_FILE))
             repaint_all_composite();
         break;
     default:
@@ -1341,7 +1341,7 @@ void menu_open_desktop_icon(uint32_t x, uint32_t y, int icon)
 {
     if (icon < 0)
         return;
-    menu_open_root(desktop_item_is_app(icon) ? &g_icon_app_menu
+    menu_open_root(g_desktop_icons.item_is_app(&g_desktop_icons, icon) ? &g_icon_app_menu
                                              : &g_icon_file_menu,
                    x, y, (uint32_t)icon);
 }

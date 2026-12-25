@@ -1,8 +1,8 @@
 /*
  * cpm - CSOS Package Manager
  *
- * 从本地包仓库目录或 HTTP(S) 仓库（默认 /packages，可用环境变量 CPM_REPO
- * 覆盖，或通过 /etc/cpm.conf 的 repo=<路径或URL> 配置）读取包索引 index，
+ * 从 HTTP(S) 仓库（默认 OSS，可用环境变量 CPM_REPO 覆盖，
+ * 或通过 /etc/cpm.conf 的 repo=<路径或URL> 配置）读取包索引 index，
  * 校验后安装到目标路径，并在 /var/lib/cpm/installed 记录已安装的文件/链接。
  *
  * 支持两种 index stanza（空行分隔）：
@@ -37,7 +37,7 @@
 #include <sys/types.h>
 #include "http.h"
 
-#define CPM_REPO_DEFAULT "/packages"
+#define CPM_REPO_DEFAULT "https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages"
 #define CPM_HTTP_ATTEMPTS 3
 #define CPM_CONFIG_FILE  "/etc/cpm.conf"
 #define CPM_STATE_DIR    "/var/lib/cpm"

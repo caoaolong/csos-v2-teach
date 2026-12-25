@@ -2430,7 +2430,7 @@ static void paint_file_glyph(uint32_t ix, uint32_t iy, uint32_t gw,
 static void paint_icon_label(const char *label, const comp_rect_t *card,
                              uint32_t s, int sel, const comp_rect_t *clip)
 {
-    const cs_desk_icon_style_t *st = desktop_icon_style();
+    const cs_desk_icon_style_t *st = g_desktop_icons.icon_style(&g_desktop_icons);
     unsigned long len = 0;
     unsigned long bi = 0;
     uint32_t cells = 0;
@@ -2482,9 +2482,9 @@ static void paint_icon_label(const char *label, const comp_rect_t *card,
 static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
                              const comp_rect_t *clip)
 {
-    const cs_desk_icon_style_t *st = desktop_icon_style();
-    const char *text = desktop_rename_text();
-    unsigned long len = (unsigned long)desktop_rename_len();
+    const cs_desk_icon_style_t *st = g_desktop_icons.icon_style(&g_desktop_icons);
+    const char *text = g_desktop_icons.rename_text(&g_desktop_icons);
+    unsigned long len = (unsigned long)g_desktop_icons.rename_len(&g_desktop_icons);
     uint32_t ch = COMP_FONT_H * s;
     uint32_t label_y = card->y + (st->glyph_h + st->label_gap) * s;
     uint32_t text_w = comp_text_width(text, len);
@@ -2531,7 +2531,7 @@ static void paint_rename_box(int n, const comp_rect_t *card, uint32_t s,
 
 static void paint_icon_at(int n)
 {
-    const cs_desk_icon_style_t *st = desktop_icon_style();
+    const cs_desk_icon_style_t *st = g_desktop_icons.icon_style(&g_desktop_icons);
     comp_rect_t r;
     comp_rect_t scr;
     comp_rect_t glyph_clip;
@@ -2540,12 +2540,12 @@ static void paint_icon_at(int n)
     uint32_t gh;
     uint32_t gx;
     uint32_t gy;
-    int sel;
+    bool sel;
     int kind;
 
-    if (n < 0 || n >= desktop_icon_count())
+    if (n < 0 || n >= g_desktop_icons.icon_count(&g_desktop_icons))
         return;
-    desktop_icon_rect(n, &r);
+    g_desktop_icons.icon_rect(&g_desktop_icons, n, &r);
     if (r.w == 0 || r.h == 0)
         return;
     s = icon_scale();
@@ -2553,7 +2553,7 @@ static void paint_icon_at(int n)
     scr.y = 0;
     scr.w = g_width;
     scr.h = g_height;
-    sel = desktop_is_selected(n);
+    sel = g_desktop_icons.is_selected(&g_desktop_icons, n);
     if (sel)
         comp_fill_round_clip(r.x, r.y, r.w, r.h, 5u * s, COMP_ROUND_ALL,
                              st->sel_bg, &scr);
@@ -2565,10 +2565,10 @@ static void paint_icon_at(int n)
     glyph_clip.y = gy;
     glyph_clip.w = gw;
     glyph_clip.h = gh;
-    kind = desktop_item_kind(n);
+    kind = g_desktop_icons.item_kind(&g_desktop_icons, n);
     if (kind == DESK_KIND_APP)
     {
-        const char *app = desktop_item_app(n);
+        const char *app = g_desktop_icons.item_app(&g_desktop_icons, n);
         const cs_app_icon_t *res = app != NULL ? app_icons_lookup(app) : NULL;
 
         if (res != NULL)
@@ -2580,10 +2580,10 @@ static void paint_icon_at(int n)
         paint_folder_glyph(gx, gy, gw, gh, &glyph_clip);
     else
         paint_file_glyph(gx, gy, gw, gh, &glyph_clip);
-    if (desktop_rename_active_for(n))
+    if (g_desktop_icons.rename_active_for(&g_desktop_icons, n))
         paint_rename_box(n, &r, s, &scr);
     else
-        paint_icon_label(desktop_item_label(n), &r, s, sel, &scr);
+        paint_icon_label(g_desktop_icons.item_label(&g_desktop_icons, n), &r, s, sel, &scr);
 }
 
 static int rect_overlaps_window(const comp_rect_t *r)
@@ -2606,7 +2606,7 @@ void repaint_desktop_icons(void)
 {
     comp_rect_t nb;
     comp_rect_t u;
-    int have = desktop_icons_bbox(&nb);
+    int have = g_desktop_icons.icons_bbox(&g_desktop_icons, &nb);
     int had = g_desk_last_bbox.w != 0 && g_desk_last_bbox.h != 0;
 
     if (!have && !had)
@@ -2707,11 +2707,11 @@ void paint_desktop_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
         int n;
 
         /* 重绘区只要和某个图标相交，就把该图标补画一遍 */
-        for (n = 0; n < desktop_icon_count(); n++)
+        for (n = 0; n < g_desktop_icons.icon_count(&g_desktop_icons); n++)
         {
             comp_rect_t ir;
 
-            desktop_icon_rect(n, &ir);
+            g_desktop_icons.icon_rect(&g_desktop_icons, n, &ir);
             if (ir.w == 0 || ir.h == 0)
                 continue;
             if (x < ir.x + ir.w && ir.x < x + w && y < ir.y + ir.h &&

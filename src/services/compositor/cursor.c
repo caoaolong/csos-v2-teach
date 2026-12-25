@@ -146,7 +146,7 @@ static int cursor_pick()
 
     if (g_resizewin != NULL)
         return resize_shape(g_resize_mode);
-    if (g_dragwin != NULL || desktop_drag_active())
+    if (g_dragwin != NULL || g_desktop_icons.drag_active(&g_desktop_icons))
         return CURSOR_SHAPE_MOVE;
     if (menu_is_open())
         return CURSOR_SHAPE_ARROW;

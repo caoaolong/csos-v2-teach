@@ -12,9 +12,6 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-/* 指针加速取 3/2：1:1 时宿主鼠标到达屏幕边缘后 guest 常差最后几像素，
- * 2 倍等整数加速又会因奇偶性永远到不了奇数坐标（如最右/最下角像素）。
- * 用分数累加保持总位移为 1.5 倍，同时保留奇数步进，四个角都能到达。 */
 #define MOUSE_SPEED_NUM 3
 #define MOUSE_SPEED_DEN 2
 
@@ -75,42 +72,6 @@ int desktop_band_rect(comp_rect_t *r)
     return 1;
 }
 
-/* 双击桌面图标/右键 Open：按序号分派启动对应程序（序号见 comp.h 的 DESK_ICON_*） */
-void desktop_open_icon(int ic)
-{
-    int slot = -1;
-
-    if (ic == DESK_ICON_EXPLORER)
-        slot = SPAWN_SLOT_EXPLORER;
-    else if (ic == DESK_ICON_TERMINAL)
-        slot = SPAWN_SLOT_TERMINAL;
-    else if (ic == DESK_ICON_NOTEPAD)
-        slot = SPAWN_SLOT_NOTEPAD;
-    if (slot < 0)
-        return;
-    if (spawn_busy(slot, g_now_ms))
-    {
-        log_failure("COMP", "desktop icon %d still launching, click ignored\n",
-                    ic);
-        return;
-    }
-    if (slot == SPAWN_SLOT_EXPLORER)
-    {
-        log_success("COMP", "desktop open explorer\n");
-        spawn_explorer();
-    }
-    else if (slot == SPAWN_SLOT_TERMINAL)
-    {
-        log_success("COMP", "desktop open terminal\n");
-        spawn_terminal();
-    }
-    else
-    {
-        log_success("COMP", "desktop open notepad\n");
-        spawn_notepad();
-    }
-}
-
 /* 右键桌面：图标菜单或桌面上下文菜单；命中窗口/任务栏返回 0 */
 static int open_desktop_context(uint32_t x, uint32_t y)
 {
@@ -125,21 +86,21 @@ static int open_desktop_context(uint32_t x, uint32_t y)
         return 0;
     if (g_settings_btn.hit(&g_settings_btn, x, y))
         return 0;
-    ic = desktop_icon_at(x, y);
+    ic = g_desktop_icons.icon_at(&g_desktop_icons, x, y);
     if (ic >= 0)
     {
-        if (!desktop_is_selected(ic))
+        if (!g_desktop_icons.is_selected(&g_desktop_icons, ic))
         {
-            desktop_select_one(ic);
+            g_desktop_icons.select_one(&g_desktop_icons, ic);
             repaint_desktop_icons();
         }
         menu_open_desktop_icon(x, y, ic);
         log_success("COMP", "desktop icon menu %d @%u,%u\n", ic, x, y);
         return 1;
     }
-    if (desktop_selected_count() > 0)
+    if (g_desktop_icons.selected_count(&g_desktop_icons) > 0)
     {
-        desktop_clear_selection();
+        g_desktop_icons.clear_selection(&g_desktop_icons);
         repaint_desktop_icons();
     }
     menu_open_desktop(x, y);
@@ -233,9 +194,9 @@ int poll_mouse(int mfd)
                         mhave = 1;
                         continue;
                     }
-                    if (desktop_rename_active())
+                    if (g_desktop_icons.rename_active(&g_desktop_icons))
                     {
-                        (void)desktop_rename_commit();
+                        (void)g_desktop_icons.rename_commit(&g_desktop_icons);
                         ime_cancel_composition();
                         repaint_desktop_icons();
                     }
@@ -366,11 +327,11 @@ int poll_mouse(int mfd)
                                     g_cx, g_cy);
                     }
                     /* 点击了桌面图标 */
-                    else if ((ic = desktop_icon_at(g_cx, g_cy)) >= 0)
+                    else if ((ic = g_desktop_icons.icon_at(&g_desktop_icons, g_cx, g_cy)) >= 0)
                     {
-                        if (!desktop_is_selected(ic))
+                        if (!g_desktop_icons.is_selected(&g_desktop_icons, ic))
                         {
-                            desktop_select_one(ic);
+                            g_desktop_icons.select_one(&g_desktop_icons, ic);
                             repaint_desktop_icons();
                             log_success("COMP", "desktop select %d @%u,%u\n",
                                         ic, g_cx, g_cy);
@@ -409,18 +370,18 @@ int poll_mouse(int mfd)
                         }
                         else if (g_height > bh && g_cy < g_height - bh)
                         {
-                            if (desktop_selected_count() > 0)
+                            if (g_desktop_icons.selected_count(&g_desktop_icons) > 0)
                             {
-                                desktop_clear_selection();
+                                g_desktop_icons.clear_selection(&g_desktop_icons);
                                 repaint_desktop_icons();
                             }
                             g_desk_band_press = 1;
                             g_desk_band_x0 = g_cx;
                             g_desk_band_y0 = g_cy;
                         }
-                        else if (desktop_selected_count() > 0)
+                        else if (g_desktop_icons.selected_count(&g_desktop_icons) > 0)
                         {
-                            desktop_clear_selection();
+                            g_desktop_icons.clear_selection(&g_desktop_icons);
                             repaint_desktop_icons();
                         }
                     }
@@ -448,7 +409,7 @@ int poll_mouse(int mfd)
                     if (g_desk_dragging)
                     {
                         g_desk_dragging = 0;
-                        desktop_drag_end();
+                        g_desktop_icons.drag_end(&g_desktop_icons);
                         repaint_desktop_icons();
                         log_success("COMP", "desktop drag end\n");
                         g_desk_press_ic = -1;
@@ -464,8 +425,9 @@ int poll_mouse(int mfd)
                             int cnt;
 
                             g_desk_band_active = 0;
-                            cnt = desktop_select_band(
-                                g_desk_band_x0, g_desk_band_y0, g_cx, g_cy);
+                            cnt = g_desktop_icons.select_band(
+                                &g_desktop_icons, g_desk_band_x0,
+                                g_desk_band_y0, g_cx, g_cy);
                             repaint_desktop_icons();
                             log_success("COMP", "desktop band select %d\n",
                                         cnt);
@@ -484,9 +446,9 @@ int poll_mouse(int mfd)
                             mevs[i].time_ms - g_desk_last_ms < DESK_DBL_MS)
                         {
                             g_desk_last_ic = -1;
-                            desktop_clear_selection();
+                            g_desktop_icons.clear_selection(&g_desktop_icons);
                             repaint_desktop_icons();
-                            desktop_open_item(pic);
+                            g_desktop_icons.open_item(&g_desktop_icons, pic);
                         }
                         else
                         {
@@ -604,9 +566,9 @@ int poll_mouse(int mfd)
                         calendar_close();
                         repaint_taskbar();
                     }
-                    if (desktop_rename_active())
+                    if (g_desktop_icons.rename_active(&g_desktop_icons))
                     {
-                        (void)desktop_rename_commit();
+                        (void)g_desktop_icons.rename_commit(&g_desktop_icons);
                         ime_cancel_composition();
                         repaint_desktop_icons();
                     }
@@ -686,9 +648,9 @@ int poll_mouse(int mfd)
                     if (iabs_diff((int)g_cx, (int)g_desk_press_x) >= 4 ||
                         iabs_diff((int)g_cy, (int)g_desk_press_y) >= 4)
                     {
-                        if (desktop_drag_start(g_desk_press_ic,
-                                               g_desk_press_x,
-                                               g_desk_press_y))
+                        if (g_desktop_icons.drag_start(
+                                &g_desktop_icons, g_desk_press_ic,
+                                g_desk_press_x, g_desk_press_y))
                         {
                             g_desk_dragging = 1;
                             log_success("COMP", "desktop drag start %d\n",
@@ -698,7 +660,7 @@ int poll_mouse(int mfd)
                 }
                 if (g_desk_dragging)
                 {
-                    if (desktop_drag_move(g_cx, g_cy))
+                    if (g_desktop_icons.drag_move(&g_desktop_icons, g_cx, g_cy))
                         repaint_desktop_icons();
                     swallow_evs = 1;
                 }
@@ -799,7 +761,7 @@ int poll_mouse(int mfd)
     }
     if (!swallow_evs && !menu_is_open() && !startmenu_active() &&
         !calendar_active() && !g_desk_dragging && !g_desk_band_active &&
-        !desktop_rename_active())
+        !g_desktop_icons.rename_active(&g_desktop_icons))
     {
         long sig = frame_hot_sig();
 
@@ -901,9 +863,9 @@ int poll_keyboard(int kfd)
                             ime_cancel_composition();
                             repaint_taskbar();
                         }
-                        if (desktop_rename_active())
+                        if (g_desktop_icons.rename_active(&g_desktop_icons))
                         {
-                            (void)desktop_rename_commit();
+                            (void)g_desktop_icons.rename_commit(&g_desktop_icons);
                             ime_cancel_composition();
                             repaint_desktop_icons();
                         }
@@ -944,7 +906,7 @@ int poll_keyboard(int kfd)
             }
         }
         if (kevs[i].type == INPUT_EV_KEY && !menu_is_open() &&
-            (startmenu_active() || desktop_rename_active() ||
+            (startmenu_active() || g_desktop_icons.rename_active(&g_desktop_icons) ||
              g_focus != NULL))
         {
             uint16_t ikc = kevs[i].code;
@@ -986,15 +948,15 @@ int poll_keyboard(int kfd)
             swallow = 1;
             continue;
         }
-        if (kevs[i].type == INPUT_EV_KEY && desktop_rename_active())
+        if (kevs[i].type == INPUT_EV_KEY && g_desktop_icons.rename_active(&g_desktop_icons))
         {
             if (kevs[i].value == INPUT_KEY_PRESS)
                 g_menu_captured_key = kevs[i].code;
             else if (kevs[i].code == g_menu_captured_key)
                 g_menu_captured_key = 0;
-            if (desktop_rename_key(kevs[i].code, kevs[i].value))
+            if (g_desktop_icons.rename_key(&g_desktop_icons, kevs[i].code, kevs[i].value))
                 repaint_desktop_icons();
-            if (!desktop_rename_active())
+            if (!g_desktop_icons.rename_active(&g_desktop_icons))
                 ime_cancel_composition();
             swallow = 1;
             continue;

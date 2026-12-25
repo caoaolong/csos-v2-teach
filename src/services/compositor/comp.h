@@ -185,16 +185,9 @@ int spawn_busy(int slot, uint64_t now_ms);
 /* 窗口建好后按标题清掉对应槽位（客户端标题需与槽位定义一致） */
 void spawn_clear_by_title(const char *title);
 
-extern int g_desk_sel; /* 选中的桌面图标序号，-1 表示无选中 */
 #define DESK_DBL_MS 500
-/* 桌面图标：序号即从上到下的排列顺序，input.c 双击时按序号分派启动 */
-#define DESK_ICON_EXPLORER 0
-#define DESK_ICON_TERMINAL 1
-#define DESK_ICON_NOTEPAD 2
 
-/* 桌面应用图标统一规格（逻辑像素，实际渲染乘以桌面 scale）：
- * 固定卡片宽高、图标绘制区、图标与标签间距、标签字号，以及网格间距。
- * 所有图标共享同一套布局/选中背景/标签绘制，避免各图标各自定义尺寸。 */
+/* 桌面应用图标统一规格 */
 typedef struct cs_desk_icon_style
 {
     uint32_t cell_w;
@@ -213,24 +206,10 @@ typedef struct cs_desk_icon_style
     uint32_t label_sel_fg;
 } cs_desk_icon_style_t;
 
-/* 单个桌面应用图标描述：只提供标签与统一绘制区内的图形回调，
- * 位置、卡片尺寸、选中态、图标与文字间距、字体大小均由统一规格控制。 */
-typedef struct cs_desk_icon
-{
-    const char *app;
-    uint16_t label_id; /* i18n.h 的 STR_* 文本编号 */
-} cs_desk_icon_t;
-
-int desktop_icon_count(void);
-void desktop_icon_rect(int n, comp_rect_t *r);
-/* 命中测试：返回图标序号，未命中 -1 */
-int desktop_icon_at(uint32_t x, uint32_t y);
 /* 重画整列图标（选中态变化时用） */
 void repaint_desktop_icons(void);
 /* 当前桌面框选矩形；返回 1 表示正在框选 */
 int desktop_band_rect(comp_rect_t *r);
-/* 启动桌面图标对应的应用（双击或右键菜单 Open） */
-void desktop_open_icon(int ic);
 
 void settings_btn_rect(comp_rect_t *r);
 void start_btn_rect(comp_rect_t *r);

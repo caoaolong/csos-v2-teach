@@ -60,7 +60,7 @@ make clean      # 清理 build/
 make install            # 重建并安装全部应用/字体/TinyCC，并安装 sysroot 与启动盘文件
 make install ls         # 只重建并安装一个应用（也支持 make install APP=ls）
 make install tinycc     # 只构建并安装 TinyCC
-make install cpm        # 构建并安装 cpm 包管理器，同时同步 packages/ 到镜像 /packages
+make install cpm        # 构建并安装 cpm 包管理器（默认使用 OSS 源）
 make package-sqlite3    # 构建 SQLite 并把 ELF 发布到 packages/ 包仓库
 make package-binutils   # 把 build/toolchain 中的 as/ld/ar/nm 发布为 binutils 包
 make package-gcc        # 把 build/toolchain/gcc-deploy 中的自举 GCC 发布为 gcc 包
@@ -82,13 +82,14 @@ TinyCC 源码位于 `third_party/tinycc`，`make install tinycc` 会交叉构建
 
 SQLite（3.55.0 amalgamation）源码位于 `third_party/sqlite`，原样编译官方 `sqlite3.c` 与 `shell.c`，复用 SQLite 内置的 unix VFS（单线程、无 WAL/mmap/扩展），不新增 VFS 源文件。所需 POSIX 接口由 libc 补齐（`ulib.c` 中的 `fchown/utimes/utime/ioctl/gethostname/getpwuid/getrusage/popen/pclose` 及 `fcntl` 记录锁桩，`fcntl.h` 的 `struct flock`，以及 `pwd.h`、`utime.h`、`sys/ioctl.h`、`sys/resource.h`）。sysroot 额外包含 `/usr/include/sqlite3.h` 与 `/usr/lib/libsqlite3.a`。
 
-软件包仓库位于 `packages/`（格式见 `packages/README.md`）：`tools/mkpkg.sh` 支持单文件和目录树两种发布方式。
+软件包发布由 `tools/mkpkg.sh` 生成，`make package-*` 会先在本地 `packages/` 目录生成包文件（`tools/mkpkg.sh` 支持单文件和目录树两种格式），再通过 `tools/upload-packages-oss.ps1` 上传到 OSS 仓库 `oss://csos-v2/csos/packages`。本地 `packages/` 只是构建暂存目录，上传后可以删除。
 
 - `make package-sqlite3`：发布单文件包 `sqlite3`（`packages/sqlite3/3.55.0/sqlite3.elf` → `/bin/sqlite3`）；
 - `make package-binutils`：把已构建的 `build/toolchain/binutils-build` 产物打包为 `binutils`（`/usr/bin/{ar,nm,as,ld}`）；
-- `make package-gcc`：把已构建的 `build/toolchain/gcc-deploy/usr` 中的 `gcc/cpp/cc1/collect2/lto-wrapper/libgcc/crtbegin/crtend` 与 GCC 内部头文件打包为 `gcc`（安装到 `/usr/bin`、`/usr/libexec/gcc/...`、`/usr/lib/gcc/...`，并包含 `/usr/bin/cc` 可执行副本）。
+- `make package-gcc`：把已构建的 `build/toolchain/gcc-deploy/usr` 中的 `gcc/cpp/cc1/collect2/lto-wrapper/libgcc/crtbegin/crtend` 与 GCC 内部头文件打包为 `gcc`（安装到 `/usr/bin`、`/usr/libexec/gcc/...`、`/usr/lib/gcc/...`，并包含 `/usr/bin/cc` 可执行副本）；
+- `make package-libjpeg-turbo`：把 libjpeg-turbo 3.2.2 的头文件和静态库打包为 `libjpeg-turbo`（安装到 `/usr/include`、`/usr/lib/libjpeg.a`）。
 
-CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）从镜像内的 `/packages` 本地仓库或 HTTP(S) 远程仓库安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
+CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
 ```sh
 cpm update             # 刷新索引缓存

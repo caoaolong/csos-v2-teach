@@ -71,6 +71,8 @@ static const uint8_t oid_rsa_enc[] = {0x2a, 0x86, 0x48, 0x86, 0xf7,
                                       0x0d, 0x01, 0x01, 0x01};
 static const uint8_t oid_sha256_rsa[] = {0x2a, 0x86, 0x48, 0x86, 0xf7,
                                          0x0d, 0x01, 0x01, 0x0b};
+static const uint8_t oid_sha384_rsa[] = {0x2a, 0x86, 0x48, 0x86, 0xf7,
+                                         0x0d, 0x01, 0x01, 0x0c};
 static const uint8_t oid_cn[] = {0x55, 0x04, 0x03};
 static const uint8_t oid_san[] = {0x55, 0x1d, 0x11};
 
@@ -180,10 +182,9 @@ static void parse_extensions(const der_tlv_t *exts, cs_x509_cert_t *out)
         }
         if (der_next(&ep, eend, &f) != 0 || f.tag != 0x04)
             continue;
-        if (oid_eq(oid.val, oid.len, oid_san, sizeof(oid_san)) &&
-            f.len <= sizeof(out->san))
+        if (oid_eq(oid.val, oid.len, oid_san, sizeof(oid_san)))
         {
-            memcpy(out->san, f.val, f.len);
+            out->san = f.val;
             out->san_len = f.len;
         }
     }
@@ -214,8 +215,10 @@ int cs_x509_parse(const uint8_t *der, size_t len, cs_x509_cert_t *out)
         der_tlv_t alg;
 
         if (der_next(&sp, sigalg.val + sigalg.len, &alg) != 0 ||
-            !oid_eq(alg.val, alg.len, oid_sha256_rsa,
-                    sizeof(oid_sha256_rsa)))
+            (!oid_eq(alg.val, alg.len, oid_sha256_rsa,
+                     sizeof(oid_sha256_rsa)) &&
+             !oid_eq(alg.val, alg.len, oid_sha384_rsa,
+                     sizeof(oid_sha384_rsa))))
             return -1;
     }
 
@@ -699,7 +702,7 @@ static int load_pem_file(const char *path, uint8_t ***ders, size_t **lens,
         const char *e;
         const char *q;
         uint8_t *der;
-        size_t dcap = 4096;
+        size_t dcap = 8192;
         size_t dn = 0;
         int val = 0;
         int nbits = 0;

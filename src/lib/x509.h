@@ -19,7 +19,7 @@ typedef struct
     size_t issuer_len;
     uint8_t subject[192];
     size_t subject_len;
-    uint8_t san[512];
+    const uint8_t *san;
     size_t san_len;
     uint8_t cn[128];
     size_t cn_len;

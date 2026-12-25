@@ -2594,7 +2594,7 @@ static int sys_poll_event_mask(vfs_file_t *vf, uint16_t events)
 
 static void do_sys_poll(exception_frame_t *frame)
 {
-    csos_pollfd_t *up = (csos_pollfd_t *)(uintptr_t)frame->rdi;
+    uint64_t ubuf = frame->rdi;
     uint64_t nfds = frame->rsi;
     long timeout_ms = (long)frame->rdx;
     csos_pollfd_t kfds[SYS_POLL_MAX];
@@ -2610,9 +2610,8 @@ static void do_sys_poll(exception_frame_t *frame)
     bytes = nfds * sizeof(csos_pollfd_t);
     if (nfds > 0)
     {
-        if (!user_range_ok(frame->rdi, bytes) ||
-            copy_from_user(kfds, (const void *)(uintptr_t)frame->rdi,
-                           bytes) != 0)
+        if (!user_range_ok(ubuf, bytes) ||
+            copy_from_user(kfds, ubuf, bytes) != 0)
         {
             frame->rax = (uint64_t)-EFAULT;
             return;
@@ -2642,8 +2641,7 @@ static void do_sys_poll(exception_frame_t *frame)
         if (ready > 0 || timeout_ms == 0)
         {
             if (nfds > 0 &&
-                copy_to_user((void *)(uintptr_t)frame->rdi, kfds,
-                             bytes) != 0)
+                copy_to_user(ubuf, kfds, bytes) != 0)
             {
                 frame->rax = (uint64_t)-EFAULT;
                 return;
@@ -2658,8 +2656,7 @@ static void do_sys_poll(exception_frame_t *frame)
             if (elapsed >= (uint64_t)timeout_ms)
             {
                 if (nfds > 0 &&
-                    copy_to_user((void *)(uintptr_t)frame->rdi, kfds,
-                                 bytes) != 0)
+                    copy_to_user(ubuf, kfds, bytes) != 0)
                 {
                     frame->rax = (uint64_t)-EFAULT;
                     return;
