@@ -21,6 +21,7 @@ NETSTAT_ELF = $(BUILD_DIR)/netstat.elf
 HOSTS_ELF = $(BUILD_DIR)/hosts.elf
 RESOLVCONF_ELF = $(BUILD_DIR)/resolvconf.elf
 CPM_ELF = $(BUILD_DIR)/cpm.elf
+SH_ELF  = $(BUILD_DIR)/sh.elf
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -101,3 +102,7 @@ $(RESOLVCONF_ELF): $(BUILD_DIR)/cmd/resolvconf.o $(CRT0) $(LIBC_A) $(USER_LD)
 $(CPM_ELF): $(BUILD_DIR)/cmd/cpm.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/cpm.o -T $(USER_LD)
+
+$(SH_ELF): $(BUILD_DIR)/cmd/sh.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/sh.o -T $(USER_LD)

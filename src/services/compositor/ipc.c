@@ -652,7 +652,7 @@ static int ipc_poll_accept(cs_ipc_t *self)
 
     for (;;)
     {
-        int fd = accept(self->listen_fd);
+        int fd = accept(self->listen_fd, NULL, NULL);
         int slot;
 
         if (fd < 0)

@@ -74,6 +74,7 @@ ROUTE_DST  = /bin/route
 NETSTAT_DST = /bin/netstat
 HOSTS_DST  = /bin/hosts
 RESOLVCONF_DST = /bin/resolvconf
+SH_DST     = /bin/sh
 
 EDK2_DIR   = edk2
 OVMF_NEW   = $(EDK2_DIR)/Build/OvmfX64/NOOPT_VS2026/FV/OVMF.fd
@@ -302,9 +303,9 @@ USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(NOTEPAD_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) \
             $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) \
             $(PING_ELF) $(NSLOOKUP_ELF) $(DIG_ELF) $(WGET_ELF) $(IFCONFIG_ELF) \
-            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF)
+            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF) $(SH_ELF)
 
-APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm
+APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm sh
 INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons desktop accounts sysroot openssh
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
@@ -340,7 +341,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-font install-cjk install-icons install-desktop install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
-        install-route install-netstat install-hosts install-resolvconf install-cpm install-accounts install-openssh \
+        install-route install-netstat install-hosts install-resolvconf install-cpm install-sh install-accounts install-openssh \
         tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo \
         zlib package-zlib libpng package-libpng redis-server redis-cli package-redis libcrypto package-openssl \
         openssh package-openssh package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
@@ -693,6 +694,12 @@ install-cpm: $(CPM_ELF)
 	$(CSFS) $(INIT_IMG) cp $(CPM_ELF) $(CPM_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	cp -f $(CPM_ELF) qemu/hda-contents/cpm.elf
 
+install-sh: $(SH_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(SH_ELF) $(SH_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(SH_DST)
+	cp -f $(SH_ELF) qemu/hda-contents/sh.elf
+
 # ---- sysroot ----
 sysroot: $(SYSROOT_STAMP)
 
@@ -723,7 +730,7 @@ install-all: $(KERNEL) $(USER_ELFS) tinycc \
 	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-desktop .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
-	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf .WAIT install-cpm \
+	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf .WAIT install-cpm .WAIT install-sh \
 	.WAIT install-accounts .WAIT install-sysroot .WAIT install-tinycc
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f $(OVMF_NEW) OVMF.fd
@@ -749,6 +756,7 @@ install-explorer: $(EXPLORER_ELF)
 install-terminal: $(TERMINAL_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(TERMINAL_ELF) $(TERMINAL_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(TERMINAL_DST)
 	cp -f $(TERMINAL_ELF) qemu/hda-contents/terminal.elf
 
 install-notepad: $(NOTEPAD_ELF)

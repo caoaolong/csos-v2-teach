@@ -893,6 +893,8 @@ static int ansi_feed(char ch)
             g_ansi_st = 0;
         return 0;
     }
+    if (c == '?' || c == '>' || c == '!')
+        return 0; /* private CSI prefix: swallow and keep parsing */
     if (c >= '0' && c <= '9')
     {
         if (g_ansi_n < 8)
@@ -1025,6 +1027,11 @@ static int terminal_putc_batch(char ch)
             scroll_arrays();
             g_batch_scrolled = 1;
         }
+        return 0;
+    }
+    if (ch == '\r')
+    {
+        g_cx = 0;
         return 0;
     }
     if (ch == '\b')
@@ -1166,6 +1173,11 @@ int terminal_putc(char ch)
         }
         return 0;
     }
+    if (ch == '\r')
+    {
+        g_cx = 0;
+        return 0;
+    }
     if (ch == '\b')
     {
         if (g_cx > 0)
@@ -1241,12 +1253,6 @@ void terminal_reset(void)
     g_mx = 0;
     g_my = 0;
     g_mbuttons = 0;
-    g_line_len = 0;
-    g_cur = 0;
-    g_vis_len = 0;
-    g_lsx = 0;
-    g_lsy = 0;
-    g_hist_idx = -1;
     g_sb_hist_head = 0;
     g_sb_hist_count = 0;
     g_view_off = 0;
@@ -1256,8 +1262,6 @@ void terminal_reset(void)
     g_cursor_on = 0;
     g_tick = 0;
     g_last_toggle = 0;
-    g_shift = 0;
-    g_ctrl = 0;
     g_ansi_st = 0;
     g_ansi_fg = TERMINAL_FG;
     g_batch_active = 0;

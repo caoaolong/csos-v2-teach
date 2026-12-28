@@ -19,10 +19,6 @@
 #define TERMINAL_MAX_COLS 256
 #define TERMINAL_MAX_ROWS 96
 
-#define SHELL_MAX_LINE 256
-#define SHELL_MAX_ARGS 16
-#define HIST_N 32
-
 #define CURSOR_BLINK_TICKS 100
 #define TERMINAL_WHEEL_LINES 3
 
@@ -83,42 +79,10 @@ void terminal_reset(void);
 /* 空闲节拍：有输入保持可见并重启周期，否则按节拍闪烁。返回 0 正常，-1 需重连 */
 int screen_tick(int has_input);
 
-extern char g_line[SHELL_MAX_LINE + 1];
-extern unsigned long g_line_len;
-extern char g_argbuf[1024];
-extern char *g_argv[SHELL_MAX_ARGS + 1];
-extern uint8_t g_cap[1024];
-
-extern char g_cwd_buf[256];
-extern char g_exec_path[512];
-
-extern bool g_shift;
-extern bool g_ctrl;
-
-extern unsigned long g_cur;
-extern uint32_t g_lsx;
-extern uint32_t g_lsy;
-extern unsigned long g_vis_len;
-extern char g_hist[HIST_N][SHELL_MAX_LINE + 1];
-extern unsigned long g_hist_len[HIST_N];
-extern int g_hist_count;
-extern int g_hist_idx;
-extern char g_draft[SHELL_MAX_LINE + 1];
-extern unsigned long g_draft_len;
-
-extern char g_comp_dir[256];
-extern csos_dirent_t g_comp_ents[64];
-
-extern int g_last_exit;
-
 int shell_prompt(void);
 int shell_reanchor(void);
-int shell_redraw(void);
 int shell_child_fd(void);
 int shell_child_tick(void);
-int hist_nav(int dir);
-int shell_complete(void);
-int shell_on_key(char ch);
 /* 输入事件分发（按键/修饰/历史/补全/字符）：返回 0 正常，-1 需重连 */
 int shell_on_evts(const input_event_t *evs, long nev);
 

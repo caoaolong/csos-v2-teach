@@ -32,8 +32,6 @@ int main()
     terminal_reset();
     if (full_redraw() != 0)
         exit(1);
-    if (terminal_puts("csos terminal v2 -- minimal shell\n") != 0)
-        exit(1);
     if (shell_prompt() != 0)
         exit(1);
     for (;;)
@@ -118,7 +116,6 @@ int main()
                     if (g_cols != ocols || g_rows != orows ||
                         g_ww != oww || g_wh != owh)
                     {
-                        g_line_len = 0;
                         if (full_redraw() != 0)
                             goto reconnect;
                         g_frame_inflight = 1;
@@ -187,8 +184,17 @@ int main()
                     goto reconnect;
             }
         }
-        if (shell_child_tick() != 0)
-            goto reconnect;
+        {
+            int tick = shell_child_tick();
+
+            if (tick < 0)
+                goto reconnect;
+            if (tick > 0)
+            {
+                comp_send(g_cmdfd, COMP_MSG_DESTROY, NULL, 0);
+                exit(0);
+            }
+        }
         if (screen_tick(key_active) != 0)
             goto reconnect;
         if (!key_active)
@@ -222,8 +228,6 @@ int main()
         }
         terminal_reset();
         if (full_redraw() != 0)
-            exit(1);
-        if (terminal_puts("csos terminal v2 -- reconnected\n") != 0)
             exit(1);
         if (shell_prompt() != 0)
             exit(1);

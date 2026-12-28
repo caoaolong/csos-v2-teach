@@ -77,7 +77,7 @@ make package-openssh    # 把 OpenSSH 服务端与默认配置发布为 openssh 
 
 `make install` 会把所需文件拷贝到两个位置：
 
-- `qemu/DEXT4.img` 第 1 分区（ext4 根文件系统）：`/sbin/init`、`/sbin/compositor`、`/bin/terminal`、`/bin/explorer`、`/bin/settings`?`/bin/notepad`、`/bin/ls` 等命令、`/fonts/*`，以及 sysroot `/usr/include`、`/usr/lib`；
+- `qemu/DEXT4.img` 第 1 分区（ext4 根文件系统）：`/sbin/init`、`/sbin/compositor`、`/bin/terminal`、`/bin/explorer`、`/bin/settings`?`/bin/notepad`、`/bin/sh`、`/bin/ls` 等命令、`/fonts/*`，以及 sysroot `/usr/include`、`/usr/lib`；
 - `qemu/hda-contents`（UEFI 启动的 FAT 盘）：`OVMF.fd`、`EFI/BOOT/BOOTX64.EFI`、`kernel.elf` 以及各用户程序 ELF。
 
 TinyCC 源码位于 `third_party/tinycc`，`make install tinycc` 会交叉构建并安装：
@@ -122,7 +122,7 @@ ssh-keygen -t rsa -b 3072 -f /etc/ssh/ssh_host_rsa_key -N ""
 /usr/sbin/sshd -D -e
 ```
 
-默认配置仅启用公钥认证（禁用密码与键盘交互认证），root 需配置 `/root/.ssh/authorized_keys`。当前尚未移植 `/bin/sh`，OpenSSH 的 `allowed_user()` 会检查用户 shell 是否存在且可执行，因此完整登录还需提供可执行的 `/bin/sh` 或调整账户 shell；验证阶段可用最小测试 shell 完成公钥认证与 `true` 命令执行。客户端 `ssh` 尚未构建/验证。
+默认配置仅启用公钥认证（禁用密码与键盘交互认证），root 需配置 `/root/.ssh/authorized_keys`。OpenSSH 的 `allowed_user()` 会检查用户 shell 是否存在且可执行，`/bin/sh` 已随根盘安装（`make install sh`），支持 `-c`、脚本文件、交互输入、管道/重定向、变量/算术展开、`if`/`for`/`while`、函数及常用内建命令，可满足公钥认证、会话命令执行和交互登录。客户端 `ssh` 尚未构建/验证。`/bin/terminal` 仅作为终端模拟器（窗口、渲染、滚动条、PTY 转发）：启动时在 PTY 中执行 `/bin/sh`（登录 shell `argv[0]` 为 `-sh`）并将键盘输入转发到 PTY，不再内置命令解析器。
 
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
@@ -140,7 +140,7 @@ redis-server           # 直接启动 Redis 服务端
 cpm install openssh    # 安装 OpenSSH 服务端（需在 CSOS 内生成主机密钥）
 ```
 
-单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm font cjk sysroot openssh`。
+单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm sh font cjk sysroot openssh`。
 
 #### 4.3 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
 
