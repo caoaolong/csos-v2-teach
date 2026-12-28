@@ -1,0 +1,16 @@
+[Unit]
+Description=OpenSSH server
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/sshd -D -e
+WorkingDirectory=/
+Environment=HOME=/root
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+Restart=on-failure
+RestartSec=2
+StandardOutput=console
+StandardError=console
+
+[Install]
+Enabled=yes

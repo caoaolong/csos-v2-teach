@@ -124,6 +124,8 @@ ssh-keygen -t rsa -b 3072 -f /etc/ssh/ssh_host_rsa_key -N ""
 
 默认配置仅启用公钥认证（禁用密码与键盘交互认证），root 需配置 `/root/.ssh/authorized_keys`。OpenSSH 的 `allowed_user()` 会检查用户 shell 是否存在且可执行，`/bin/sh` 已随根盘安装（`make install sh`），支持 `-c`、脚本文件、交互输入、管道/重定向、变量/算术展开、`if`/`for`/`while`、函数及常用内建命令，可满足公钥认证、会话命令执行和交互登录。客户端 `ssh` 尚未构建/验证。`/bin/terminal` 仅作为终端模拟器（窗口、渲染、滚动条、PTY 转发）：启动时在 PTY 中执行 `/bin/sh`（登录 shell `argv[0]` 为 `-sh`）并将键盘输入转发到 PTY，不再内置命令解析器。
 
+init 已内置轻量服务管理器：启动时加载 `/etc/services/*.service`（`[Unit]`/`[Service]`/`[Install]` 子集），支持 `ExecStart=`、`WorkingDirectory=`、`Environment=`、`User=`/`Group=`、`Type=simple`、`StandardOutput=/StandardError=console|file:`、`After=`/`Requires=`/`Wants=` 依赖排序、`Restart=no|on-failure|always`、`RestartSec=`、60 秒内最多 5 次重启限制以及停止 5 秒超时后 `SIGKILL`。`/bin/service list|status|start|stop|restart|reload|enable|disable` 通过 `/run/service` 控制服务，enable/disable 标记保存在 `/var/lib/service/`。仓库提供 `assets/services/sshd.service` 与 `assets/services/redis.service`；`make install-openssh` / `make install-redis` 会一并安装对应 unit，`make install-services` 可批量安装到 `/etc/services/`。
+
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
 ```sh
@@ -140,7 +142,7 @@ redis-server           # 直接启动 Redis 服务端
 cpm install openssh    # 安装 OpenSSH 服务端（需在 CSOS 内生成主机密钥）
 ```
 
-单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm sh font cjk sysroot openssh`。
+单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm sh service redis font cjk sysroot openssh`。
 
 #### 4.3 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
 

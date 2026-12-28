@@ -75,6 +75,7 @@ NETSTAT_DST = /bin/netstat
 HOSTS_DST  = /bin/hosts
 RESOLVCONF_DST = /bin/resolvconf
 SH_DST     = /bin/sh
+SERVICE_DST = /bin/service
 
 EDK2_DIR   = edk2
 OVMF_NEW   = $(EDK2_DIR)/Build/OvmfX64/NOOPT_VS2026/FV/OVMF.fd
@@ -206,6 +207,8 @@ REDIS_BUILD     = $(BUILD_DIR)/redis
 REDIS_PKG_STAGE = $(REDIS_BUILD)/pkg
 REDIS_SERVER_ELF = $(BUILD_DIR)/redis-server.elf
 REDIS_CLI_ELF   = $(BUILD_DIR)/redis-cli.elf
+REDIS_SERVER_DST = /bin/redis-server
+REDIS_CLI_DST   = /bin/redis-cli
 REDIS_CFLAGS    = -ffreestanding -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables -g -O2 -std=gnu11 \
                   -I$(REDIS_CSOS) -I$(REDIS_DEP_DIR)/hiredis -I$(REDIS_SRC) \
                   -I$(REDIS_DEP_DIR)/lua/src -I$(REDIS_DEP_DIR)/hdr_histogram \
@@ -303,9 +306,9 @@ USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(NOTEPAD_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) \
             $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) \
             $(PING_ELF) $(NSLOOKUP_ELF) $(DIG_ELF) $(WGET_ELF) $(IFCONFIG_ELF) \
-            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF) $(SH_ELF)
+            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF) $(SH_ELF) $(SERVICE_ELF)
 
-APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm sh
+APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm sh service redis
 INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons desktop accounts sysroot openssh
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
@@ -341,7 +344,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
         install-font install-cjk install-icons install-desktop install-ls install-cat install-rm install-mkdir \
         install-mv install-rmdir install-touch install-arp install-ping \
         install-nslookup install-dig install-wget install-ifconfig \
-        install-route install-netstat install-hosts install-resolvconf install-cpm install-sh install-accounts install-openssh \
+        install-route install-netstat install-hosts install-resolvconf install-cpm install-sh install-service install-redis install-services install-accounts install-openssh \
         tinycc-objects sqlite3 package-sqlite3 libjpeg-turbo package-libjpeg-turbo \
         zlib package-zlib libpng package-libpng redis-server redis-cli package-redis libcrypto package-openssl \
         openssh package-openssh package-binutils package-gcc cpm $(APP_NAMES) font cjk icons desktop
@@ -584,6 +587,7 @@ install-openssh: $(OPENSSH_BUILD_STAMP) $(OPENSSH_HOSTKEY_DIR)/.ready
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_AUTH) /usr/libexec/sshd-auth --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_KEYGEN) /usr/bin/ssh-keygen --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_CONFIG_SRC) /etc/ssh/sshd_config --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/services/sshd.service /etc/services/sshd.service --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp assets/ssh/var-empty /var/empty --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp assets/ssh/var-run /var/run --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_ED25519) /etc/ssh/ssh_host_ed25519_key --partition $(INIT_PART) --overwrite
@@ -592,22 +596,25 @@ install-openssh: $(OPENSSH_BUILD_STAMP) $(OPENSSH_HOSTKEY_DIR)/.ready
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_RSA).pub /etc/ssh/ssh_host_rsa_key.pub --partition $(INIT_PART) --overwrite
 	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 /usr/sbin/sshd /usr/libexec/sshd-session /usr/libexec/sshd-auth /usr/bin/ssh-keygen
 	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 600 /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 644 /etc/services/sshd.service
 
 package-openssh: $(OPENSSH_BUILD_STAMP)
 	rm -rf $(OPENSSH_PKG_STAGE)
 	mkdir -p $(OPENSSH_PKG_STAGE)/usr/sbin $(OPENSSH_PKG_STAGE)/usr/libexec $(OPENSSH_PKG_STAGE)/usr/bin \
-		$(OPENSSH_PKG_STAGE)/etc/ssh $(OPENSSH_PKG_STAGE)/var/empty $(OPENSSH_PKG_STAGE)/var/run
+		$(OPENSSH_PKG_STAGE)/etc/ssh $(OPENSSH_PKG_STAGE)/etc/services \
+		$(OPENSSH_PKG_STAGE)/var/empty $(OPENSSH_PKG_STAGE)/var/run
 	cp -f $(OPENSSH_SSHD) $(OPENSSH_PKG_STAGE)/usr/sbin/sshd
 	cp -f $(OPENSSH_SESSION) $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-session
 	cp -f $(OPENSSH_AUTH) $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-auth
 	cp -f $(OPENSSH_KEYGEN) $(OPENSSH_PKG_STAGE)/usr/bin/ssh-keygen
 	cp -f $(OPENSSH_CONFIG_SRC) $(OPENSSH_PKG_STAGE)/etc/ssh/sshd_config
+	cp -f assets/services/sshd.service $(OPENSSH_PKG_STAGE)/etc/services/sshd.service
 	cp -f assets/ssh/var-empty/README $(OPENSSH_PKG_STAGE)/var/empty/README
 	cp -f assets/ssh/var-run/README $(OPENSSH_PKG_STAGE)/var/run/README
 	chmod 755 $(OPENSSH_PKG_STAGE)/usr/sbin/sshd $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-session \
 		$(OPENSSH_PKG_STAGE)/usr/libexec/sshd-auth $(OPENSSH_PKG_STAGE)/usr/bin/ssh-keygen
-	chmod 644 $(OPENSSH_PKG_STAGE)/etc/ssh/sshd_config $(OPENSSH_PKG_STAGE)/var/empty/README \
-		$(OPENSSH_PKG_STAGE)/var/run/README
+	chmod 644 $(OPENSSH_PKG_STAGE)/etc/ssh/sshd_config $(OPENSSH_PKG_STAGE)/etc/services/sshd.service \
+		$(OPENSSH_PKG_STAGE)/var/empty/README $(OPENSSH_PKG_STAGE)/var/run/README
 	sh tools/mkpkg.sh openssh $(OPENSSH_VERSION) $(OPENSSH_PKG_STAGE) / "OpenSSH 10.6p2 server (sshd, sshd-session, sshd-auth, ssh-keygen) for CSOS x86_64"
 
 # ---- Redis ----
@@ -652,9 +659,12 @@ redis-cli: $(REDIS_CLI_ELF)
 
 package-redis: $(REDIS_SERVER_ELF) $(REDIS_CLI_ELF)
 	rm -rf $(REDIS_PKG_STAGE)
-	mkdir -p $(REDIS_PKG_STAGE)/bin
+	mkdir -p $(REDIS_PKG_STAGE)/bin $(REDIS_PKG_STAGE)/etc/services
 	cp -f $(REDIS_SERVER_ELF) $(REDIS_PKG_STAGE)/bin/redis-server
 	cp -f $(REDIS_CLI_ELF) $(REDIS_PKG_STAGE)/bin/redis-cli
+	cp -f assets/services/redis.service $(REDIS_PKG_STAGE)/etc/services/redis.service
+	chmod 755 $(REDIS_PKG_STAGE)/bin/redis-server $(REDIS_PKG_STAGE)/bin/redis-cli
+	chmod 644 $(REDIS_PKG_STAGE)/etc/services/redis.service
 	sh tools/mkpkg.sh redis $(REDIS_VERSION) $(REDIS_PKG_STAGE) / "Redis 7.2.17 (redis-server + redis-cli) for CSOS x86_64"
 
 BINUTILS_PKG_STAGE = build/toolchain/pkg-binutils
@@ -700,6 +710,29 @@ install-sh: $(SH_ELF)
 	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(SH_DST)
 	cp -f $(SH_ELF) qemu/hda-contents/sh.elf
 
+install-service: $(SERVICE_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(SERVICE_ELF) $(SERVICE_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(SERVICE_DST)
+	cp -f $(SERVICE_ELF) qemu/hda-contents/service.elf
+
+install-services:
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp assets/services/sshd.service /etc/services/sshd.service --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/services/redis.service /etc/services/redis.service --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/services/var-log/README /var/log/README --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 644 /etc/services/sshd.service /etc/services/redis.service /var/log/README
+
+install-redis: $(REDIS_SERVER_ELF) $(REDIS_CLI_ELF)
+	mkdir -p qemu/hda-contents
+	$(CSFS) $(INIT_IMG) cp $(REDIS_SERVER_ELF) $(REDIS_SERVER_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(REDIS_CLI_ELF) $(REDIS_CLI_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/services/redis.service /etc/services/redis.service --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(REDIS_SERVER_DST) $(REDIS_CLI_DST)
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 644 /etc/services/redis.service
+	cp -f $(REDIS_SERVER_ELF) qemu/hda-contents/redis-server.elf
+	cp -f $(REDIS_CLI_ELF) qemu/hda-contents/redis-cli.elf
+
 # ---- sysroot ----
 sysroot: $(SYSROOT_STAMP)
 
@@ -730,7 +763,7 @@ install-all: $(KERNEL) $(USER_ELFS) tinycc \
 	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-desktop .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
-	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf .WAIT install-cpm .WAIT install-sh \
+	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf .WAIT install-cpm .WAIT install-sh .WAIT install-service \
 	.WAIT install-accounts .WAIT install-sysroot .WAIT install-tinycc
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f $(OVMF_NEW) OVMF.fd

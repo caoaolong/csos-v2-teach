@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <abi.h>
 #include <comp_ipc.h>
+#include "service.h"
 
 static int g_spawn_listen = -1;
 static int g_spawnfd = -1;
@@ -200,19 +201,30 @@ int main()
 {
     long compositor_pid;
 
+    service_init();
+    (void)service_load_all();
     make_spawn_listener();
+    (void)service_ipc_init();
     compositor_pid = start_compositor();
+    (void)service_start_all();
 
     for (;;)
     {
         int status;
-        long pid = wait_nohang(&status);
+        long pid;
         int busy = 0;
+
+        if (service_tick() > 0)
+            busy = 1;
+        pid = wait_nohang(&status);
 
         /* pid > 0：成功回收了一个僵尸子进程，status 是退出码 */
         if (pid > 0)
         {
             busy = 1;
+
+            if (service_on_child_exit((pid_t)pid, status))
+                goto reap_done;
 
             if (status == 0)
                 log_success("INIT", "reaped pid=%ld exit=%d\n", pid, status);
@@ -243,6 +255,9 @@ int main()
                 continue;
         }
 
+reap_done:
+        if (service_poll() > 0)
+            busy = 1;
         if (spawn_service_poll() > 0)
             busy = 1;
         if (!busy)

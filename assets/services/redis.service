@@ -1,0 +1,16 @@
+[Unit]
+Description=Redis server
+
+[Service]
+Type=simple
+ExecStart=/bin/redis-server --bind 0.0.0.0 --port 6379
+WorkingDirectory=/tmp
+Environment=HOME=/tmp
+Environment=PATH=/bin:/usr/bin:/sbin:/usr/sbin
+Restart=on-failure
+RestartSec=2
+StandardOutput=console
+StandardError=console
+
+[Install]
+Enabled=yes
