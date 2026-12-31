@@ -474,6 +474,13 @@ static void spawn_prog(cs_ipc_t *self, const char *path, const char *name,
     req.req_id = ++self->spawn_req_id;
     strncpy(req.path, path, sizeof(req.path) - 1);
     strncpy(req.name, name, sizeof(req.name) - 1);
+    if (self->owner->login.has_current)
+    {
+        req.uid = self->owner->login.current_uid;
+        req.gid = self->owner->login.current_gid;
+        strncpy(req.user, self->owner->login.current_name,
+                sizeof(req.user) - 1);
+    }
     if (spawn_send(self, &req, sizeof(req)) != 0)
     {
         log_failure("COMP", "spawn request write failed\n");

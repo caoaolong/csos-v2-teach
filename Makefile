@@ -785,16 +785,19 @@ install-all: $(KERNEL) $(USER_ELFS) tinycc openssh redis-server redis-cli \
 install-init: $(INIT_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(INIT_ELF) $(INIT_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(INIT_DST)
 	cp -f $(INIT_ELF) qemu/hda-contents/init.elf
 
 install-compositor: $(COMP_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(COMP_ELF) $(COMP_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(COMP_DST)
 	cp -f $(COMP_ELF) qemu/hda-contents/compositor.elf
 
 install-explorer: $(EXPLORER_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(EXPLORER_ELF) $(EXPLORER_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(EXPLORER_DST)
 	cp -f $(EXPLORER_ELF) qemu/hda-contents/explorer.elf
 
 install-terminal: $(TERMINAL_ELF)
@@ -806,11 +809,13 @@ install-terminal: $(TERMINAL_ELF)
 install-notepad: $(NOTEPAD_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(NOTEPAD_ELF) $(NOTEPAD_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(NOTEPAD_DST)
 	cp -f $(NOTEPAD_ELF) qemu/hda-contents/notepad.elf
 
 install-settings: $(SETTINGS_ELF)
 	mkdir -p qemu/hda-contents
 	$(CSFS) $(INIT_IMG) cp $(SETTINGS_ELF) $(SETTINGS_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 $(SETTINGS_DST)
 	cp -f $(SETTINGS_ELF) qemu/hda-contents/settings.elf
 
 install-font:

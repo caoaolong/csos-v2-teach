@@ -569,6 +569,65 @@ struct cs_startmenu
 
 void cs_startmenu_init(cs_startmenu_t *self, cs_compositor_t *owner);
 
+#define LOGIN_MAX_USERS 8
+#define LOGIN_NAME_MAX 32
+#define LOGIN_PW_MAX 64
+#define LOGIN_MSG_MAX 96
+
+typedef struct cs_login_user
+{
+    char name[LOGIN_NAME_MAX];
+    char gecos[48];
+    uint32_t uid;
+    uint32_t gid;
+} cs_login_user_t;
+
+typedef struct cs_login cs_login_t;
+
+struct cs_login
+{
+    cs_compositor_t *owner;
+    int active;
+    int locked;
+    int user_count;
+    cs_login_user_t users[LOGIN_MAX_USERS];
+    int selected;
+    int hover;
+    char password[LOGIN_PW_MAX];
+    int pw_len;
+    int shift;
+    char message[LOGIN_MSG_MAX];
+    int message_kind;
+    int has_current;
+    char current_name[LOGIN_NAME_MAX];
+    uint32_t current_uid;
+    uint32_t current_gid;
+
+    uint32_t *layer_px;
+    size_t layer_cap;
+    uint32_t layer_w;
+    uint32_t layer_h;
+    int layer_valid;
+
+    uint32_t *bg_px;
+    size_t bg_cap;
+    uint32_t bg_w;
+    uint32_t bg_h;
+    int bg_valid;
+
+    void (*begin)(cs_login_t *self);
+    void (*lock_screen)(cs_login_t *self);
+    void (*logout)(cs_login_t *self);
+    int (*is_active)(cs_login_t *self);
+    void (*on_key)(cs_login_t *self, uint16_t code, int value);
+    void (*on_click)(cs_login_t *self, uint32_t x, uint32_t y);
+    void (*on_motion)(cs_login_t *self, uint32_t x, uint32_t y);
+    void (*draw_overlay)(cs_login_t *self, uint32_t *dst, uint32_t stride,
+                         uint32_t width, uint32_t height);
+};
+
+void cs_login_init(cs_login_t *self, cs_compositor_t *owner);
+
 /* 合成器服务 */
 struct cs_compositor
 {
@@ -579,6 +638,7 @@ struct cs_compositor
     cs_ipc_t ipc;
     cs_switcher_t switcher;
     cs_startmenu_t startmenu;
+    cs_login_t login;
 
     /* 输入设备 fd */
     int mouse_fd;

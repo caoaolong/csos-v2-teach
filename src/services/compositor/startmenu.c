@@ -25,6 +25,9 @@
 #define SM_T_APP_BASE 100
 #define SM_T_SHUTDOWN 200
 #define SM_T_RESTART 201
+#define SM_T_LOCK 202
+#define SM_T_LOGOUT 203
+#define SM_POWER_ROWS 4
 
 typedef struct start_app
 {
@@ -76,6 +79,42 @@ static const char g_icon_restart[] =
     "................"
     "................";
 
+static const char g_icon_lock[] =
+    "................"
+    ".....######....."
+    "....##....##...."
+    "....##....##...."
+    "....##....##...."
+    "...##########..."
+    "...##########..."
+    "...##..##..##..."
+    "...##..##..##..."
+    "...##..##..##..."
+    "...##..##..##..."
+    "...##..##..##..."
+    "...##########..."
+    "................"
+    "................"
+    "................";
+
+static const char g_icon_logout[] =
+    "................"
+    "....##.........."
+    "....##......##.."
+    "....##.......##."
+    "....##........##"
+    "....##.......##."
+    "....##......##.."
+    "....##.........."
+    "....######......"
+    "....######......"
+    "................"
+    "................"
+    "................"
+    "................"
+    "................"
+    "................";
+
 static int sscale(cs_startmenu_t *self)
 {
     return self->owner->renderer.scale < 1 ? 1 : (int)self->owner->renderer.scale;
@@ -93,7 +132,7 @@ static void panel_rect(cs_startmenu_t *self, comp_rect_t *r)
     int s = sscale(self);
     uint32_t w = SM_W * (uint32_t)s;
     uint32_t h = (SM_TOP + SM_SEARCH_H + SM_GAP + SM_NAPP * SM_ROW_H +
-                  SM_SEP_GAP + 1u + SM_SEP_GAP + 2u * SM_POWER_H +
+                  SM_SEP_GAP + 1u + SM_SEP_GAP + SM_POWER_ROWS * SM_POWER_H +
                   SM_BOTTOM) *
                  (uint32_t)s;
     uint32_t wh = work_h(self);
@@ -223,12 +262,20 @@ static int hit_target(cs_startmenu_t *self, uint32_t x, uint32_t y)
             return SM_T_APP_BASE + i;
     }
     py = power_y(self, &p);
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < SM_POWER_ROWS; i++)
     {
         uint32_t ry = py + (uint32_t)i * SM_POWER_H * (uint32_t)s;
 
         if (y >= ry && y < ry + SM_POWER_H * (uint32_t)s)
-            return i == 0 ? SM_T_SHUTDOWN : SM_T_RESTART;
+        {
+            if (i == 0)
+                return SM_T_LOCK;
+            if (i == 1)
+                return SM_T_LOGOUT;
+            if (i == 2)
+                return SM_T_RESTART;
+            return SM_T_SHUTDOWN;
+        }
     }
     return SM_T_NONE;
 }
@@ -602,15 +649,15 @@ static void rebuild_layer(cs_startmenu_t *self)
                s > 0 ? s : 1, 0, 0x00404040u, 255);
 
     py = power_y(self, &p);
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < SM_POWER_ROWS; i++)
     {
         uint32_t ry = py + (uint32_t)i * SM_POWER_H * (uint32_t)s;
         int rx = (int)p.x + SM_PAD * s;
         int rw = (int)p.w - 2 * SM_PAD * s;
         int rh = (int)(SM_POWER_H * (uint32_t)s);
-        int target = i == 0 ? SM_T_SHUTDOWN : SM_T_RESTART;
-        const char *label =
-            comp_tr(i == 0 ? STR_START_SHUTDOWN : STR_START_RESTART);
+        int target;
+        const char *label;
+        const char *icon;
         int ix = rx + 10 * s;
         int iy = (int)ry + (rh - 16 * s) / 2;
         int tx = (int)p.x + 44 * s;
@@ -618,11 +665,34 @@ static void rebuild_layer(cs_startmenu_t *self)
                                       ? (SM_POWER_H * (uint32_t)s - fh) / 2u
                                       : 0u));
 
+        if (i == 0)
+        {
+            target = SM_T_LOCK;
+            label = comp_tr(STR_START_LOCK);
+            icon = g_icon_lock;
+        }
+        else if (i == 1)
+        {
+            target = SM_T_LOGOUT;
+            label = comp_tr(STR_START_LOGOUT);
+            icon = g_icon_logout;
+        }
+        else if (i == 2)
+        {
+            target = SM_T_RESTART;
+            label = comp_tr(STR_START_RESTART);
+            icon = g_icon_restart;
+        }
+        else
+        {
+            target = SM_T_SHUTDOWN;
+            label = comp_tr(STR_START_SHUTDOWN);
+            icon = g_icon_power;
+        }
         if (self->hover == target)
             fill_round(self, rx, (int)ry, rw, rh, 4u * (uint32_t)s, 0x003A3A3Au,
                        255);
-        draw_mask(self, ix, iy, i == 0 ? g_icon_power : g_icon_restart,
-                  0x00D8D8D8u);
+        draw_mask(self, ix, iy, icon, 0x00D8D8D8u);
         draw_text(self, tx, ty, label, 0x00F3F3F3u);
     }
     (void)width;
@@ -715,6 +785,18 @@ static int startmenu_on_click(cs_startmenu_t *self, uint32_t x,
         app_id = g_apps[self->filtered[idx]].app_id;
         startmenu_close(self);
         launch_app(self, app_id);
+        return 1;
+    }
+    if (target == SM_T_LOCK)
+    {
+        startmenu_close(self);
+        self->owner->login.lock_screen(&self->owner->login);
+        return 1;
+    }
+    if (target == SM_T_LOGOUT)
+    {
+        startmenu_close(self);
+        self->owner->login.logout(&self->owner->login);
         return 1;
     }
     if (target == SM_T_SHUTDOWN)

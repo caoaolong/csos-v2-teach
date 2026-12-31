@@ -299,6 +299,28 @@ static void present_frame()
         g_compositor.renderer.render_dirty_count = 0;
         return;
     }
+    if (g_compositor.login.is_active(&g_compositor.login))
+    {
+        g_compositor.login.draw_overlay(&g_compositor.login,
+                                        g_compositor.renderer.front,
+                                        g_compositor.renderer.stride,
+                                        g_compositor.renderer.width,
+                                        g_compositor.renderer.height);
+        g_compositor.cursor.overlay(&g_compositor.cursor,
+                                    g_compositor.renderer.front,
+                                    g_compositor.renderer.stride,
+                                    g_compositor.renderer.width,
+                                    g_compositor.renderer.height,
+                                    g_compositor.renderer.cx,
+                                    g_compositor.renderer.cy);
+        g_compositor.cursor.current_rect(&g_compositor.cursor,
+                                         &g_compositor.renderer.cursor_drawn_rect);
+        g_compositor.renderer.cursor_drawn = 1;
+        g_compositor.renderer.render_dirty_count = 0;
+        (void)fbflush(0, 0, g_compositor.renderer.width,
+                      g_compositor.renderer.height);
+        return;
+    }
     /* 先只拷贝场景脏矩形；旧光标区域也从场景恢复，再叠加当前光标 */
     if (g_compositor.renderer.cursor_drawn)
     {

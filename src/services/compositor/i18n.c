@@ -46,6 +46,16 @@ static const char *const g_i18n[][2] = {
     {"Shut down", "关机"},
     {"Restart", "重启"},
     {"No match", "无匹配"},
+    {"Lock", "锁屏"},
+    {"Sign out", "注销"},
+    {"Welcome", "欢迎登录"},
+    {"Users", "用户"},
+    {"Password", "密码"},
+    {"Sign in", "登录"},
+    {"Locked", "已锁定"},
+    {"Please enter the password", "请输入密码"},
+    {"Incorrect password", "密码错误"},
+    {"Choose a user to sign in", "选择用户登录"},
 };
 
 void comp_i18n_init()
@@ -87,6 +97,7 @@ void comp_set_language(int lang)
         return;
     g_lang = lang;
     menu_close();
+    g_compositor.login.layer_valid = 0;
     g_compositor.renderer.repaint_all_composite(&g_compositor.renderer);
     g_compositor.ipc.broadcast_locale(&g_compositor.ipc, (uint8_t)g_lang);
     log_success("COMP", "language switched to %s\n",

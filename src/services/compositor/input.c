@@ -132,6 +132,66 @@ int poll_mouse(int mfd)
         return 0;
     nev = r / (long)sizeof(input_event_t);
 
+    if (g_compositor.login.is_active(&g_compositor.login))
+    {
+        for (i = 0; i < nev; i++)
+        {
+            if (mevs[i].type == INPUT_EV_REL)
+            {
+                if (mevs[i].code == INPUT_REL_X)
+                {
+                    mdx += mevs[i].value;
+                    mhave = 1;
+                }
+                else if (mevs[i].code == INPUT_REL_Y)
+                {
+                    mdy += mevs[i].value;
+                    mhave = 1;
+                }
+            }
+            else if (mevs[i].type == INPUT_EV_KEY &&
+                     mevs[i].code == INPUT_BTN_LEFT && mevs[i].value)
+            {
+                g_compositor.login.on_click(&g_compositor.login,
+                                            g_compositor.renderer.cx,
+                                            g_compositor.renderer.cy);
+            }
+            else if (mevs[i].type == INPUT_EV_SYN && mhave)
+            {
+                int sx = 0;
+                int sy = 0;
+
+                if (mdx != 0)
+                {
+                    mx_acc += mdx * MOUSE_SPEED_NUM;
+                    sx = mx_acc / MOUSE_SPEED_DEN;
+                    mx_acc -= sx * MOUSE_SPEED_DEN;
+                }
+                if (mdy != 0)
+                {
+                    my_acc += mdy * MOUSE_SPEED_NUM;
+                    sy = my_acc / MOUSE_SPEED_DEN;
+                    my_acc -= sy * MOUSE_SPEED_DEN;
+                }
+                g_compositor.renderer.cx = clamp_u32(
+                    (int)g_compositor.renderer.cx + sx,
+                    g_compositor.renderer.max_x);
+                g_compositor.renderer.cy = clamp_u32(
+                    (int)g_compositor.renderer.cy + sy,
+                    g_compositor.renderer.max_y);
+                g_compositor.renderer.dirty = 1;
+                g_compositor.login.on_motion(&g_compositor.login,
+                                             g_compositor.renderer.cx,
+                                             g_compositor.renderer.cy);
+                mdx = 0;
+                mdy = 0;
+                mhave = 0;
+            }
+        }
+        g_compositor.cursor.update(&g_compositor.cursor);
+        return 1;
+    }
+
     for (i = 0; i < nev; i++)
     {
         if (mevs[i].time_ms != 0)
@@ -789,6 +849,35 @@ int poll_keyboard(int kfd)
         return 0;
     nev = kr / (long)sizeof(input_event_t);
 
+    if (g_compositor.login.is_active(&g_compositor.login))
+    {
+        for (i = 0; i < nev; i++)
+        {
+            if (kevs[i].type != INPUT_EV_KEY)
+                continue;
+            if (kevs[i].code == INPUT_KEY_LEFTCTRL ||
+                kevs[i].code == INPUT_KEY_RIGHTCTRL)
+                g_kbd_ctrl = kevs[i].value ? 1 : 0;
+            else if (kevs[i].code == INPUT_KEY_LEFTALT ||
+                     kevs[i].code == INPUT_KEY_RIGHTALT)
+                g_kbd_alt = kevs[i].value ? 1 : 0;
+            else if (kevs[i].code == INPUT_KEY_LEFTSHIFT ||
+                     kevs[i].code == INPUT_KEY_RIGHTSHIFT)
+            {
+                int bit = kevs[i].code == INPUT_KEY_LEFTSHIFT ? 1 : 2;
+
+                if (kevs[i].value == INPUT_KEY_PRESS)
+                    g_kbd_shift_bits |= bit;
+                else if (kevs[i].value == INPUT_KEY_RELEASE)
+                    g_kbd_shift_bits &= ~bit;
+                g_kbd_shift = g_kbd_shift_bits != 0;
+            }
+            g_compositor.login.on_key(&g_compositor.login,
+                                      kevs[i].code, kevs[i].value);
+        }
+        return 1;
+    }
+
     for (i = 0; i < nev; i++)
     {
         if (kevs[i].time_ms != 0)
@@ -843,6 +932,13 @@ int poll_keyboard(int kfd)
                     if (g_compositor.switcher.active(&g_compositor.switcher))
                         g_compositor.switcher.commit(&g_compositor.switcher);
                 }
+                swallow = 1;
+                continue;
+            }
+            if (kc == INPUT_KEY_L && kv == INPUT_KEY_PRESS &&
+                g_kbd_ctrl && g_kbd_alt)
+            {
+                g_compositor.login.lock_screen(&g_compositor.login);
                 swallow = 1;
                 continue;
             }

@@ -53,7 +53,7 @@ extern "C" {
 #define COMP_SPAWN_SOCK "/run/spawn"
 
 #define COMP_SPAWN_MAGIC 0x5350574Eu /* 'SPWN' */
-#define COMP_SPAWN_VERSION 1u
+#define COMP_SPAWN_VERSION 2u
 #define COMP_SPAWN_OP 1u
 
 typedef struct spawn_req
@@ -65,6 +65,9 @@ typedef struct spawn_req
     uint32_t flags;
     char path[56]; /* 可执行文件路径，如 "/bin/terminal" */
     char name[24]; /* argv[0]，如 "terminal" */
+    uint32_t uid;  /* 登录会话用户（0=root） */
+    uint32_t gid;
+    char user[24];
 } spawn_req_t;
 
 typedef struct spawn_resp

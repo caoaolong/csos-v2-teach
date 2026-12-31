@@ -3,6 +3,7 @@
 #include <string.h>
 #include <errno.h>
 #include <abi.h>
+#include <pwd.h>
 #include <comp_ipc.h>
 #include "service.h"
 
@@ -138,10 +139,43 @@ static void handle_spawn(const spawn_req_t *req)
     {
         int fd;
         char *const argv[] = {(char *)req->name, NULL};
+        char env_user[48];
+        char env_logname[48];
+        char env_home[160];
+        const char *envp[6];
+        int envc = 0;
 
         for (fd = 3; fd < 256; fd++)
             close(fd);
-        execve(req->path, argv, NULL);
+        envp[envc++] = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+        if (req->user[0] != '\0')
+        {
+            struct passwd *pw = getpwnam(req->user);
+
+            snprintf(env_user, sizeof(env_user), "USER=%s", req->user);
+            snprintf(env_logname, sizeof(env_logname), "LOGNAME=%s",
+                     req->user);
+            envp[envc++] = env_user;
+            envp[envc++] = env_logname;
+            if (pw != NULL && pw->pw_dir != NULL && pw->pw_dir[0] != '\0')
+                snprintf(env_home, sizeof(env_home), "HOME=%s", pw->pw_dir);
+            else
+                snprintf(env_home, sizeof(env_home), "HOME=/");
+            envp[envc++] = env_home;
+        }
+        envp[envc] = NULL;
+        if (req->user[0] != '\0')
+        {
+            (void)initgroups(req->user, (gid_t)req->gid);
+            if (setgid((gid_t)req->gid) != 0 ||
+                setuid((uid_t)req->uid) != 0)
+            {
+                log_failure("INIT", "spawn %s switch user %s failed errno=%d\n",
+                            req->path, req->user, errno);
+                exit(1);
+            }
+        }
+        execve(req->path, argv, (char *const *)envp);
         log_failure("INIT", "execve %s failed\n", req->path);
         exit(1);
     }

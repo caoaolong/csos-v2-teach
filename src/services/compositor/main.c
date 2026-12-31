@@ -5,6 +5,7 @@
 #include "ime.h"
 #include "tfont.h"
 #include <stdio.h>
+#include <signal.h>
 #include <unistd.h>
 #include <poll.h>
 #include <fbinfo.h>
@@ -95,12 +96,15 @@ static int compositor_init(cs_compositor_t *self)
     long n;
     uint32_t *px;
 
+    /* 客户端异常断开时写 socket 不能把整个合成器带走 */
+    (void)signal(SIGPIPE, SIG_IGN);
     cs_desktop_init(&self->desktop);
     cs_renderer_init(&self->renderer, self);
     cs_cursor_init(&self->cursor, self);
     cs_ipc_init(&self->ipc, self);
     cs_switcher_init(&self->switcher, self);
     cs_startmenu_init(&self->startmenu, self);
+    cs_login_init(&self->login, self);
     comp_i18n_init();
     ime_init(g_lang ? 1 : 0);
 
@@ -167,6 +171,7 @@ static int compositor_init(cs_compositor_t *self)
         self->fatal(self, "font: vector font unavailable");
     (void)app_icons_load(CSOS_APP_ICONS_PATH);
     self->desktop.init(&self->desktop, self->renderer.width, self->renderer.height);
+    self->login.begin(&self->login);
     log_success("COMP", "input ready %ux%u, waiting client\n",
                 self->renderer.width, self->renderer.height);
 

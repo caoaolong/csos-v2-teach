@@ -145,6 +145,8 @@ groupdel group
 
 `make install` 会把 `assets/shadow`、`assets/users/root` 与 `assets/users/home/csos` 安装到根盘（`/etc/shadow` 权限 `0600`）。
 
+桌面登录界面由 compositor 的全屏模态 overlay 实现（`src/services/compositor/login.c`）：启动后先显示用户列表与密码输入框（用户来自 `/etc/passwd`，默认选中 `csos`，可点击用户或按 Tab/方向键切换，Enter 或点击“登录”提交），密码经 `userdb_check_login()` 校验并提示错误。登录会话通过 `spawn_req_t` 把用户名、uid、gid 传给 init，init 在启动 explorer/terminal/notepad/settings 前设置 `USER`/`LOGNAME`/`HOME`、附加组并执行 `setgid`/`setuid`，因此终端内 `id` 显示当前登录用户。开始菜单底部提供“锁屏”和“注销”入口，桌面下也可按 `Ctrl+Alt+L` 锁屏；锁屏时登录层拦截鼠标与键盘事件，验证成功后恢复原桌面；注销会关闭当前所有窗口并在返回登录界面前清除会话用户。
+
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
 ```sh

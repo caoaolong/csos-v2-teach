@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <signal.h>
+#include <pwd.h>
 #include <pty.h>
 
 static int g_shell_pid = -1;
@@ -60,7 +61,11 @@ static void shell_setup_env(void)
     if (path == NULL || path[0] == '\0')
         setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
     if (getenv("HOME") == NULL)
-        setenv("HOME", "/", 1);
+    {
+        struct passwd *pw = getpwuid(getuid());
+
+        setenv("HOME", pw != NULL && pw->pw_dir != NULL ? pw->pw_dir : "/", 1);
+    }
     if (getenv("TERM") == NULL)
         setenv("TERM", "ansi", 1);
     setenv("SHELL", "/bin/sh", 1);

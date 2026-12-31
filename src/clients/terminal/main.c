@@ -1,6 +1,7 @@
 #include "terminal.h"
 #include <stdio.h>
 #include <errno.h>
+#include <signal.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -25,6 +26,7 @@ static void sync_cursor(void)
 
 int main()
 {
+    (void)signal(SIGPIPE, SIG_IGN);
     if (terminal_handshake() != 0)
     {
         exit(1);
