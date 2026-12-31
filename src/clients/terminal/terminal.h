@@ -42,10 +42,12 @@ extern int g_my;
 extern uint32_t g_mbuttons;
 extern uint32_t g_focused;
 
-extern uint32_t g_attr[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
+#define ANSI_MAX_PARAMS 16
+
+extern uint64_t g_attr[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
 extern uint32_t g_ansi_fg;
 extern int g_ansi_st;
-extern int g_ansi_params[8];
+extern int g_ansi_params[ANSI_MAX_PARAMS];
 extern int g_ansi_n;
 
 extern bool g_cursor_on;

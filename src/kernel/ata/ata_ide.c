@@ -38,6 +38,10 @@
 #define CMD_FLUSH 0xE7u
 #define CMD_FLUSH_EXT 0xEAu
 #define CMD_IDENTIFY 0xECu
+#define CMD_PACKET 0xA0u
+
+#define ATAPI_SECTOR_SIZE 2048u
+#define ATAPI_MAX_BYTE_COUNT 0xFFFEu
 
 #define CLAMP_MAX_SECTORS 256u
 #define IDE_TIMEOUT 1000000
@@ -53,6 +57,10 @@ typedef struct ide_drive
     int atapi;
     int lba48;
     uint64_t sectors;
+    uint64_t cd_blocks;
+    uint32_t cd_cache_lba;
+    int cd_cache_valid;
+    uint8_t cd_cache[ATAPI_SECTOR_SIZE];
     char model[41];
     uint16_t io;
     uint16_t ctrl;
@@ -196,6 +204,138 @@ static int ide_read_chunk(ide_drive_t *d, uint64_t lba, uint32_t n, void *buf)
             return rc;
         ide_insw(REG_DATA(io), p, ATA_SECTOR_SIZE / 2);
         p += ATA_SECTOR_SIZE / 2;
+    }
+    return 0;
+}
+
+static int atapi_packet(ide_drive_t *d, const uint8_t *cdb, void *buf, uint32_t len)
+{
+    uint16_t io = d->io;
+    uint16_t pkt[6];
+    uint8_t *out = (uint8_t *)buf;
+    uint32_t done = 0;
+    int i, rc;
+
+    for (i = 0; i < 6; i++)
+        pkt[i] = (uint16_t)((uint16_t)cdb[i * 2] |
+                            ((uint16_t)cdb[i * 2 + 1] << 8));
+
+    rc = ide_wait_not_busy(io);
+    if (rc != 0)
+        return rc;
+
+    outb(REG_DRIVE(io), (uint8_t)(0xE0 | (d->slave << 4)));
+    ide_delay400ns(d->ctrl);
+    outb(REG_FEAT(io), 0);
+    outb(REG_COUNT(io), 0);
+    outb(REG_LBA_LO(io), 0);
+    outb(REG_LBA_MID(io), (uint8_t)(ATAPI_MAX_BYTE_COUNT & 0xFF));
+    outb(REG_LBA_HI(io), (uint8_t)(ATAPI_MAX_BYTE_COUNT >> 8));
+    outb(REG_CMD(io), CMD_PACKET);
+
+    rc = ide_wait_drq(io);
+    if (rc != 0)
+        return rc;
+    ide_outsw(REG_DATA(io), pkt, 6);
+
+    while (done < len)
+    {
+        uint32_t byte_count;
+        uint32_t words;
+
+        rc = ide_wait_drq(io);
+        if (rc != 0)
+            return rc;
+        byte_count = (uint32_t)inb(REG_LBA_MID(io)) |
+                     ((uint32_t)inb(REG_LBA_HI(io)) << 8);
+        if (byte_count == 0 || byte_count > len - done)
+            byte_count = len - done;
+        words = byte_count / 2;
+        if (words == 0)
+            return ATA_ERR_IO;
+        ide_insw(REG_DATA(io), (uint16_t *)(void *)(out + done), words);
+        done += words * 2;
+    }
+
+    rc = ide_wait_not_busy(io);
+    if (rc != 0)
+        return rc;
+    if (inb(REG_STATUS(io)) & (ST_ERR | ST_DF))
+        return ATA_ERR_IO;
+    return 0;
+}
+
+static int atapi_read_capacity(ide_drive_t *d)
+{
+    uint8_t cdb[12];
+    uint8_t cap[8];
+    uint32_t last;
+    uint32_t block_len;
+    int rc;
+
+    kernel_memset(cdb, 0, (uint32_t)sizeof(cdb));
+    cdb[0] = 0x25; /* READ CAPACITY(10) */
+    rc = atapi_packet(d, cdb, cap, (uint32_t)sizeof(cap));
+    if (rc != 0)
+        return rc;
+    last = ((uint32_t)cap[0] << 24) | ((uint32_t)cap[1] << 16) |
+           ((uint32_t)cap[2] << 8) | (uint32_t)cap[3];
+    block_len = ((uint32_t)cap[4] << 24) | ((uint32_t)cap[5] << 16) |
+                ((uint32_t)cap[6] << 8) | (uint32_t)cap[7];
+    if (block_len != ATAPI_SECTOR_SIZE)
+        return ATA_ERR_NODEV;
+    d->cd_blocks = (uint64_t)last + 1;
+    d->cd_cache_valid = 0;
+    return 0;
+}
+
+static int atapi_read_block(ide_drive_t *d, uint32_t lba, void *buf)
+{
+    uint8_t cdb[12];
+
+    kernel_memset(cdb, 0, (uint32_t)sizeof(cdb));
+    cdb[0] = 0x28; /* READ(10) */
+    cdb[2] = (uint8_t)(lba >> 24);
+    cdb[3] = (uint8_t)(lba >> 16);
+    cdb[4] = (uint8_t)(lba >> 8);
+    cdb[5] = (uint8_t)lba;
+    cdb[8] = 1; /* one 2048-byte block */
+    return atapi_packet(d, cdb, buf, ATAPI_SECTOR_SIZE);
+}
+
+static int atapi_read_sectors(ide_drive_t *d, uint64_t lba, uint32_t n, void *buf)
+{
+    uint8_t *p = (uint8_t *)buf;
+    const uint32_t per_block = ATAPI_SECTOR_SIZE / ATA_SECTOR_SIZE;
+
+    while (n > 0)
+    {
+        uint64_t block = lba / per_block;
+        uint32_t off = (uint32_t)(lba % per_block) * ATA_SECTOR_SIZE;
+        uint32_t bytes = ATAPI_SECTOR_SIZE - off;
+        uint32_t take;
+        int rc;
+
+        if (block >= d->cd_blocks)
+            return ATA_ERR_INVAL;
+        if (bytes > n * ATA_SECTOR_SIZE)
+            bytes = n * ATA_SECTOR_SIZE;
+        if (!d->cd_cache_valid || d->cd_cache_lba != (uint32_t)block)
+        {
+            rc = atapi_read_block(d, (uint32_t)block, d->cd_cache);
+            if (rc != 0)
+            {
+                d->cd_cache_valid = 0;
+                return rc;
+            }
+            d->cd_cache_lba = (uint32_t)block;
+            d->cd_cache_valid = 1;
+        }
+        kernel_memcpy(p, d->cd_cache + off, bytes);
+        take = bytes / ATA_SECTOR_SIZE;
+        p += bytes;
+        lba += take;
+        n -= take;
     }
     return 0;
 }
@@ -393,7 +533,22 @@ static int ide_init()
             }
             else if (rc == 0 && d->present && d->atapi)
             {
-                log_failure("ATA-IDE", "drive=%d ATAPI skipped\n", bus * 2 + s);
+                if (atapi_read_capacity(d) == 0 && d->cd_blocks != 0)
+                {
+                    log_success("ATA-IDE", "drive=%d %s %s ATAPI CD-ROM blocks=%llu\n",
+                                bus * 2 + s,
+                                bus == 0 ? "primary" : "secondary",
+                                s == 0 ? "master" : "slave",
+                                d->cd_blocks);
+                    if (g_boot_drive == ATA_NO_BOOT_DRIVE)
+                        g_boot_drive = (uint8_t)(bus * 2 + s);
+                    found++;
+                }
+                else
+                {
+                    log_failure("ATA-IDE", "drive=%d ATAPI no media\n", bus * 2 + s);
+                    d->present = 0;
+                }
             }
         }
     }
@@ -410,7 +565,8 @@ static int ide_init()
     return 0;
 }
 
-static int ide_check(uint8_t drive, uint64_t lba, uint32_t sectors, const void *buf, ide_drive_t **out)
+static int ide_check(uint8_t drive, uint64_t lba, uint32_t sectors, const void *buf,
+                     ide_drive_t **out, int writing)
 {
     ide_drive_t *d;
 
@@ -419,8 +575,19 @@ static int ide_check(uint8_t drive, uint64_t lba, uint32_t sectors, const void *
     if (drive >= ATA_MAX_DRIVES)
         return ATA_ERR_INVAL;
     d = &g_drives[drive];
-    if (!g_ide_ready || !d->present || d->atapi)
+    if (!g_ide_ready || !d->present)
         return ATA_ERR_NODEV;
+    if (d->atapi)
+    {
+        uint64_t cap = d->cd_blocks * (ATAPI_SECTOR_SIZE / ATA_SECTOR_SIZE);
+
+        if (writing || d->cd_blocks == 0)
+            return ATA_ERR_NODEV;
+        if (lba >= cap || (uint64_t)sectors > cap - lba)
+            return ATA_ERR_INVAL;
+        *out = d;
+        return 0;
+    }
     if (lba >= d->sectors || (uint64_t)sectors > d->sectors - lba)
         return ATA_ERR_INVAL;
     if (!d->lba48 && (lba + (uint64_t)sectors) > 0x0FFFFFFFULL)
@@ -436,11 +603,17 @@ static int ide_read_sectors(uint8_t drive, uint64_t lba, uint32_t sectors, void 
     uint64_t flags;
     int rc;
 
-    rc = ide_check(drive, lba, sectors, buf, &d);
+    rc = ide_check(drive, lba, sectors, buf, &d, 0);
     if (rc != 0)
         return rc;
 
     flags = spin_lock_irqsave(&g_ide_lock);
+    if (d->atapi)
+    {
+        rc = atapi_read_sectors(d, lba, sectors, buf);
+        spin_unlock_irqrestore(&g_ide_lock, flags);
+        return rc;
+    }
     while (sectors > 0)
     {
         uint32_t n = sectors > CLAMP_MAX_SECTORS ? CLAMP_MAX_SECTORS : sectors;
@@ -463,7 +636,7 @@ static int ide_write_sectors(uint8_t drive, uint64_t lba, uint32_t sectors, cons
     uint64_t flags;
     int rc;
 
-    rc = ide_check(drive, lba, sectors, buf, &d);
+    rc = ide_check(drive, lba, sectors, buf, &d, 1);
     if (rc != 0)
         return rc;
 
@@ -494,8 +667,10 @@ static int ide_flush(uint8_t drive)
     if (drive >= ATA_MAX_DRIVES)
         return ATA_ERR_INVAL;
     d = &g_drives[drive];
-    if (!g_ide_ready || !d->present || d->atapi)
+    if (!g_ide_ready || !d->present)
         return ATA_ERR_NODEV;
+    if (d->atapi)
+        return 0;
 
     flags = spin_lock_irqsave(&g_ide_lock);
     rc = ide_flush_drive(d);
@@ -507,8 +682,10 @@ static uint64_t ide_drive_sectors(uint8_t drive)
 {
     if (drive >= ATA_MAX_DRIVES)
         return 0;
-    if (!g_drives[drive].present || g_drives[drive].atapi)
+    if (!g_drives[drive].present)
         return 0;
+    if (g_drives[drive].atapi)
+        return g_drives[drive].cd_blocks * (ATAPI_SECTOR_SIZE / ATA_SECTOR_SIZE);
     return g_drives[drive].sectors;
 }
 

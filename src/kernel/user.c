@@ -666,6 +666,8 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
 {
     elf_image_t eimg;
     uint64_t *stack_phys;
+    vfs_stat_info_t st;
+    int have_st;
 
     if (kpath == NULL || kpath[0] == '\0' || entry_out == NULL || rsp_out == NULL)
         return -1;
@@ -675,10 +677,31 @@ int user_exec_replace(const char *kpath, char *const kargv[], int kargc,
         return -1;
     if (exec_args_fit(kargv, kargc, kenvp, kenvc) != 0)
         return -1;
+    if (vfs_access(kpath, VFS_ACCESS_X_OK) != VFS_OK)
+        return -1;
+    have_st = (vfs_stat_info(kpath, &st) == VFS_OK);
     if (elf_image_open(kpath, &eimg) != 0)
         return -1;
 
     log_success("USER", "exec '%s'\n", kpath);
+    if (have_st)
+    {
+        task_t *cur = sched_current();
+
+        if (cur != NULL)
+        {
+            if ((st.mode & VFS_S_ISUID) != 0)
+            {
+                cur->euid = st.uid;
+                cur->suid = st.uid;
+            }
+            if ((st.mode & VFS_S_ISGID) != 0)
+            {
+                cur->egid = st.gid;
+                cur->sgid = st.gid;
+            }
+        }
+    }
     user_mmap_release(sched_current());
     unmap_user_range(USER_IMAGE_BASE, USER_IMAGE_END);
     vmm_clear_user_high(sched_current()->pgdir);

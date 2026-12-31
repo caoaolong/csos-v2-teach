@@ -17,6 +17,33 @@
 #ifndef IPPROTO_TCP
 #define IPPROTO_TCP 6
 #endif
+#ifndef IN_LOOPBACKNET
+#define IN_LOOPBACKNET 127
+#endif
+#ifndef IN6_IS_ADDR_UNSPECIFIED
+#define IN6_IS_ADDR_UNSPECIFIED(a) \
+    (((const uint32_t *)(const void *)(a))[0] == 0 && \
+     ((const uint32_t *)(const void *)(a))[1] == 0 && \
+     ((const uint32_t *)(const void *)(a))[2] == 0 && \
+     ((const uint32_t *)(const void *)(a))[3] == 0)
+#define IN6_IS_ADDR_LOOPBACK(a) \
+    (((const uint32_t *)(const void *)(a))[0] == 0 && \
+     ((const uint32_t *)(const void *)(a))[1] == 0 && \
+     ((const uint32_t *)(const void *)(a))[2] == 0 && \
+     ((const uint32_t *)(const void *)(a))[3] == htonl(1))
+#define IN6_IS_ADDR_LINKLOCAL(a) \
+    ((((const uint8_t *)(const void *)(a))[0] == 0xfe) && \
+     ((((const uint8_t *)(const void *)(a))[1] & 0xc0) == 0x80))
+#define IN6_IS_ADDR_SITELOCAL(a) \
+    ((((const uint8_t *)(const void *)(a))[0] == 0xfe) && \
+     ((((const uint8_t *)(const void *)(a))[1] & 0xc0) == 0xc0))
+#define IN6_IS_ADDR_MULTICAST(a) \
+    (((const uint8_t *)(const void *)(a))[0] == 0xff)
+#define IN6_IS_ADDR_V4MAPPED(a) \
+    (((const uint32_t *)(const void *)(a))[0] == 0 && \
+     ((const uint32_t *)(const void *)(a))[1] == 0 && \
+     ((const uint32_t *)(const void *)(a))[2] == htonl(0x0000ffff))
+#endif
 #ifndef IPPROTO_UDP
 #define IPPROTO_UDP 17
 #endif

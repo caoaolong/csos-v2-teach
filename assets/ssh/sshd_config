@@ -6,7 +6,8 @@ ListenAddress 0.0.0.0
 HostKey /etc/ssh/ssh_host_ed25519_key
 HostKey /etc/ssh/ssh_host_rsa_key
 
-PidFile /var/run/sshd.pid
+# 服务管理器负责跟踪进程，且只读根（ISO 启动）上 /var/run 不可写
+PidFile none
 PermitRootLogin prohibit-password
 PubkeyAuthentication yes
 PasswordAuthentication no

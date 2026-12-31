@@ -57,7 +57,7 @@ make clean      # 清理 build/
 用户程序编译与系统文件安装都在统一 `Makefile` 中，通过独立目标完成：
 
 ```bash
-make install            # 重建并安装全部应用/字体/TinyCC，并安装 sysroot 与启动盘文件
+make install            # 重建并安装全部应用/字体/TinyCC/OpenSSH/Redis 服务，并安装 sysroot 与启动盘文件
 make install ls         # 只重建并安装一个应用（也支持 make install APP=ls）
 make install tinycc     # 只构建并安装 TinyCC
 make install cpm        # 构建并安装 cpm 包管理器（默认使用 OSS 源）
@@ -70,15 +70,18 @@ make redis-cli          # 构建 Redis 7.2.17 客户端 build/redis-cli.elf
 make package-redis      # 把 redis-server 与 redis-cli 发布为 redis 包
 make libcrypto          # 构建 OpenSSL 3.5.9 libcrypto 静态库 build/lib/libcrypto.a
 make package-openssl    # 把 libcrypto.a 与 OpenSSL 头文件发布为 openssl 包
-make openssh            # 构建 OpenSSH 10.6p2 服务端（sshd/sshd-session/sshd-auth/ssh-keygen）
-make install-openssh    # 安装 OpenSSH、默认配置、主机密钥与 /var/empty 到根盘
-make package-openssh    # 把 OpenSSH 服务端与默认配置发布为 openssh 包
+make openssh            # 构建 OpenSSH 10.6p2 服务端与客户端（sshd/sshd-session/sshd-auth/ssh-keygen/ssh/scp）
+make install-openssh    # 安装 OpenSSH 服务端/客户端、默认配置、主机密钥与 /var/empty 到根盘
+make package-openssh    # 把 OpenSSH 服务端/客户端与默认配置发布为 openssh 包
+make iso                # 生成可 UEFI 启动的 CSOS 系统镜像 build/csos.iso
 ```
 
 `make install` 会把所需文件拷贝到两个位置：
 
-- `qemu/DEXT4.img` 第 1 分区（ext4 根文件系统）：`/sbin/init`、`/sbin/compositor`、`/bin/terminal`、`/bin/explorer`、`/bin/settings`?`/bin/notepad`、`/bin/sh`、`/bin/ls` 等命令、`/fonts/*`，以及 sysroot `/usr/include`、`/usr/lib`；
+- `qemu/DEXT4.img` 第 1 分区（ext4 根文件系统）：`/sbin/init`、`/sbin/compositor`、`/bin/terminal`、`/bin/explorer`、`/bin/settings`?`/bin/notepad`、`/bin/sh`、`/bin/ls` 等命令、用户管理命令（`id`/`whoami`/`groups`/`su`/`passwd`/`useradd`/`userdel`/`groupadd`/`groupdel`/`usermod`）、`/etc/passwd`/`/etc/group`/`/etc/shadow`、`/root` 与 `/home/csos`、`/fonts/*`，OpenSSH 服务端与主机密钥、Redis 服务端/客户端、`/etc/services/*.service` 单元、`/var/log` 等目录，以及 sysroot `/usr/include`、`/usr/lib`；
 - `qemu/hda-contents`（UEFI 启动的 FAT 盘）：`OVMF.fd`、`EFI/BOOT/BOOTX64.EFI`、`kernel.elf` 以及各用户程序 ELF。
+
+默认安装会启用 `sshd` 与 `redis` 两个服务单元（`[Install] Enabled=yes`），系统启动时由 `init` 的服务管理器自动拉起。
 
 TinyCC 源码位于 `third_party/tinycc`，`make install tinycc` 会交叉构建并安装：
 
@@ -98,7 +101,7 @@ SQLite（3.55.0 amalgamation）源码位于 `third_party/sqlite`，原样编译�
 - `make package-libjpeg-turbo`：把 libjpeg-turbo 3.2.2 的头文件和静态库打包为 `libjpeg-turbo`（安装到 `/usr/include`、`/usr/lib/libjpeg.a`）；
 - `make package-zlib`：把 zlib 1.3.2 的头文件和静态库打包为 `zlib`（安装到 `/usr/include`、`/usr/lib/libz.a`）；
 - `make package-libpng`：把 libpng 1.6.59 的头文件和静态库打包为 `libpng`（安装到 `/usr/include`、`/usr/lib/libpng.a`，运行时/链接时需要同时安装 `zlib` 包）；
-- `make package-openssh`：把 OpenSSH 10.6p2 服务端 `sshd`/`sshd-session`/`sshd-auth`/`ssh-keygen`、默认 `sshd_config` 以及 `/var/empty`、`/var/run` 目录打包为 `openssh`（不包含主机密钥）。
+- `make package-openssh`：把 OpenSSH 10.6p2 服务端/客户端 `sshd`/`sshd-session`/`sshd-auth`/`ssh-keygen`/`ssh`/`scp`、默认 `sshd_config` 以及 `/var/empty`、`/var/run` 目录打包为 `openssh`（不包含主机密钥）。
 
 Redis 7.2.17 源码位于 `third_party/redis`，CSOS 兼容层位于 `third_party/redis/csos`（最小 pthread 无操作桩、`epoll` 到 `poll` 的适配、`poll`/`select`/`iovec`/`inet_*`/`termios`/`glob`/`dlfcn` 等补齐，以及 Redis 单线程静态构建配置）。为适配 CSOS，Redis 服务端默认只监听 IPv4 `0.0.0.0:6379` 并关闭 `protected-mode`，可直接运行：
 
@@ -112,9 +115,9 @@ redis-cli -h <redis-host> -p 6379 PING    # 客户端连接测试
 
 OpenSSL 3.5.9 源码位于 `third_party/openssl`，CSOS 兼容配置位于 `third_party/openssl/csos`。当前仅交叉构建静态 `libcrypto.a`（`no-shared no-dso no-threads no-asm no-apps no-tests no-legacy` 等裁剪配置），不构建 `libssl.a` 和命令行 `openssl`；内核新增 `/dev/random`、`/dev/urandom` 字符设备供 OpenSSL 熵源使用。`make package-openssl` 发布目录包 `openssl`（`/usr/include/openssl/*.h`、`/usr/lib/libcrypto.a`），可由 OpenSSH 等程序以 `-lcrypto` 静态链接。
 
-OpenSSH 10.6p2 源码位于 `third_party/openssh`，通过 `tools/configure-openssh.sh` 在 `build/openssh` 外部构建，静态链接 OpenSSL 3.5.9 `libcrypto.a`；当前构建服务端组件 `sshd`、`sshd-session`、`sshd-auth`、`ssh-keygen`，保留标准 privilege separation（privsep 用户 `sshd`、chroot 目录 `/var/empty`），关闭 zlib/PAM/SELinux/audit/libedit/ldns/pkcs11/security-key/lastlog/utmp/wtmp/shadow 等非必需特性。对应内核/用户态基础设施包括 AF_UNIX 流式套接字与 `SCM_RIGHTS`、任务凭证与 `chroot`、`/etc/passwd` 与 `/etc/group` NSS、VFS 权限/属主/umask、`poll`/`select`/`ppoll` 等待、IPv4 TCP 与 POSIX 兼容接口。
+OpenSSH 10.6p2 源码位于 `third_party/openssh`，通过 `tools/configure-openssh.sh` 在 `build/openssh` 外部构建，静态链接 OpenSSL 3.5.9 `libcrypto.a`；当前构建服务端与客户端组件 `sshd`、`sshd-session`、`sshd-auth`、`ssh-keygen`、`ssh`、`scp`，保留标准 privilege separation（privsep 用户 `sshd`、chroot 目录 `/var/empty`），关闭 zlib/PAM/SELinux/audit/libedit/ldns/pkcs11/security-key/lastlog/utmp/wtmp/shadow 等非必需特性。对应内核/用户态基础设施包括 AF_UNIX 流式套接字与 `SCM_RIGHTS`、任务凭证与 `chroot`、`/etc/passwd` 与 `/etc/group` NSS、VFS 权限/属主/umask、`poll`/`select`/`ppoll` 等待、`getifaddrs`/`freeifaddrs`、IPv4 TCP 与 POSIX 兼容接口。
 
-`make install-openssh` 会把 `sshd` 安装到 `/usr/sbin/sshd`，`sshd-session`/`sshd-auth` 安装到 `/usr/libexec`，`ssh-keygen` 安装到 `/usr/bin`，同时写入默认 `/etc/ssh/sshd_config`、`/var/empty`、`/var/run`，并在宿主机用 `ssh-keygen` 生成测试用主机密钥（`build/openssh/hostkeys`）后安装到 `/etc/ssh/`，最后修正可执行位与私钥权限。`make package-openssh` 发布目录包 `openssh`，包含上述服务端程序、默认配置和 `/var/empty`、`/var/run` 占位目录，不包含主机密钥；通过 `cpm` 安装后，可在 CSOS 内执行：
+`make install-openssh` 会把 `sshd` 安装到 `/usr/sbin/sshd`，`sshd-session`/`sshd-auth` 安装到 `/usr/libexec`，`ssh-keygen`/`ssh`/`scp` 安装到 `/usr/bin`，同时写入默认 `/etc/ssh/sshd_config`、`/var/empty`、`/var/run`，并在宿主机用 `ssh-keygen` 生成测试用主机密钥（`build/openssh/hostkeys`）后安装到 `/etc/ssh/`，最后修正可执行位与私钥权限。`make package-openssh` 发布目录包 `openssh`，包含上述服务端/客户端程序、默认配置和 `/var/empty`、`/var/run` 占位目录，不包含主机密钥；通过 `cpm` 安装后，可在 CSOS 内执行：
 
 ```sh
 ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N ""
@@ -122,9 +125,25 @@ ssh-keygen -t rsa -b 3072 -f /etc/ssh/ssh_host_rsa_key -N ""
 /usr/sbin/sshd -D -e
 ```
 
-默认配置仅启用公钥认证（禁用密码与键盘交互认证），root 需配置 `/root/.ssh/authorized_keys`。OpenSSH 的 `allowed_user()` 会检查用户 shell 是否存在且可执行，`/bin/sh` 已随根盘安装（`make install sh`），支持 `-c`、脚本文件、交互输入、管道/重定向、变量/算术展开、`if`/`for`/`while`、函数及常用内建命令，可满足公钥认证、会话命令执行和交互登录。客户端 `ssh` 尚未构建/验证。`/bin/terminal` 仅作为终端模拟器（窗口、渲染、滚动条、PTY 转发）：启动时在 PTY 中执行 `/bin/sh`（登录 shell `argv[0]` 为 `-sh`）并将键盘输入转发到 PTY，不再内置命令解析器。
+默认配置仅启用公钥认证（禁用密码与键盘交互认证），root 需配置 `/root/.ssh/authorized_keys`。OpenSSH 的 `allowed_user()` 会检查用户 shell 是否存在且可执行，`/bin/sh` 已随根盘安装（`make install sh`），支持 `-c`、脚本文件、交互输入、管道/重定向、变量/算术展开、`if`/`for`/`while`/函数及常用内建命令；`echo -e`、`printf`（含 `\e`、`\033`、`\x1b`、八进制/Unicode 转义与 `%b`）、`$'...'` ANSI-C 引用和 `PS1`/`PS2` 提示符均支持 ANSI 转义序列，可满足公钥认证、会话命令执行和交互登录。客户端 `ssh` 与 `scp` 已构建并验证：支持公钥认证执行远程命令及 `scp -O` 传统协议文件传输（默认 SFTP 模式需要服务端 `sftp-server`，当前未打包，建议使用 `scp -O`）。`/bin/terminal` 仅作为终端模拟器（窗口、渲染、滚动条、PTY 转发）：启动时在 PTY 中执行 `/bin/sh`（登录 shell `argv[0]` 为 `-sh`）并将键盘输入转发到 PTY，不再内置命令解析器。
 
-init 已内置轻量服务管理器：启动时加载 `/etc/services/*.service`（`[Unit]`/`[Service]`/`[Install]` 子集），支持 `ExecStart=`、`WorkingDirectory=`、`Environment=`、`User=`/`Group=`、`Type=simple`、`StandardOutput=/StandardError=console|file:`、`After=`/`Requires=`/`Wants=` 依赖排序、`Restart=no|on-failure|always`、`RestartSec=`、60 秒内最多 5 次重启限制以及停止 5 秒超时后 `SIGKILL`。`/bin/service list|status|start|stop|restart|reload|enable|disable` 通过 `/run/service` 控制服务，enable/disable 标记保存在 `/var/lib/service/`。仓库提供 `assets/services/sshd.service` 与 `assets/services/redis.service`；`make install-openssh` / `make install-redis` 会一并安装对应 unit，`make install-services` 可批量安装到 `/etc/services/`。
+init 已内置轻量服务管理器：启动时加载 `/etc/services/*.service`（`[Unit]`/`[Service]`/`[Install]` 子集），支持 `ExecStart=`、`WorkingDirectory=`、`Environment=`、`User=`/`Group=`、`Type=simple`、`StandardOutput=/StandardError=console|file:`、`After=`/`Requires=`/`Wants=` 依赖排序、`Restart=no|on-failure|always`、`RestartSec=`、60 秒内最多 5 次重启限制以及停止 5 秒超时后 `SIGKILL`。`/bin/service list|status|start|stop|restart|reload|enable|disable` 通过 `/run/service` 控制服务，enable/disable 标记保存在 `/var/lib/service/`。仓库提供 `assets/services/sshd.service` 与 `assets/services/redis.service`；默认 `make install` 与 `make iso` 已包含 OpenSSH/Redis 程序及这两个 unit 并随系统自动启动，`make install-services` 仍可单独重装 unit 到 `/etc/services/`。
+
+用户系统包含 `/etc/passwd`、`/etc/group` 与 `/etc/shadow`：密码使用带盐 SHA-256 迭代哈希（`$csos$4096$...`）保存，默认账号 `root`（密码 `root`）与 `csos`（密码 `csos`），`sshd`/`nobody` 为锁定账号。内核在执行带 `S_ISUID`/`S_ISGID` 位的程序时设置对应 euid/egid，`su` 与 `passwd` 以 `4755` 安装；常用命令：
+
+```sh
+id [user]                 # 显示 uid/gid/附加组
+whoami / groups [user]    # 当前用户与所属组
+su [-l] [-c command] [user]
+passwd [user]             # 修改自己的密码；root 可修改任意用户
+useradd [-u uid] [-g gid] [-G groups] [-d home] [-s shell] [-c gecos] name
+userdel [-r] user
+usermod [-aG groups] [-G groups] [-d home] [-s shell] [-c gecos] [-g gid] [-u uid] [-l newname] user
+groupadd [-g gid] group
+groupdel group
+```
+
+`make install` 会把 `assets/shadow`、`assets/users/root` 与 `assets/users/home/csos` 安装到根盘（`/etc/shadow` 权限 `0600`）。
 
 CSOS 内的包管理器 `cpm`（`src/cmd/cpm.c`）默认从 OSS 仓库 `https://csos-v2.oss-cn-beijing.aliyuncs.com/csos/packages` 安装软件包（可用 `CPM_REPO` 或 `/etc/cpm.conf` 的 `repo=<目录|URL>` 覆盖仓库地址）：
 
@@ -142,7 +161,7 @@ redis-server           # 直接启动 Redis 服务端
 cpm install openssh    # 安装 OpenSSH 服务端（需在 CSOS 内生成主机密钥）
 ```
 
-单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm sh service redis font cjk sysroot openssh`。
+单个应用安装会同时更新 `DEXT4.img` 中对应路径和 `qemu/hda-contents` 中对应 ELF；可选应用名：`init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping tinycc cpm sh service services redis id whoami groups su passwd useradd userdel groupadd groupdel usermod font cjk sysroot openssh`。
 
 #### 4.3 BaseTools 与 UEFI 程序（新开 cmd，在 edk2 目录）
 
@@ -183,6 +202,19 @@ make qemu
 `make qemu` 只编译内核并把最新 `build/kernel.elf` 同步到 `qemu\hda-contents\kernel.elf`，然后启动 QEMU，不再编译全部用户程序，也不再调用 `csfs` 写 `DEXT4.img`。QEMU 带 `-s -S` 启动（暂停等待 gdb 连入 `127.0.0.1:1234`），配合 VS Code 里现成的 “QEMU Kernel (gdb)” 调试配置断点调试；不需要调试时去掉 `-s -S` 自行启动亦可。另有 `qemu.bat` 可在不重新构建时直接拉起虚拟机（仍需上述产物与镜像齐备）。
 
 注：`make vbox`（生成 VirtualBox 镜像）另外依赖 `csos-image` 命令，不在 `csos-fsshell` 包内。
+
+`make iso` 生成混合系统镜像 `build/csos.iso`（无需额外安装 ISO 制作工具，使用 Node 与 `csos-fsshell` 的磁盘/文件系统核心）：
+
+- 镜像同时包含 GPT 分区表、ISO9660/El Torito 启动目录与 UEFI 启动镜像；
+- `p0` 为 FAT32 ESP（含 `EFI/BOOT/BOOTX64.EFI`、`kernel.elf`、`csos.cfg`），UEFI 通过 El Torito no-emulation 从它启动；
+- `p1` 为 ext4 根文件系统，内容与默认全量 `make install` 一致（基础系统、用户管理命令与 `/etc/shadow`、`/root`、`/home/csos`、OpenSSH 服务端/客户端与 Redis 服务及 `sshd`/`redis` 单元、TinyCC、sysroot；如 `qemu/hda-contents/fonts` 已暂存字体则一并打包）；`sshd` 配置使用 `PidFile none`，适配只读根文件系统下的自动启动；
+- 内核 IDE 驱动支持 ATAPI CD-ROM（以 512 字节虚拟块读取整张光盘），`csos.cfg` 使用 `disk=ide`、`root=auto` 自动挂载 ext4 根分区。
+
+可用 QEMU 的默认 PIIX IDE CD-ROM 直接启动验证：
+
+```bash
+qemu-system-x86_64 -m 2G -smp 4 -bios OVMF.fd -cdrom build/csos.iso
+```
 
 ### 6. 常见问题
 

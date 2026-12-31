@@ -4,6 +4,7 @@
 #   make install <app>              仅重建并安装一个应用（如 make install ls）
 #   make install APP=<app>          同上（等价的变量形式）
 #   make install-sysroot            安装标准头文件与 crt0.o/libc.a 到 /usr/{include,lib}
+#   make iso                        生成可 UEFI 启动的 CSOS 系统 ISO（build/csos.iso）
 #   make qemu                       仅编译内核并启动 QEMU
 #   make clean                      清理 build/
 .DEFAULT_GOAL := all
@@ -275,6 +276,8 @@ OPENSSH_SSHD        = $(OPENSSH_BUILD)/sshd
 OPENSSH_SESSION     = $(OPENSSH_BUILD)/sshd-session
 OPENSSH_AUTH        = $(OPENSSH_BUILD)/sshd-auth
 OPENSSH_KEYGEN      = $(OPENSSH_BUILD)/ssh-keygen
+OPENSSH_SSH         = $(OPENSSH_BUILD)/ssh
+OPENSSH_SCP         = $(OPENSSH_BUILD)/scp
 OPENSSH_BUILD_STAMP = $(OPENSSH_BUILD)/.built
 OPENSSH_HOSTKEY_DIR = $(OPENSSH_BUILD)/hostkeys
 OPENSSH_HOSTKEY_ED25519 = $(OPENSSH_HOSTKEY_DIR)/ssh_host_ed25519_key
@@ -306,9 +309,10 @@ USER_ELFS = $(INIT_ELF) $(COMP_ELF) $(EXPLORER_ELF) $(TERMINAL_ELF) \
             $(NOTEPAD_ELF) $(SETTINGS_ELF) $(LS_ELF) $(CAT_ELF) $(RM_ELF) \
             $(MKDIR_ELF) $(MV_ELF) $(RMDIR_ELF) $(TOUCH_ELF) $(ARP_ELF) \
             $(PING_ELF) $(NSLOOKUP_ELF) $(DIG_ELF) $(WGET_ELF) $(IFCONFIG_ELF) \
-            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF) $(SH_ELF) $(SERVICE_ELF)
+            $(ROUTE_ELF) $(NETSTAT_ELF) $(HOSTS_ELF) $(RESOLVCONF_ELF) $(CPM_ELF) $(SH_ELF) $(SERVICE_ELF) \
+            $(USER_CMD_ELFS)
 
-APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm sh service redis
+APP_NAMES = init compositor explorer terminal notepad settings ls cat rm mkdir mv rmdir touch arp ping nslookup dig wget ifconfig route netstat hosts resolvconf tinycc cpm sh service services redis id whoami groups su passwd useradd userdel groupadd groupdel usermod
 INSTALL_SELECTABLE = $(APP_NAMES) font cjk icons desktop accounts sysroot openssh
 
 # ---- sysroot：标准头文件 + crt0.o/libc.a ----
@@ -338,7 +342,7 @@ SYSROOT_HEADER_SRCS = $(LIB_HEADER_SRCS) $(INC_HEADER_SRCS) $(SYS_HEADER_SRCS)
 -include $(LIBPNG_DEPS)
 -include $(REDIS_DEPS_ALL)
 
-.PHONY: all kernel clean qemu install install-all install-sysroot install-tinycc sysroot vbox tinycc \
+.PHONY: all kernel clean qemu iso install install-all install-sysroot install-tinycc sysroot vbox tinycc \
         install-init install-compositor install-explorer install-terminal \
         install-notepad install-settings \
         install-font install-cjk install-icons install-desktop install-ls install-cat install-rm install-mkdir \
@@ -568,8 +572,8 @@ $(OPENSSH_BUILD)/Makefile: tools/configure-openssh.sh $(OPENSSH_DIR)/configure $
 	sh tools/configure-openssh.sh
 
 $(OPENSSH_BUILD_STAMP): $(OPENSSH_BUILD)/Makefile $(OPENSSL_PKG_STAMP) $(LIBC_A)
-	rm -f $(OPENSSH_SSHD) $(OPENSSH_SESSION) $(OPENSSH_AUTH) $(OPENSSH_KEYGEN)
-	$(MAKE) -C $(OPENSSH_BUILD) sshd sshd-session sshd-auth ssh-keygen
+	rm -f $(OPENSSH_SSHD) $(OPENSSH_SESSION) $(OPENSSH_AUTH) $(OPENSSH_KEYGEN) $(OPENSSH_SSH) $(OPENSSH_SCP)
+	$(MAKE) -C $(OPENSSH_BUILD) sshd sshd-session sshd-auth ssh-keygen ssh scp
 	touch $@
 
 openssh: $(OPENSSH_BUILD_STAMP)
@@ -586,6 +590,8 @@ install-openssh: $(OPENSSH_BUILD_STAMP) $(OPENSSH_HOSTKEY_DIR)/.ready
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_SESSION) /usr/libexec/sshd-session --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_AUTH) /usr/libexec/sshd-auth --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_KEYGEN) /usr/bin/ssh-keygen --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_SSH) /usr/bin/ssh --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp $(OPENSSH_SCP) /usr/bin/scp --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_CONFIG_SRC) /etc/ssh/sshd_config --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp assets/services/sshd.service /etc/services/sshd.service --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp assets/ssh/var-empty /var/empty --partition $(INIT_PART) --mkdirs --overwrite
@@ -594,7 +600,7 @@ install-openssh: $(OPENSSH_BUILD_STAMP) $(OPENSSH_HOSTKEY_DIR)/.ready
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_ED25519).pub /etc/ssh/ssh_host_ed25519_key.pub --partition $(INIT_PART) --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_RSA) /etc/ssh/ssh_host_rsa_key --partition $(INIT_PART) --overwrite
 	$(CSFS) $(INIT_IMG) cp $(OPENSSH_HOSTKEY_RSA).pub /etc/ssh/ssh_host_rsa_key.pub --partition $(INIT_PART) --overwrite
-	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 /usr/sbin/sshd /usr/libexec/sshd-session /usr/libexec/sshd-auth /usr/bin/ssh-keygen
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 755 /usr/sbin/sshd /usr/libexec/sshd-session /usr/libexec/sshd-auth /usr/bin/ssh-keygen /usr/bin/ssh /usr/bin/scp
 	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 600 /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key
 	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 644 /etc/services/sshd.service
 
@@ -607,15 +613,18 @@ package-openssh: $(OPENSSH_BUILD_STAMP)
 	cp -f $(OPENSSH_SESSION) $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-session
 	cp -f $(OPENSSH_AUTH) $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-auth
 	cp -f $(OPENSSH_KEYGEN) $(OPENSSH_PKG_STAGE)/usr/bin/ssh-keygen
+	cp -f $(OPENSSH_SSH) $(OPENSSH_PKG_STAGE)/usr/bin/ssh
+	cp -f $(OPENSSH_SCP) $(OPENSSH_PKG_STAGE)/usr/bin/scp
 	cp -f $(OPENSSH_CONFIG_SRC) $(OPENSSH_PKG_STAGE)/etc/ssh/sshd_config
 	cp -f assets/services/sshd.service $(OPENSSH_PKG_STAGE)/etc/services/sshd.service
 	cp -f assets/ssh/var-empty/README $(OPENSSH_PKG_STAGE)/var/empty/README
 	cp -f assets/ssh/var-run/README $(OPENSSH_PKG_STAGE)/var/run/README
 	chmod 755 $(OPENSSH_PKG_STAGE)/usr/sbin/sshd $(OPENSSH_PKG_STAGE)/usr/libexec/sshd-session \
-		$(OPENSSH_PKG_STAGE)/usr/libexec/sshd-auth $(OPENSSH_PKG_STAGE)/usr/bin/ssh-keygen
+		$(OPENSSH_PKG_STAGE)/usr/libexec/sshd-auth $(OPENSSH_PKG_STAGE)/usr/bin/ssh-keygen \
+		$(OPENSSH_PKG_STAGE)/usr/bin/ssh $(OPENSSH_PKG_STAGE)/usr/bin/scp
 	chmod 644 $(OPENSSH_PKG_STAGE)/etc/ssh/sshd_config $(OPENSSH_PKG_STAGE)/etc/services/sshd.service \
 		$(OPENSSH_PKG_STAGE)/var/empty/README $(OPENSSH_PKG_STAGE)/var/run/README
-	sh tools/mkpkg.sh openssh $(OPENSSH_VERSION) $(OPENSSH_PKG_STAGE) / "OpenSSH 10.6p2 server (sshd, sshd-session, sshd-auth, ssh-keygen) for CSOS x86_64"
+	sh tools/mkpkg.sh openssh $(OPENSSH_VERSION) $(OPENSSH_PKG_STAGE) / "OpenSSH 10.6p2 server and client (sshd, sshd-session, sshd-auth, ssh-keygen, ssh, scp) for CSOS x86_64"
 
 # ---- Redis ----
 $(REDIS_BUILD)/obj/%.o: $(REDIS_SRC)/%.c
@@ -758,13 +767,15 @@ install-sysroot: sysroot
 # ---- 全量 OS 安装（应用 + 字体 + sysroot + 启动盘文件） ----
 # 所有 install-* 都写同一块磁盘镜像；csfs 不能并发写同一镜像（会互相覆盖位图/目录），
 # 用 .WAIT 串行化安装步骤，同时保留前面编译任务的并行。
-install-all: $(KERNEL) $(USER_ELFS) tinycc \
+install-all: $(KERNEL) $(USER_ELFS) tinycc openssh redis-server redis-cli \
 	install-init .WAIT install-compositor .WAIT install-explorer .WAIT install-terminal .WAIT install-notepad .WAIT install-settings \
 	.WAIT install-font .WAIT install-cjk .WAIT install-icons .WAIT install-desktop .WAIT install-ls .WAIT install-cat .WAIT install-rm .WAIT install-mkdir \
 	.WAIT install-mv .WAIT install-rmdir .WAIT install-touch .WAIT install-arp .WAIT install-ping \
 	.WAIT install-nslookup .WAIT install-dig .WAIT install-wget .WAIT install-ifconfig \
 	.WAIT install-route .WAIT install-netstat .WAIT install-hosts .WAIT install-resolvconf .WAIT install-cpm .WAIT install-sh .WAIT install-service \
-	.WAIT install-accounts .WAIT install-sysroot .WAIT install-tinycc
+	.WAIT install-accounts .WAIT install-id .WAIT install-whoami .WAIT install-groups .WAIT install-su .WAIT install-passwd \
+	.WAIT install-useradd .WAIT install-userdel .WAIT install-groupadd .WAIT install-groupdel .WAIT install-usermod \
+	.WAIT install-redis .WAIT install-openssh .WAIT install-services .WAIT install-sysroot .WAIT install-tinycc
 	mkdir -p qemu/hda-contents/EFI/BOOT
 	cp -f $(OVMF_NEW) OVMF.fd
 	cp -f $(BOOT_NEW) qemu/hda-contents/EFI/BOOT/BOOTX64.EFI
@@ -912,6 +923,23 @@ install-resolvconf: $(RESOLVCONF_ELF)
 install-accounts:
 	$(CSFS) $(INIT_IMG) cp $(ACCOUNTS_PASSWD_SRC) $(ACCOUNTS_PASSWD_DST) --partition $(INIT_PART) --mkdirs --overwrite
 	$(CSFS) $(INIT_IMG) cp $(ACCOUNTS_GROUP_SRC) $(ACCOUNTS_GROUP_DST) --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/shadow /etc/shadow --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/users/root /root --partition $(INIT_PART) --mkdirs --overwrite
+	$(CSFS) $(INIT_IMG) cp assets/users/home/csos /home/csos --partition $(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 644 /etc/passwd /etc/group
+	node tools/csfs-chmod.mjs $(INIT_IMG) $(INIT_PART) 600 /etc/shadow
+
+# ---- 用户管理命令 ----
+USER_CMD_NAMES = id whoami groups su passwd useradd userdel groupadd groupdel usermod
+USER_CMD_SUID  = su passwd
+define USER_CMD_INSTALL_RULE
+install-$(1): $$(BUILD_DIR)/$(1).elf
+	mkdir -p qemu/hda-contents
+	$$(CSFS) $$(INIT_IMG) cp $$(BUILD_DIR)/$(1).elf /bin/$(1) --partition $$(INIT_PART) --mkdirs --overwrite
+	node tools/csfs-chmod.mjs $$(INIT_IMG) $$(INIT_PART) $(if $(filter $(1),$(USER_CMD_SUID)),4755,755) /bin/$(1)
+	cp -f $$(BUILD_DIR)/$(1).elf qemu/hda-contents/$(1).elf
+endef
+$(foreach c,$(USER_CMD_NAMES),$(eval $(call USER_CMD_INSTALL_RULE,$(c))))
 
 # ---- 虚拟网卡 ----
 NET              ?= user
@@ -1015,6 +1043,24 @@ vbox: install-all
 	"$$VBOX" storageattach "$$VM" --storagectl IDE --port 0 --device 0 --type hdd --medium "$$OUT_WIN/ESP.vhd" >/dev/null; \
 	"$$VBOX" storageattach "$$VM" --storagectl SATA --port 0 --device 0 --type hdd --medium "$$OUT_WIN/DEXT4.vdi" >/dev/null; \
 	echo "[vbox] 完成：$$VM 已挂载 IDE ESP.vhd + SATA port0 DEXT4.vdi（串口日志 $$OUT/serial.log）"
+
+# ---- ISO 系统镜像 ----
+# 混合 ISO：UEFI 通过 El Torito 加载 FAT32 ESP 启动镜像，内核通过 IDE/ATAPI
+# 以 512 字节虚拟块读取同一张光盘上的 GPT 分区并挂载 ext4 根文件系统。
+ISO ?= build/csos.iso
+ISO_BOOT_EFI := $(shell if [ -f "$(BOOT_NEW)" ]; then printf '%s' "$(BOOT_NEW)"; \
+	elif [ -f "qemu/hda-contents/EFI/BOOT/BOOTX64.EFI" ]; then printf '%s' "qemu/hda-contents/EFI/BOOT/BOOTX64.EFI"; \
+	else printf '%s' "$(BOOT_NEW)"; fi)
+ISO_FONTS := $(wildcard qemu/hda-contents/fonts/mono.ttf qemu/hda-contents/fonts/cjk.ttf)
+
+iso: $(ISO)
+
+$(ISO): $(KERNEL) $(USER_ELFS) tinycc sysroot openssh redis-server redis-cli $(OPENSSH_HOSTKEY_DIR)/.ready \
+        $(ISO_BOOT_EFI) $(ISO_FONTS) tools/mkiso.mjs \
+        $(wildcard assets/icons/*) assets/icons.cfg assets/desktop.cfg assets/pictures/desktop.jpg assets/passwd assets/group \
+        assets/ssh/sshd_config assets/services/sshd.service assets/services/redis.service assets/services/var-log/README
+	mkdir -p $(dir $@)
+	node tools/mkiso.mjs --out $@ --boot-efi $(ISO_BOOT_EFI) --kernel $(KERNEL)
 
 # ---- 虚拟显卡 ----
 GPU ?= bochs

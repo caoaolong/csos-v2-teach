@@ -109,7 +109,18 @@ static void init_mounts_config(void)
         break;
     }
 
-    if (!root_done && g_boot_config.root[0] != '\0')
+    if (!root_done && kernel_strcmp(g_boot_config.root, "auto") == 0)
+    {
+        if (mount_auto("/", g_probe_ext,
+                       (int)(sizeof(g_probe_ext) / sizeof(g_probe_ext[0]))) == VFS_OK)
+            root_done = 1;
+        else if (mount_auto("/", g_probe_fat,
+                            (int)(sizeof(g_probe_fat) / sizeof(g_probe_fat[0]))) == VFS_OK)
+            root_done = 1;
+    }
+
+    if (!root_done && g_boot_config.root[0] != '\0' &&
+        kernel_strcmp(g_boot_config.root, "auto") != 0)
     {
         if (mount_dev_probe("/", g_boot_config.root, g_probe_fat,
                             (int)(sizeof(g_probe_fat) / sizeof(g_probe_fat[0]))) == VFS_OK ||

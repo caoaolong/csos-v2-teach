@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <dirent.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -120,6 +121,254 @@ static char *sbuf_detach(sbuf_t *b)
     b->len = 0;
     b->cap = 0;
     return p;
+}
+
+#define SH_ESC_PLAIN 0
+#define SH_ESC_ANSIC 1
+#define SH_ESC_PROMPT 2
+
+static int sh_hex_val(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+static void sh_sbuf_put_utf8(sbuf_t *out, uint32_t cp)
+{
+    char b[4];
+    unsigned long n;
+
+    if (cp < 0x80u)
+    {
+        b[0] = (char)cp;
+        n = 1;
+    }
+    else if (cp < 0x800u)
+    {
+        b[0] = (char)(0xC0u | (cp >> 6));
+        b[1] = (char)(0x80u | (cp & 0x3Fu));
+        n = 2;
+    }
+    else if (cp < 0x10000u)
+    {
+        b[0] = (char)(0xE0u | (cp >> 12));
+        b[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        b[2] = (char)(0x80u | (cp & 0x3Fu));
+        n = 3;
+    }
+    else
+    {
+        b[0] = (char)(0xF0u | (cp >> 18));
+        b[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+        b[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        b[3] = (char)(0x80u | (cp & 0x3Fu));
+        n = 4;
+    }
+    sbuf_putn(out, b, n);
+}
+
+/* Append the expansion of one backslash escape.  *ip points to the
+ * character immediately after the backslash and is advanced past the
+ * consumed sequence.  *stop is set for \c in echo/printf format strings. */
+static void sh_escape_append(const char *s, size_t *ip, sbuf_t *out,
+                             int mode, int *stop)
+{
+    size_t i = *ip;
+    char c = s[i];
+
+    if (c == '\0')
+    {
+        sbuf_putc(out, '\\');
+        *ip = i;
+        return;
+    }
+    if (mode == SH_ESC_PROMPT)
+    {
+        if (c == '[' || c == ']')
+        {
+            *ip = i + 1;
+            return;
+        }
+        if (c == '$')
+        {
+            sbuf_putc(out, geteuid() == 0 ? '#' : '$');
+            *ip = i + 1;
+            return;
+        }
+        if (c == 'u')
+        {
+            struct passwd *pw = getpwuid(getuid());
+            const char *u = pw != NULL ? pw->pw_name : getenv("USER");
+
+            sbuf_puts(out, u != NULL ? u : "root");
+            *ip = i + 1;
+            return;
+        }
+        if (c == 'h' || c == 'H')
+        {
+            char host[128];
+
+            host[0] = '\0';
+            (void)gethostname(host, sizeof(host) - 1);
+            host[sizeof(host) - 1] = '\0';
+            sbuf_puts(out, host[0] != '\0' ? host : "csos");
+            *ip = i + 1;
+            return;
+        }
+        if (c == 'w' || c == 'W')
+        {
+            char cwd[256];
+            const char *p = ".";
+
+            if (getcwd(cwd, sizeof(cwd)) != NULL)
+                p = cwd;
+            if (c == 'W')
+            {
+                const char *slash = strrchr(p, '/');
+
+                if (slash != NULL && slash[1] != '\0')
+                    p = slash + 1;
+            }
+            sbuf_puts(out, p);
+            *ip = i + 1;
+            return;
+        }
+    }
+    switch (c)
+    {
+    case 'a':
+        sbuf_putc(out, 7);
+        *ip = i + 1;
+        return;
+    case 'b':
+        sbuf_putc(out, '\b');
+        *ip = i + 1;
+        return;
+    case 'e':
+    case 'E':
+        sbuf_putc(out, 0x1B);
+        *ip = i + 1;
+        return;
+    case 'f':
+        sbuf_putc(out, '\f');
+        *ip = i + 1;
+        return;
+    case 'n':
+        sbuf_putc(out, '\n');
+        *ip = i + 1;
+        return;
+    case 'r':
+        sbuf_putc(out, '\r');
+        *ip = i + 1;
+        return;
+    case 't':
+        sbuf_putc(out, '\t');
+        *ip = i + 1;
+        return;
+    case 'v':
+        sbuf_putc(out, '\v');
+        *ip = i + 1;
+        return;
+    case '\\':
+    case '\'':
+    case '"':
+    case '?':
+        sbuf_putc(out, c);
+        *ip = i + 1;
+        return;
+    case 'c':
+        if (mode != SH_ESC_PROMPT && stop != NULL)
+        {
+            *stop = 1;
+            *ip = i + 1;
+            return;
+        }
+        break;
+    case 'x':
+    {
+        int val = 0;
+        int nd = 0;
+        size_t j = i + 1;
+
+        while (nd < 2)
+        {
+            int hv = sh_hex_val(s[j]);
+
+            if (hv < 0)
+                break;
+            val = val * 16 + hv;
+            j++;
+            nd++;
+        }
+        if (nd > 0)
+        {
+            sbuf_putc(out, (char)val);
+            *ip = j;
+            return;
+        }
+        break;
+    }
+    case 'u':
+    case 'U':
+    {
+        int maxd = c == 'u' ? 4 : 8;
+        int nd = 0;
+        uint32_t cp = 0;
+        size_t j = i + 1;
+
+        while (nd < maxd)
+        {
+            int hv = sh_hex_val(s[j]);
+
+            if (hv < 0)
+                break;
+            cp = cp * 16u + (uint32_t)hv;
+            j++;
+            nd++;
+        }
+        if (nd > 0)
+        {
+            sh_sbuf_put_utf8(out, cp);
+            *ip = j;
+            return;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    if (c >= '0' && c <= '7')
+    {
+        int val = 0;
+        int nd = 0;
+        size_t j = i;
+        int maxd = c == '0' ? 3 : 3;
+
+        if (c == '0')
+            j++;
+        while (nd < maxd && s[j] >= '0' && s[j] <= '7')
+        {
+            val = val * 8 + (s[j] - '0');
+            j++;
+            nd++;
+        }
+        sbuf_putc(out, (char)(val & 0xff));
+        *ip = j;
+        return;
+    }
+    if (mode == SH_ESC_PROMPT)
+        sbuf_putc(out, c);
+    else
+    {
+        sbuf_putc(out, '\\');
+        sbuf_putc(out, c);
+    }
+    *ip = i + 1;
 }
 
 static void sh_write_all(int fd, const char *s, size_t n)
@@ -456,6 +705,25 @@ static int lex_input(const char *src, toklist_t *out)
                     c == ';' || c == '&' || c == '|' || c == '<' ||
                     c == '>' || c == '(' || c == ')')
                     break;
+                if (c == '$' && i + 1 < n && src[i + 1] == '\'')
+                {
+                    quoted = 1;
+                    i += 2;
+                    while (i < n && src[i] != '\'')
+                    {
+                        if (src[i] == '\\' && i + 1 < n)
+                            i += 2;
+                        else
+                            i++;
+                    }
+                    if (i >= n)
+                    {
+                        out->err = 1;
+                        return -1;
+                    }
+                    i++;
+                    continue;
+                }
                 if (c == '$' && i + 2 < n && src[i + 1] == '(' &&
                     src[i + 2] == '(')
                 {
@@ -1737,6 +2005,31 @@ static int expand_word(const char *raw, sbuf_t *out, int *had_quote)
             i++;
             continue;
         }
+        if (c == '$' && raw[i + 1] == '\'')
+        {
+            q = 1;
+            i += 2;
+            while (raw[i] != '\0' && raw[i] != '\'')
+            {
+                if (raw[i] == '\\')
+                {
+                    i++;
+                    sh_escape_append(raw, &i, out, SH_ESC_ANSIC, NULL);
+                }
+                else
+                {
+                    sbuf_putc(out, raw[i]);
+                    i++;
+                }
+            }
+            if (raw[i] != '\'')
+            {
+                sbuf_free(out);
+                return -1;
+            }
+            i++;
+            continue;
+        }
         if (c == '$')
         {
             i++;
@@ -1839,7 +2132,7 @@ static int has_magic(const char *s)
 
 static void add_expanded_word(char ***argv, int *argc, int *cap, char *s)
 {
-    if (*argc >= *cap)
+    if (*argc + 1 >= *cap)
     {
         int ncap = *cap ? *cap * 2 : 16;
         char **nv = (char **)realloc(*argv, (size_t)ncap * sizeof(char *));
@@ -1853,6 +2146,7 @@ static void add_expanded_word(char ***argv, int *argc, int *cap, char *s)
         *cap = ncap;
     }
     (*argv)[(*argc)++] = s;
+    (*argv)[*argc] = NULL;
 }
 
 static void glob_expand_word(const char *pat, char ***argv, int *argc,
@@ -2213,103 +2507,171 @@ static int builtin_echo(int argc, char **argv)
 {
     int i = 1;
     int newline = 1;
+    int interpret = 0;
+    int printed = 0;
+    int stop = 0;
 
-    if (i < argc && strcmp(argv[i], "-n") == 0)
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0')
     {
-        newline = 0;
+        const char *p = argv[i] + 1;
+        int valid = 1;
+        int any = 0;
+
+        while (*p != '\0')
+        {
+            if (*p == 'n')
+            {
+                newline = 0;
+                any = 1;
+            }
+            else if (*p == 'e')
+            {
+                interpret = 1;
+                any = 1;
+            }
+            else if (*p == 'E')
+            {
+                interpret = 0;
+                any = 1;
+            }
+            else
+            {
+                valid = 0;
+                break;
+            }
+            p++;
+        }
+        if (!valid || !any)
+            break;
         i++;
     }
-    for (; i < argc; i++)
+    for (; i < argc && !stop; i++)
     {
-        if (i > (newline ? 1 : 2))
-            sh_puts_fd(1, " ");
-        sh_puts_fd(1, argv[i]);
+        if (printed)
+            sh_write_all(1, " ", 1);
+        printed = 1;
+        if (!interpret)
+        {
+            sh_puts_fd(1, argv[i]);
+        }
+        else
+        {
+            sbuf_t b;
+            const char *s = argv[i];
+            size_t pos = 0;
+
+            sbuf_init(&b);
+            while (s[pos] != '\0' && !stop)
+            {
+                if (s[pos] == '\\')
+                {
+                    pos++;
+                    sh_escape_append(s, &pos, &b, SH_ESC_PLAIN, &stop);
+                }
+                else
+                {
+                    sbuf_putc(&b, s[pos++]);
+                }
+            }
+            sh_write_all(1, b.data != NULL ? b.data : "", b.len);
+            sbuf_free(&b);
+        }
     }
-    if (newline)
-        sh_puts_fd(1, "\n");
+    if (newline && !stop)
+        sh_write_all(1, "\n", 1);
     return 0;
 }
 
 static int builtin_printf(int argc, char **argv)
 {
     const char *fmt;
-    int argi = 1;
-    int first = 1;
+    int argi = 2;
+    int stop = 0;
+    sbuf_t out;
 
     if (argc < 2)
         return 0;
-    fmt = argv[argi++];
-    for (;;)
+    fmt = argv[1];
+    sbuf_init(&out);
+    while (!stop)
     {
-        const char *p = fmt;
+        size_t pos = 0;
         int used = 0;
 
-        while (*p != '\0')
+        while (fmt[pos] != '\0' && !stop)
         {
-            if (*p == '\\')
+            if (fmt[pos] == '\\')
             {
-                p++;
-                if (*p == 'n')
-                    sh_puts_fd(1, "\n");
-                else if (*p == 't')
-                    sh_puts_fd(1, "\t");
-                else if (*p == 'r')
-                    sh_puts_fd(1, "\r");
-                else if (*p == '\\')
-                    sh_puts_fd(1, "\\");
-                else if (*p != '\0')
-                {
-                    char c = *p;
-
-                    sh_write_all(1, &c, 1);
-                }
-                if (*p != '\0')
-                    p++;
+                pos++;
+                sh_escape_append(fmt, &pos, &out, SH_ESC_PLAIN, &stop);
                 continue;
             }
-            if (*p != '%')
+            if (fmt[pos] != '%')
             {
-                char c = *p++;
-
-                sh_write_all(1, &c, 1);
+                sbuf_putc(&out, fmt[pos++]);
                 continue;
             }
-            p++;
-            if (*p == '%')
+            pos++;
+            if (fmt[pos] == '%')
             {
-                sh_puts_fd(1, "%");
-                p++;
+                sbuf_putc(&out, '%');
+                pos++;
                 continue;
             }
             {
                 char spec[64];
                 size_t sl = 0;
-                char tmp[128];
-                const char *a = NULL;
+                char tmp[256];
+                const char *a;
 
                 spec[sl++] = '%';
-                while (*p != '\0' && strchr("-+ #0", *p) != NULL &&
+                while (fmt[pos] != '\0' &&
+                       strchr("-+ #0", fmt[pos]) != NULL &&
                        sl + 2 < sizeof(spec))
-                    spec[sl++] = *p++;
-                while (*p >= '0' && *p <= '9' && sl + 2 < sizeof(spec))
-                    spec[sl++] = *p++;
-                if (*p == '.' && sl + 2 < sizeof(spec))
+                    spec[sl++] = fmt[pos++];
+                while (fmt[pos] >= '0' && fmt[pos] <= '9' &&
+                       sl + 2 < sizeof(spec))
+                    spec[sl++] = fmt[pos++];
+                if (fmt[pos] == '.' && sl + 2 < sizeof(spec))
                 {
-                    spec[sl++] = *p++;
-                    while (*p >= '0' && *p <= '9' && sl + 2 < sizeof(spec))
-                        spec[sl++] = *p++;
+                    spec[sl++] = fmt[pos++];
+                    while (fmt[pos] >= '0' && fmt[pos] <= '9' &&
+                           sl + 2 < sizeof(spec))
+                        spec[sl++] = fmt[pos++];
                 }
-                if (*p == 's' || *p == 'd' || *p == 'i' || *p == 'u' ||
-                    *p == 'x' || *p == 'X' || *p == 'c')
+                if (fmt[pos] == 'b')
                 {
-                    char conv = *p++;
+                    const char *s;
+                    size_t apos = 0;
+
+                    pos++;
+                    s = argi < argc ? argv[argi++] : "";
+                    used = 1;
+                    while (s[apos] != '\0' && !stop)
+                    {
+                        if (s[apos] == '\\')
+                        {
+                            apos++;
+                            sh_escape_append(s, &apos, &out, SH_ESC_PLAIN,
+                                             &stop);
+                        }
+                        else
+                        {
+                            sbuf_putc(&out, s[apos++]);
+                        }
+                    }
+                    continue;
+                }
+                if (fmt[pos] == 's' || fmt[pos] == 'd' ||
+                    fmt[pos] == 'i' || fmt[pos] == 'u' ||
+                    fmt[pos] == 'x' || fmt[pos] == 'X' ||
+                    fmt[pos] == 'o' || fmt[pos] == 'c')
+                {
+                    char conv = fmt[pos++];
 
                     spec[sl++] = conv;
                     spec[sl] = '\0';
-                    if (argi < argc)
-                        a = argv[argi++];
-                    else
-                        a = "";
+                    a = argi < argc ? argv[argi++] : "";
                     used = 1;
                     if (conv == 's')
                     {
@@ -2317,7 +2679,8 @@ static int builtin_printf(int argc, char **argv)
                     }
                     else if (conv == 'c')
                     {
-                        snprintf(tmp, sizeof(tmp), spec, (int)(unsigned char)a[0]);
+                        snprintf(tmp, sizeof(tmp), spec,
+                                 (int)(unsigned char)a[0]);
                     }
                     else
                     {
@@ -2329,20 +2692,25 @@ static int builtin_printf(int argc, char **argv)
                         else
                             snprintf(tmp, sizeof(tmp), spec, (unsigned int)v);
                     }
-                    sh_puts_fd(1, tmp);
+                    sbuf_puts(&out, tmp);
                 }
-                else
+                else if (fmt[pos] != '\0')
                 {
-                    if (*p != '\0')
-                        p++;
+                    pos++;
                 }
             }
         }
-        if (!used || argi >= argc)
+        if (out.len > 0)
+        {
+            sh_write_all(1, out.data, out.len);
+            out.len = 0;
+            if (out.data != NULL)
+                out.data[0] = '\0';
+        }
+        if (stop || !used || argi >= argc)
             break;
-        first = 0;
-        (void)first;
     }
+    sbuf_free(&out);
     return 0;
 }
 
@@ -3541,6 +3909,28 @@ static int read_line_fd(int fd, sbuf_t *out)
     }
 }
 
+static void sh_print_prompt(const char *raw)
+{
+    sbuf_t out;
+    size_t i = 0;
+
+    sbuf_init(&out);
+    while (raw[i] != '\0')
+    {
+        if (raw[i] == '\\')
+        {
+            i++;
+            sh_escape_append(raw, &i, &out, SH_ESC_PROMPT, NULL);
+        }
+        else
+        {
+            sbuf_putc(&out, raw[i++]);
+        }
+    }
+    sh_write_all(2, out.data != NULL ? out.data : "", out.len);
+    sbuf_free(&out);
+}
+
 static int sh_is_blank(const char *s)
 {
     while (*s != '\0')
@@ -3619,7 +4009,7 @@ static int eval_shell_loop(int fd, int interactive)
             ps = line.len > 0 ? getenv("PS2") : getenv("PS1");
             if (ps == NULL || ps[0] == '\0')
                 ps = line.len > 0 ? "> " : (geteuid() == 0 ? "# " : "$ ");
-            sh_puts_fd(2, ps);
+            sh_print_prompt(ps);
         }
         r = read_line_fd(fd, &line);
         if (r == -2)

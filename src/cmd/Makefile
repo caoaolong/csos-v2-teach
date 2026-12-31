@@ -23,6 +23,8 @@ RESOLVCONF_ELF = $(BUILD_DIR)/resolvconf.elf
 CPM_ELF = $(BUILD_DIR)/cpm.elf
 SH_ELF  = $(BUILD_DIR)/sh.elf
 SERVICE_ELF = $(BUILD_DIR)/service.elf
+USER_CMD_NAMES = id whoami groups su passwd useradd userdel groupadd groupdel usermod
+USER_CMD_ELFS  = $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(USER_CMD_NAMES)))
 
 CMD_SRCS_C = $(wildcard $(CMD_DIR)/*.c)
 CMD_OBJS   = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(CMD_SRCS_C))
@@ -111,3 +113,7 @@ $(SH_ELF): $(BUILD_DIR)/cmd/sh.o $(CRT0) $(LIBC_A) $(USER_LD)
 $(SERVICE_ELF): $(BUILD_DIR)/cmd/service.o $(CRT0) $(LIBC_A) $(USER_LD)
 	mkdir -p $(dir $@)
 	$(LD) -L$(BUILD_DIR)/lib -o $@ $(BUILD_DIR)/cmd/service.o -T $(USER_LD)
+
+$(USER_CMD_ELFS): $(BUILD_DIR)/%.elf: $(BUILD_DIR)/cmd/%.o $(CRT0) $(LIBC_A) $(USER_LD)
+	mkdir -p $(dir $@)
+	$(LD) -L$(BUILD_DIR)/lib -o $@ $< -T $(USER_LD)
